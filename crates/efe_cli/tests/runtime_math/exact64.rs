@@ -99,7 +99,9 @@ fn error_in(format: &Format, got: u64, exact: Exact) -> f64 {
     let off = value.abs_diff(low) + above;
     #[allow(clippy::cast_precision_loss)]
     let off = off as f64;
-    off / two(step)
+    // `step` can be above 1023: e^-746 has a unit of 2^-1197, and an `f32` a last bit of 2^-149.
+    let half = step / 2;
+    off / two(half) / two(step - half)
 }
 
 /// The size of the `f32` nearest to an exact result. A middle between the bounds counts as the
@@ -216,8 +218,18 @@ pub fn exp(bits: u64) -> Exact {
 
 /// ln x, as `log` in `exact.rs`: k ln 2 + ln m, where m = a / b is from 0.707 to 1.415.
 ///
-/// The size of ln m is low by under 6 units, and next to 1 by under 6 units of a larger scale. k ln 2 can be too large for 128 bits, so where k
-/// isn't 0 the unit is 2^-116, and each of the two is low by 1 more, and by up to |k| for `LN2`.
+/// The size of ln m is 2 `long` S. Here z = |m - 1| / (m + 1), at most 0.172, has its first bit at
+/// the top: `long` is z in units of its own scale, and is up to 2 `ONE`. S is 1 + z^2/3 + z^4/5 + …,
+/// at most 1.0101. How far below the exact value each can be, in units:
+///
+/// - z itself up to 1.25, a quarter of it from `long`, and so z^2 up to 2 * 0.172 * 1.25 + 1 < 1.5;
+/// - S up to 1 for its first product, 0.36 * 1.5 for the 1.5 in z^2, and under 0.1 for the rest:
+///   under 1.7. Its first coefficient is exact;
+/// - `long` up to 1. Times S it is low by up to 2 * 1.7 + 1.0101 + 1 < 5.5, and twice that is 11.
+///
+/// So for k = 0 the size is low by under 11 units of the scale of `long`. k ln 2 can be too large for 128 bits, so where k
+/// isn't 0 the unit is 2^-116. There 11 units of `long` are under 1, each of the two parts is low by 1 more, and
+/// k ln 2 by up to |k| for `LN2`.
 pub fn log(bits: u64) -> Exact {
     if bits & !SIGN == 0 {
         return Exact::Is(SIGN | INFINITY);
@@ -250,7 +262,7 @@ pub fn log(bits: u64) -> Exact {
         return Exact::Near {
             negative: a < b,
             low: long,
-            above: 6,
+            above: 11,
             e: 74 - zeros as i32,
         };
     }
@@ -446,7 +458,8 @@ pub fn tanh(bits: u64) -> Exact {
 
 /// The size of x^y for two finite numbers that aren't 0, for `f32` too.
 ///
-/// ln |x| is low by at most 2^-98 of itself: 1,079 units of 2^108 or more. Its product with the 53 bits of
+/// ln |x| is low by at most 2^-98 of itself: by `log` it is under 2^-103, 1,078 units of 2^114 or
+/// more for k = 1,074, and 11 units of 2^119 or more for k = 0. Its product with the 53 bits of
 /// y is cut to a multiple of 2^64 units, which it has 2^40 of or more. So y ln |x|, which is
 /// at most 750, is off by less than 2^-88 or 2^-30 units of 2^-120. The result is then off by less than
 /// 2^-86 of itself, 2^35 units.

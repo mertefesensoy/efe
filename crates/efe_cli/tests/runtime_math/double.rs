@@ -312,6 +312,53 @@ fn the_scalar_form_of_f64_gives_the_same() {
     }
 }
 
+/// The size of ln x for some x, in units of 2^(e - 120), rounded down: by `exact.log` with 300 bits. The
+/// distances to the bounds are far smaller than what the reference files show. The first two lie 7.9
+/// and 9.05 units above `low`, the most in 54,000 arguments.
+const LOGARITHMS: &[(u64, i32, u128)] = &[
+    (
+        0x3FF3_ECA4_B397_FEDA,
+        -4,
+        0x382_7B38_9E61_1842_9AAE_8603_93CB_CC6B,
+    ),
+    (
+        0x3FF0_7E82_8CFF_E1E6,
+        -7,
+        0x3E4_C3BD_21A0_B45D_3A28_2F91_4B86_8791,
+    ),
+    (
+        0x3FE8_0000_0000_0000,
+        -2,
+        0x126_9621_134D_B927_83BE_B767_6C0A_A9C2,
+    ),
+    (
+        0x3FF0_0000_0000_0001,
+        -53,
+        0x1FF_FFFF_FFFF_FFF0_0000_0000_0000_AAAA,
+    ),
+    (
+        0x0000_0000_0000_0001,
+        4,
+        0x2E87_0A88_DAE3_86C7_2B4F_D477_3C09_14EE,
+    ),
+    (
+        0x7FEF_FFFF_FFFF_FFFF,
+        4,
+        0x2C5C_85FD_F473_DE6A_7278_ECE6_00FC_BBAB,
+    ),
+];
+
+#[test]
+fn the_bounds_of_a_logarithm_hold() {
+    for (x, unit, size) in LOGARITHMS {
+        let Exact::Near { low, above, e, .. } = exact64::log(*x) else {
+            panic!("ln {x:016x} is a number");
+        };
+        assert_eq!(e, *unit, "{x:016x}");
+        assert!(low <= *size && *size < low + above, "{x:016x}: {low:x}");
+    }
+}
+
 /// The integers of `exact64.rs` against the reference files, which Python made: both give the
 /// same distance between the nearest `f64` and the exact result.
 #[test]

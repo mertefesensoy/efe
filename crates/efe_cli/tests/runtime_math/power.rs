@@ -1,8 +1,8 @@
 //! `x ** y` in `f32`. There are 2^64 pairs, so what the owner asked for is checked piece by piece:
 //! every exact tie, the special cases of C's Annex F, every pair of the 8-bit types, the reference
-//! pairs, and sweeps against the integers of `exact64.rs`. `EFE_MATH_SWEEP=pow:64` sweeps over 64
-//! blocks of 2^20 pairs in each rectangle, as in `double.rs`. `pow_f16:4096` and `pow_bf16:4096` are
-//! all 2^32 pairs of a 16-bit type.
+//! pairs, and sweeps against the integers of `exact64.rs`. `EFE_MATH_SWEEP=pow:32` sweeps over 32
+//! blocks of 2^20 pairs in each rectangle, as in `double.rs`, and `pow_tiny:32` over those with an x
+//! below the normal range. `pow_f16:4096` and `pow_bf16:4096` are all 2^32 pairs of a 16-bit type.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -494,10 +494,13 @@ const RECTANGLES: &[(u32, u32, u32, u32)] = &[
     (0x3F00_0000, 24, 0xBF00_0000, 26), // the same with y below 0
     (0x0080_0000, 30, 0x3C80_0000, 25), // x up to 4, y from 1/64 to 1
     (0x3F70_0000, 21, 0x4300_0000, 25), // x from 0.94 to 1.25, y from 128 to 2048
-    (0x0000_0000, 23, 0x3F00_0000, 23), // x below the normal range, y from 1/2 to 1
 ];
+/// An x below the normal range, y from 1/16 to 1. It has an item of its own in the log of the long
+/// sweeps, because `pow` once had a smaller rectangle here, whose pairs came back after 2^23.
+const TINY: &[(u32, u32, u32, u32)] = &[(0x0000_0000, 23, 0x3D80_0000, 25)];
 
-// Odd strides reach every pattern, and these two are far from a simple ratio.
+// Odd strides reach every pattern, and these two are far from a simple ratio. The pairs differ up to
+// 2^bits, for the larger `bits` of the two, and then they come back: `a_sweep_over_powers` checks that.
 const X_STRIDE: u32 = 0x9E37_79B1;
 const Y_STRIDE: u32 = 0x85EB_CA77;
 
@@ -544,13 +547,13 @@ fn sweep(rectangle: (u32, u32, u32, u32), first: u32, count: usize) -> (f64, (u3
 
 #[test]
 fn a_sweep_over_powers() {
-    let long = std::env::var("EFE_MATH_SWEEP").ok();
-    let long = long
-        .as_ref()
-        .and_then(|items| items.split(',').find_map(|i| i.strip_prefix("pow:")))
-        .map(blocks);
-    for r in RECTANGLES {
-        let (worst, p, off) = if let Some((_, first, n)) = long {
+    let items = std::env::var("EFE_MATH_SWEEP").unwrap_or_default();
+    let long = |name| items.split(',').find_map(|i| i.strip_prefix(name));
+    let (usual, tiny) = (long("pow:").map(blocks), long("pow_tiny:").map(blocks));
+    let all = RECTANGLES.iter().map(|r| (r, usual));
+    for (r, long) in all.chain(TINY.iter().map(|r| (r, tiny))) {
+        let (worst, p, off) = if let Some((all, first, n)) = long {
+            assert!(all << 20 <= 1 << r.1.max(r.3), "{r:x?} has fewer pairs");
             let all = in_parallel(n, |i| sweep(*r, low32((first + i) as u64) << 20, 1 << 20));
             let off = all.iter().map(|s| s.2).sum();
             let worst = all
@@ -570,20 +573,34 @@ fn a_sweep_over_powers() {
 }
 
 /// Compares the results at `count` pairs of a 16-bit type with the exact ones, rounded to an `f32` and
-/// then to the type. NaNs bit by bit. How many of them needed arithmetic. Call it on a large stack.
-fn sweep_narrow(t: &str, first: u32, stride: u32, count: usize) -> usize {
-    let mut arithmetic = 0;
+/// then to the type. NaNs bit by bit. How many have a finite x that isn't 0, and how many needed
+/// arithmetic. Call it on a large stack.
+fn sweep_narrow(t: &str, first: u32, stride: u32, count: usize) -> (usize, usize) {
+    let (.., infinity, _) = NARROW.into_iter().find(|n| n.0 == t).expect("a type");
+    let (mut finite, mut arithmetic) = (0, 0);
     let got = narrow_results(t, first, stride, count);
     for (i, got) in got.into_iter().enumerate() {
         let n = (first + low32(i as u64)).wrapping_mul(stride);
         let (x, y) = (widened(t, n >> 16), widened(t, n & 0xFFFF));
+        // From the pattern and not from `x`, which a fault in `widened` could turn into a NaN.
+        finite += usize::from((1..infinity).contains(&(n >> 16 & 0x7FFF)));
         let want = narrow_power(t, x, y, &mut arithmetic);
         assert!(
             low32(got) == want,
             "{t}: {x:e} ** {y:e} is {got:04x}, not {want:04x}"
         );
     }
-    arithmetic
+    (finite, arithmetic)
+}
+
+/// Whether enough of a sweep needed arithmetic: more than 1 of 100 pairs whose x is finite and not 0.
+/// A part of a sweep can have no such x, only infinity and NaNs, and then none can.
+fn enough((finite, arithmetic): (usize, usize)) -> bool {
+    if finite == 0 {
+        arithmetic == 0
+    } else {
+        arithmetic > finite / 100
+    }
 }
 
 fn narrow_results(t: &str, first: u32, stride: u32, count: usize) -> Vec<u64> {
@@ -609,24 +626,54 @@ fn a_sweep_over_powers_of_16_bits() {
             .as_ref()
             .and_then(|items| items.split(',').find_map(|i| i.strip_prefix(&item)))
             .map(blocks);
-        let (count, arithmetic) = if let Some((_, first, n)) = long {
+        let (count, found) = if let Some((_, first, n)) = long {
             let all = in_parallel(n, |i| {
                 sweep_narrow(t, low32((first + i) as u64) << 20, 1, 1 << 20)
             });
-            (n << 20, all.into_iter().sum())
+            let sum = |a: (usize, usize), b: (usize, usize)| (a.0 + b.0, a.1 + b.1);
+            (n << 20, all.into_iter().fold((0, 0), sum))
         } else {
             let n = 4 * STEP;
-            (n, on_a_large_stack(|| sweep_narrow(t, 0, X_STRIDE, n)))
+            let found = on_a_large_stack(|| sweep_narrow(t, 0, X_STRIDE, n));
+            assert!(found.1 > n / 100, "{t}: {found:?}");
+            (n, found)
         };
-        println!("{t}: {count} pairs are right, {arithmetic} of them not a special case");
-        assert!(arithmetic > count / 100);
+        println!(
+            "{t}: {count} pairs are right, {} of them not a special case",
+            found.1
+        );
+        assert!(enough(found), "{t}: {found:?}");
     }
+    // The last pairs of `f16` have a NaN for x, so the last piece of a long sweep has only special
+    // cases. A finite x without any arithmetic is what must not pass.
+    let last = on_a_large_stack(|| sweep_narrow("f16", 0xFFF0_0000, 1, STEP));
+    assert!(last == (0, 0) && enough(last));
+    assert!(!enough((STEP, 0)) && !enough((STEP, STEP / 100)));
+}
+
+/// Results that are 0 because y ln x is from -720 to -762. There a unit of the bounds is so small that
+/// the distance between two `f32`s is up to 2^1048 of them, more than an `f64` holds.
+#[test]
+fn powers_far_below_the_range() {
+    let pairs: Vec<(u32, u32)> = (1040..1100_u16)
+        .flat_map(|n| [(0.5, f32::from(n)), (2.0, -f32::from(n))])
+        .map(|(x, y): (f32, f32)| (x.to_bits(), y.to_bits()))
+        .collect();
+    let mut near = 0;
+    for (p, got) in pairs.iter().zip(wide("f32", &pairs)) {
+        let exact = exact_power(p.0, p.1);
+        near += usize::from(matches!(exact, exact64::Exact::Near { .. }));
+        assert!(got == 0 && nearest32(exact) == 0, "{}", pair(p.0, p.1));
+        assert!(error32(got, exact) < 1e-200, "{}", pair(p.0, p.1));
+    }
+    assert!(near > 60);
 }
 
 /// Results for `the_same_bits_on_every_system`.
 pub fn some_results() -> Vec<u64> {
     let mut out = Vec::new();
-    for r in RECTANGLES {
+    // The last one was a rectangle of the sweeps. It stays here, so that the hash stays the same.
+    for r in RECTANGLES.iter().chain(&[(0, 23, 0x3F00_0000, 23)]) {
         out.extend(on_a_large_stack(|| results(*r, 0, STEP)));
     }
     for t in ["f16", "bf16"] {
