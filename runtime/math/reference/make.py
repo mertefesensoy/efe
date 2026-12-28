@@ -253,7 +253,9 @@ HARD = {
     ),
     "sin": (),
     "cos": (),
-    "tanh": (),
+    "tanh": (
+        0x3AC37DE2, 0x3CD41B91, 0x3EEE0566, 0x40ACB4D0,
+    ),
 }
 
 # Arguments of f64 with the largest errors that the sweeps of the test have found.

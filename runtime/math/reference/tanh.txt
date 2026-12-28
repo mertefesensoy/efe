@@ -950,6 +950,11 @@ c3302a3c bf800000 0
 40fb706a 3f7ffffb -1411
 40fb706b 3f7ffffb -1411
 40fb706c 3f7ffffb -1410
+# nearest to a middle
+3ac37de2 3ac37dd9 -32768
+3cd41b91 3cd40f70 -32768
+3eee0566 3ede3cbe 32768
+40acb4d0 3f7ffd50 -32768
 
 [f64]
 # any result but 1
