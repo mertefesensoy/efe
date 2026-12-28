@@ -166,6 +166,10 @@ refuses on purpose don't count. If `efe build` can't build a program, it shows t
 - **[The reference](docs/reference.md)** has every rule of the language, and how the toolchain is built and tested.
 - **[The plan for the compiler](docs/self-hosting/compiler.md)** shows how Efe learns to compile itself.
 
+## How Efe is built
+
+I design Efe and make its decisions. The code is written with AI coding agents, and tested on Windows, macOS and Linux.
+
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Please report a security problem

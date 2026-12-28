@@ -153,6 +153,10 @@ efe build examples/primes.efe
 - **[參考手冊](docs/reference.md)**（英文）包含語言的所有規則，以及工具鏈的建置和測試方式。
 - **[編譯器計畫](docs/self-hosting/compiler.md)**（英文）說明 Efe 如何一步步學會編譯自己。
 
+## Efe 是如何開發的
+
+Efe 由我設計，各項決定也由我來做。程式碼使用 AI 程式開發代理撰寫，並在 Windows、macOS 和 Linux 上測試。
+
 ## 參與貢獻
 
 歡迎回報 bug、提出想法和送出 pull request，請看 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。安全性問題請[私下回報](SECURITY.md)。
