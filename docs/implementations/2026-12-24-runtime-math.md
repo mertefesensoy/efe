@@ -71,6 +71,20 @@ What the owner decided for this track:
 | `runtime/math/reference/make.py` | Writes the reference results, `reference/*.txt` |
 | `crates/efe_cli/tests/runtime_math.rs` | The tests |
 
+### The plan to finish (2026-12-28)
+
+The work went on after `main` was merged in (7c53fe8). In this order, each piece with a commit of its own:
+
+| # | Piece | State |
+|---|---|---|
+| A | The findings of the independent check: the distances that are off by one unit, the hash of `log`, what the hash of the code doesn't cover, narrow types that are rounded twice | to do |
+| B | What the narrow types still lack: the plan above never said what that is, so the list comes first | to do |
+| C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | to do |
+| D | A script for the long sweeps of `f64` and the powers that can stop and go on | to do |
+| E | The hard cases of `sin`, `cos` and `tanh`, when the run over their parts is through | waits for the run |
+
+The code of the `f32` functions doesn't change in any of them. It is what the run over all arguments checks.
+
 ## 3. Implementation Approach
 
 **Scalar code without branches.** Each function is a chain of operations on plain `f32`, `f64`
