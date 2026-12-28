@@ -171,6 +171,11 @@ bu sayıya dahil değildir. Diğer programlarda `efe build`, henüz derleyemedi�
   anlatır.
 - **[Derleyici planı](docs/self-hosting/compiler.md)** (İngilizce) Efe'nin kendi kendini derlemeyi nasıl öğrendiğini gösterir.
 
+## Efe nasıl geliştiriliyor?
+
+Efe'yi ben tasarlıyorum, kararlarını da ben veriyorum. Kod, yapay zekâ kodlama ajanlarıyla yazılıyor ve Windows, macOS ve
+Linux'ta test ediliyor.
+
 ## Katkıda bulunma
 
 Hata bildirimleri, fikirler ve pull request'ler memnuniyetle karşılanır: [CONTRIBUTING.md](CONTRIBUTING.md) (İngilizce).
