@@ -80,7 +80,7 @@ The tests that `backend.md` names for this step, with results from the interpret
 ## 7. What is done, and what comes next
 
 - [x] `match`
-- [ ] `for`
+- [x] `for`
 - [ ] The block counter
 - [ ] `efe build`, texts, `CHANGELOG.md`, the function `simple`
 - [ ] A recommendation on the open question of step 1: whether `facts.efe` should check result types, and the range of untyped constants

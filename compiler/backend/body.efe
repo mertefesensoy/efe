@@ -54,6 +54,8 @@ enum Where {
     /// A constant, and so is the next one: the text `str.<n>`.
     Number(digits: str),
     Text(n: i64),
+    /// A range without an object: the two bounds, which stand where they always did.
+    Range(start: Option[m.ValueId], end: Option[m.ValueId]),
 }
 
 /// What is still to be printed of the function, the next thing last.
@@ -261,7 +263,7 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
                 if args[i].label != "" {
                     s = print_text(s, args[i].label + ": ");
                 }
-                s = printed(s, module, b.values[args[i].value.n], args[i].value);
+                s = printed(s, module, b, args[i].value);
             }
             call(s, "rt.print.line", [])
         }
@@ -301,6 +303,14 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
                 s.todo = push(s.todo, Todo.Lines(text: f".L{first + i}:\n"));
             }
             s
+        }
+        // No code: whoever reads the range reads its bounds.
+        m.Kind.Range(start, end) => stands(s, o, Where.Range(start: start, end: end)),
+        m.Kind.For(item, items, body: inner) => {
+            match s.values[items.n] {
+                Where.Range(start, end) => loop(s, module, b, o, Loop(item: item, body: inner, start: start), end),
+                _ => missing(s, o),
+            }
         }
         m.Kind.While(cond, body: inner) => {
             let again = f".L{s.out.label}";
@@ -359,7 +369,12 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
 
 /// Adds the code of an op whose operands are in place, a block for each of its checks, and
 /// the store of its result. `left` and `right` are its operands.
-fn computed(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.ValueId) -> State {
+fn computed(s: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.ValueId) -> State {
+    store(checked(s, o, code, left, right), o)
+}
+
+/// The same without the store.
+fn checked(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.ValueId) -> State {
     let mut s = s0;
     if code.missing {
         return missing(s, o);
@@ -370,7 +385,7 @@ fn computed(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.Val
     for i in 0..len(code.fails) {
         s = failure(s, o, first + i, code.fails[i], left, right);
     }
-    store(s, o)
+    s
 }
 
 /// Jumps to `arm` if the pattern `p` matches the number in `rax`, of the type `of`, and goes on below if
@@ -407,8 +422,124 @@ fn against(digits: str) -> str {
     right.before + f"  cmp rax, {right.text}\n"
 }
 
+// ----- A loop over a range (section 7) -----
+
+struct Loop { item: m.ValueId; body: m.RegionId; start: Option[m.ValueId]; }
+
+/// A bound: where it is, and its type.
+struct Bound { at: Where; of: m.Elem; }
+
+/// A bound of a loop whose variable is a `to`. A constant without a type counts as a `to` if that
+/// has the number. If not, it is an `i64` below 0, and else a `u64`.
+fn bound(s: State, module: m.Module, b: m.Body, v: m.ValueId, to: m.Elem) -> Bound {
+    let digits = untyped(s, module, b, v);
+    let of = if digits != "" && conversion.constant(digits, to) != "" { to } else { type_of_count(s, module, b, v) };
+    Bound(at: s.values[v.n], of: of)
+}
+
+/// The code of the `for` `o`. The body stands once, and the test for the next step after it.
+fn loop(s0: State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.ValueId]) -> State {
+    let mut s = s0;
+    let to = number.elem(module, b.values[l.item.n]);
+    let high = match end {
+        Option.Some(v) => bound(s, module, b, v, to),
+        Option.None => {
+            // Nothing after this runs, so the body needs no code.
+            return checked(s, o, number.one(f"  jmp .L{s.out.label}\n", "rt.fail.range_open", []), l.item, l.item);
+        }
+    };
+    let low = match l.start {
+        Option.Some(v) => bound(s, module, b, v, to),
+        Option.None => Bound(at: Where.Number(digits: "0"), of: to),
+    };
+    let at = free(s);
+    s.homes = s.homes + 1;
+    s.values[l.item.n] = Where.Home(at: at);
+    let step = f".L{s.out.label}";
+    let next = f".L{s.out.label + 1}";
+    let after = f".L{s.out.label + 2}";
+    s.out.label = s.out.label + 3;
+
+    if has_all(to, low.of) && has_all(to, high.of) {
+        // The number before is below the end, so adding 1 can't go past `to`.
+        let right = operand(high.at);
+        let test = right.before + f"  cmp rax, {right.text}\n";
+        let signed = number.is_signed(to);
+        let from = if signed { "jge" } else { "jae" };
+        let below = if signed { "jl" } else { "jb" };
+        s.code = s.code + load("rax", low.at) + test + f"  {from} {after}\n"
+            + f"{step}:\n  mov qword ptr [{at}], rax\n";
+        let again = f"{next}:\n  mov rax, qword ptr [{at}]\n  add rax, 1\n" + test + f"  {below} {step}\n";
+        s.todo = push(s.todo, Todo.Lines(text: again + after + ":\n"));
+        s.todo = push(s.todo, Todo.Region(id: l.body, next: 0, end: End(home: "", label: next)));
+        return s;
+    }
+
+    // The bounds are compared exactly. If there is a first step, `to` has to hold the first number,
+    // and then the last one.
+    let begin = f".L{s.out.label}";
+    let fits = f".L{s.out.label + 1}";
+    s.out.label = s.out.label + 2;
+    s.code = s.code + load("rax", low.at) + load("rcx", high.at) + begins(low.of, high.of, begin, after) + begin + ":\n";
+    s = checked(s, o, conversion.bound(low.of, to, "first", s.out.label), l.item, l.item);
+    s.code = s.code + load("rax", high.at) + "  sub rax, 1\n";
+    if number.is_signed(low.of) && !number.is_signed(high.of) {
+        // With an end of 0 this is -1, and it fits: the first number is no larger, and it fitted.
+        s.code = s.code + f"  jb {fits}\n";
+    }
+    s = checked(s, o, conversion.bound(high.of, to, "last", s.out.label), l.item, l.item);
+    let last = free(s);
+    s.homes = s.homes + 1;
+    s.code = s.code + f"{fits}:\n  mov qword ptr [{last}], rax\n" + load("rax", low.at) + f"{step}:\n  mov qword ptr [{at}], rax\n";
+    // The variable may have no number after the last one.
+    let again = f"{next}:\n  mov rax, qword ptr [{at}]\n  cmp rax, qword ptr [{last}]\n  je {after}\n  add rax, 1\n  jmp {step}\n";
+    s.todo = push(s.todo, Todo.Lines(text: again + after + ":\n"));
+    s.todo = push(s.todo, Todo.Region(id: l.body, next: 0, end: End(home: "", label: next)));
+    s
+}
+
+/// Whether `to` has every number of `from`, which may be the same type.
+fn has_all(to: m.Elem, from: m.Elem) -> bool {
+    to == from || conversion.holds(to, from)
+}
+
+/// Goes on below if the start in `rax` is below the end in `rcx`, or jumps to `begin`. If it isn't, it
+/// jumps to `after`. The words of a signed type and of `u64` can't be compared as they are, so there the
+/// sign comes first.
+fn begins(low: m.Elem, high: m.Elem, begin: str, after: str) -> str {
+    if low != m.Elem.U64 && high != m.Elem.U64 {
+        return f"  cmp rax, rcx\n  jge {after}\n";
+    }
+    let sign = if number.is_signed(low) {
+        f"  test rax, rax\n  js {begin}\n"
+    } else if number.is_signed(high) {
+        f"  test rcx, rcx\n  js {after}\n"
+    } else {
+        ""
+    };
+    sign + f"  cmp rax, rcx\n  jae {after}\n"
+}
+
+/// Prints a bound of a range, or nothing if it is left out.
+fn bound_printed(s: State, module: m.Module, b: m.Body, v: Option[m.ValueId]) -> State {
+    match v {
+        Option.Some(v: x) => {
+            let of = if number.is_signed(type_of_count(s, module, b, x)) { "rt.print.int" } else { "rt.print.uint" };
+            call(s, of, [x])
+        }
+        Option.None => s,
+    }
+}
+
 /// Prints one value, as its type asks.
-fn printed(s: State, module: m.Module, t: m.TypeId, v: m.ValueId) -> State {
+fn printed(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> State {
+    match s.values[v.n] {
+        Where.Range(start, end) => {
+            return bound_printed(print_text(bound_printed(s, module, b, start), ".."), module, b, end);
+        }
+        _ => {}
+    }
+    let t = b.values[v.n];
     match module.types[t.n] {
         m.Type.Str => call(s, "rt.print.text", [v]),
         m.Type.Unit => print_text(s, "()"),
@@ -495,6 +626,8 @@ fn load(to: str, w: Where) -> str {
         Where.Home(at) => f"  mov {to}, qword ptr [{at}]\n",
         Where.Number(digits) => if is_short(digits) { f"  mov {to}, {digits}\n" } else { f"  movabs {to}, {digits}\n" },
         Where.Text(n) => f"  lea {to}, [rip + str.{n}]\n",
+        // Only a `for` and a `print` read a range, and neither loads it.
+        Where.Range(..) => "",
     }
 }
 

@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 /// They change with the backend, the assembler, the `.exe` writer, the runtime and the
 /// example. Then take the numbers that the failed test shows, but only if the tests of
 /// that part pass.
-const PRIMES: (usize, u64) = (26_624, 0x7f2b_edaa_58be_b225);
+const PRIMES: (usize, u64) = (26_624, 0x34c0_fda0_9910_6201);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -152,7 +152,7 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
          4 |     print(\"ü\", 2 + 3);\n  \
            |                ^\n  \
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
-         whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops and printing so far\n  \
+         whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops, `for` loops over a range and printing so far\n  \
            = note: this number has no type yet. Write `2_i64`, or give the variable a type, as in `let x: i64 = 5`\n  \
            = note: for a bug report: the native backend can't compile `const` on `{{integer}}` yet\n",
         path.display()
@@ -251,9 +251,12 @@ fn a_note_suggests_only_what_helps() {
     let tensor = said("fn main() {\n    print(2);\n    print([1.0, 2.0]);\n}\n");
     let note = "= note: this number has no type yet, and `efe build` needs one. That isn't enough here: other parts of the program aren't covered either\n";
     assert!(tensor.contains(note), "{tensor}");
-    let note = "= note: `for` loops aren't covered yet, but `while` loops are\n";
-    let range = said("fn main() {\n    for i in 0..3 { print(i); }\n}\n");
-    assert!(range.contains(note), "{range}");
+    // `n` gets its type where the loop uses it, which is refused too. It goes away with the first one.
+    let weak = said("fn main() {\n    let n = 3;\n    for i in 0..n { print(i, n); }\n}\n");
+    assert_eq!(suggested(&weak), "3_i64", "{weak}");
+    // A type for the number wouldn't help the other loop.
+    let list = said("fn main() {\n    print(2);\n    for x in [1_i64, 2] { print(x); }\n}\n");
+    assert!(list.contains(note), "{list}");
 }
 
 /// A place in the library says nothing to a user, so the message shows the call. And the

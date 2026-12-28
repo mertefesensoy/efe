@@ -831,17 +831,101 @@ fn every_powers() {
 
 // ----- `match`, `for` and blocks -----
 
-/// `match`, on one type of each kind.
+/// `match` on one type of each kind, and `for` over ranges whose bounds have each two of four types.
 #[test]
 fn all_flow() {
-    whole_cases("all_flow", &[flow::matches(&whole::FEW)], false);
+    let parts = [
+        flow::matches(&whole::FEW),
+        flow::loops(&flow::FOUR, whole::TYPES[6]),
+    ];
+    whole_cases("all_flow", &parts, false);
 }
 
 /// The same on all nine types, and with every error.
 #[test]
 #[ignore = "takes minutes in a debug build"]
 fn every_flow() {
-    whole_cases("every_flow", &[flow::matches(&whole::TYPES[..9])], true);
+    let types = &whole::TYPES[..9];
+    let parts = [flow::matches(types), flow::loops(types, whole::TYPES[6])];
+    whole_cases("every_flow", &parts, true);
+}
+
+/// Loops whose variable has another type than the bounds, and isn't an `i64`, as in `253..256` with a
+/// `u8`. No checked program has one, but the IR allows it. The interpreter reads no IR, so here only
+/// Rust says what has to come.
+fn other_items(test: &str, types: &[whole::Type], items: &[whole::Type]) {
+    let parts: Vec<whole::Cases> = items.iter().map(|&t| flow::loops(types, t)).collect();
+    let programs = parts.iter().zip(items).map(|(part, item)| {
+        let mut p = program(&format!(
+            "{}\nfn main() {{ run(which()); }}\n{WHICH}\n",
+            part.source
+        ));
+        let to = format!(" : {} in %", item.name);
+        assert!(p.ir.contains(" : i64 in %"));
+        p.ir = p.ir.replace(" : i64 in %", &to);
+        p
+    });
+    let texts = compile(&programs.collect::<Vec<_>>());
+    std::thread::scope(|scope| {
+        for ((part, item), got) in parts.iter().zip(items).zip(&texts) {
+            scope.spawn(move || {
+                let name = item.name;
+                let folder = folder(&format!("{test}_{name}"));
+                let exe = build(&folder, got, &from_environment);
+                let run =
+                    |case: usize| output(Command::new(&exe).env("EFE_CASE", case.to_string()));
+                assert_eq!(
+                    show(&run(0)),
+                    format!("status Some(0)\n{}", part.fits),
+                    "{name}"
+                );
+                let some = part.few();
+                println!(
+                    "{name}: {} lines, {} errors",
+                    part.fits.lines().count(),
+                    some.len()
+                );
+                for stop in some {
+                    let got = run(stop.case);
+                    assert_eq!(got.status.code(), Some(3), "{name}, case {}", stop.case);
+                    let text = String::from_utf8(got.stderr).expect("UTF-8");
+                    let why = stop.why.strip_suffix('|').expect("no hint");
+                    let first = text.lines().next().unwrap_or("");
+                    assert_eq!(first, format!("runtime error: {why}"), "{name}");
+                    assert!(!text.contains("= help"), "{text}");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn loops_with_another_variable() {
+    other_items(
+        "loops_with_another_variable",
+        &flow::FOUR,
+        &whole::TYPES[..9],
+    );
+}
+
+/// What the tables of `loops` don't have: a range without an end, before any other error, and one
+/// that a second loop and a `print` read too, also inside the first loop.
+#[test]
+fn loops_and_ranges() {
+    let src = text(&file("loops.efe"));
+    assert_eq!(src.matches(WHICH).count(), 1);
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("loops_and_ranges", &source);
+    let all = cases.agree(0);
+    assert_eq!(all.status.code(), Some(0));
+    for case in 1..=5 {
+        let got = cases.agree(case);
+        assert_eq!(got.status.code(), Some(3), "case {case}");
+        let text = String::from_utf8_lossy(&got.stderr).into_owned();
+        let open = text.starts_with("runtime error: a `for` loop needs a range with an end\n");
+        assert_eq!(open, case <= 3, "case {case}: {text}");
+    }
 }
 
 /// Constant shift counts that are out of range. The checker refuses them in a program, but IR that

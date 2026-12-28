@@ -166,7 +166,7 @@ impl Cases {
 }
 
 /// How far `v` is outside of `t`.
-fn off(t: Type, v: i128) -> i128 {
+pub fn off(t: Type, v: i128) -> i128 {
     if v < t.low { v - t.low } else { v - t.high }
 }
 

@@ -134,6 +134,17 @@ fn the_text_of_match() {
     assert_eq!(assemble(&got, None), "");
 }
 
+/// `for` with each kind of bounds: those that need no check, with a sign and without one, and those
+/// that are checked. Also a range without an end, and one that only a `print` reads.
+#[test]
+fn the_text_of_for() {
+    let got = compile(&[program(&text(&file("for.efe")))]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("for.s", &part);
+    assert_eq!(assemble(&got, None), "");
+}
+
 /// Every way through a function, and values that aren't numbers.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
@@ -1184,7 +1195,17 @@ fn refuses_ops_that_are_not_covered() {
         ),
         ("print(1.5_f64);", &format!("19: {NOT} `const` on `f64`")),
         ("print(f64(f()));", &format!("19: {NOT} `convert` on `f64`")),
-        ("for i in 0..f() { }", &format!("22: {NOT} `range`")),
+        // A range that needs an object: in a variable that can change, given by an arm, or taken by
+        // another function. The place is that of the range, or of what gives it.
+        (
+            "let mut r = 0..f(); r = 1..2; for i in r { }",
+            &format!("25: {NOT} a `range` that needs an object"),
+        ),
+        (
+            "let r = if true { 0..f() } else { 0..1 }; for i in r { }",
+            &format!("21: {NOT} `if` on `range`"),
+        ),
+        ("for i in [1, 2] { }", &format!("22: {NOT} `list.new`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
     ]);
 }

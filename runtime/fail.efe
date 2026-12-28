@@ -217,6 +217,44 @@ fn shift(negative: bool, size: u64, code: u64) {
     report.finish(0);
 }
 
+// ----- The range of a loop -----
+
+/// The range of a `for` has no end.
+pub fn range_open() {
+    report.begin();
+    output.text(raw.text("a `for` loop needs a range with an end"));
+    report.finish(0);
+}
+
+/// The loop's variable, of the type `code`, can't hold the first number.
+pub fn range_first_i64(v: i64, code: u64) {
+    variable(raw.text("this range starts at "), v < 0, wide.size(v), code);
+}
+
+pub fn range_first_u64(v: u64, code: u64) {
+    variable(raw.text("this range starts at "), false, v, code);
+}
+
+/// It can't hold the last number, which is the end less 1.
+pub fn range_last_i64(v: i64, code: u64) {
+    variable(raw.text("this range goes to "), v < 0, wide.size(v), code);
+}
+
+pub fn range_last_u64(v: u64, code: u64) {
+    variable(raw.text("this range goes to "), false, v, code);
+}
+
+fn variable(start: u64, negative: bool, size: u64, code: u64) {
+    report.begin();
+    output.text(start);
+    signed(negative, 0, size);
+    output.text(raw.text(", which the loop's variable can't hold: it is of type `"));
+    output.text(name(code));
+    output.text(raw.text("`, which holds "));
+    output.text(range(code));
+    report.finish(0);
+}
+
 // ----- Too many calls -----
 
 /// One call more than may be open. The function that was called is open already, but it has no
