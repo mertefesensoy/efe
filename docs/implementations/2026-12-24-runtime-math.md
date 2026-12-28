@@ -1,7 +1,7 @@
 # Math functions for the runtime, in Efe
 
 - **Date:** 2026-12-24
-- **Status:** written and tested; every `f32` is checked for all five functions. `pow64` doesn't keep its promise of 0.62 ulp everywhere, and what to do about it is open. The long sweeps of `f64` and the powers haven't run (section 6, "Where this stands")
+- **Status:** written and tested; every `f32` is checked for all five functions. `pow64` doesn't keep its promise of 0.62 ulp everywhere, and what to do about it is open. The long sweeps of `f64` and of powers in `f32` and `f64` are through, and those of the 16-bit types run (section 6, "Where this stands")
 - **Scope:** `runtime/math/`, `crates/efe_cli/tests/runtime_math.rs`
 
 Decisions here are named `math-1`, `math-2` and so on. They get project numbers after
@@ -57,8 +57,8 @@ What the owner decided for this track:
 | 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | done |
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | done |
 | 4 | `tanh` in `f32` | done |
-| 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
-| 6 | `**` in `f32` and `f64` (4.8) | written; `pow64` misses its bound of 0.62 ulp near `x` = 1.0078, at about 2 pairs in a million of the worst region; the long sweeps haven't run yet |
+| 5 | The five functions in `f64` (4.7) | done, the long sweeps too |
+| 6 | `**` in `f32` and `f64` (4.8) | written; `pow64` misses its bound of 0.62 ulp near `x` = 1.0078, at about 2 pairs in a million of the worst region. The long sweeps are through but for the 16-bit types |
 | 7 | What the narrow types still lack | done, see "The narrow types" in section 6 |
 
 | File | What it will hold |
@@ -80,7 +80,7 @@ The work went on after `main` was merged in (7c53fe8). In this order, each piece
 | A | The findings of the independent check: the distances that are off by one unit, the hash of `log`, what the hash of the code doesn't cover, narrow types that are rounded twice | done |
 | B | What the narrow types still lack: the plan above never said what that is, so the list comes first | done |
 | C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | done: CI passed it on Windows, Linux and macOS at f92114f |
-| D | A script for the long sweeps of `f64` and the powers that can stop and go on | done; the sweeps haven't run |
+| D | A script for the long sweeps of `f64` and the powers that can stop and go on | done; steps 1 to 6 of the sweeps are through |
 | E | The hard cases of `sin`, `cos` and `tanh`, when the run over their parts is through | done |
 
 The code of the `f32` functions doesn't change in any of them. It is what the run over all arguments checks.
@@ -751,7 +751,7 @@ Rounding `pow32` to 46 bits instead of 48 still passes, as 4.8 and the list abov
 
 ### The long sweeps of `f64` and the powers
 
-When this was written (2026-12-29) they hadn't run. `sweep64b.sh` in the folder `_lead2/long`, outside the repository, runs them with two threads at the lowest
+Steps 1 to 6 are through since 2026-12-29, 01:27, and step 7 runs. `sweep64b.sh` in the folder `_lead2/long`, outside the repository, runs them with two threads at the lowest
 priority, in pieces of up to about 2.5 minutes, and goes on from a log of what is finished. An item of `EFE_MATH_SWEEP` takes a
 range of blocks for that: `pow:32:0-15` is the first half of `pow:32`. Both halves together try the same arguments as the whole.
 
@@ -766,9 +766,24 @@ range of blocks for that: `pow:32:0-15` is the first half of `pow:32`. Both halv
 | 7 | `**` in `f16`, and in `bf16`: every pair | 2 x 4,096 | 90 min each |
 | 8 | `pow64_near`: two rectangles where the error is largest. Not in the script yet: it waits for the decision about `pow64` | | |
 
-The times come from two to four blocks of each kind, measured with two threads while the other check ran. Step 7 is new. The script runs step 6 after step 7, because it has to
-run again if `pow64` changes. All pairs of a rectangle are different, which the test
+The times come from two to four blocks of each kind, measured with two threads while the other check ran. Step 7 is new. If `pow64` changes, step 6
+has to run again. All pairs of a rectangle are different, which the test
 checks now. Before, the fifth one of `pow32` had only 2^23 different pairs, so its 32 blocks were 8 blocks four times.
+
+**Results of steps 1 to 6** (Windows 11, release build of eea3744, whose Efe code is the one of today). Every result is within its bound:
+
+| Sweep | Results | Largest error in ulp | Bound |
+|---|---|---|---|
+| `exp` | 134,217,728 | 0.52642 | 0.55 |
+| `log` | 100,663,296 | 0.50962 | 0.55 |
+| `sin` | 100,663,296 | 0.50714 | 0.55 |
+| `cos` | 100,663,296 | 0.50633 | 0.55 |
+| `tanh` | 100,663,296 | 0.58545 | 0.65 |
+| `pow32` | 142,606,336 different pairs | 0.5000000, and 3 not the nearest | 0.5000001 |
+| `pow64`, without the region beside 1.0078 | 146,800,640 | 0.52608 | 0.58 |
+
+They ran with the script from before, `sweep64.sh`. There the fifth rectangle of `pow32` had 8 blocks of different pairs. Its new form, `pow_tiny`, hasn't run in full: 2 of its
+32 blocks passed. In step 7 the last piece of `pow_f16`, 64 blocks, passed with the corrected test, with 0 pairs that need arithmetic. The old test asked for more than 1 in 100 there.
 
 ### Where this stopped (2026-12-24, 19:19)
 
@@ -857,8 +872,8 @@ argument is unchecked. The Efe code of these functions is the same today, and th
 
 **What isn't checked:**
 
-- `f64` and the powers beyond the points and the short sweeps of `cargo test`: the seven steps of `sweep64b.sh`. No sweep can
-  try all 2^64 arguments or pairs.
+- Every pair of `f16` and `bf16` for `**`: step 7 of the long sweeps, which runs. And `pow_tiny`.
+- `f64` and the powers in `f32` and `f64` at all arguments: no sweep can try 2^64 of them. `pow64` beside 1.0078 has only the searches above.
 - All arguments on Linux, macOS and ARM. CI runs the tests there, with some arguments of each function.
 - Rust 1.85: CI builds the workspace with it. The tests ran with 1.95.0 only.
 - Native code: no backend compiles these functions yet.
@@ -870,7 +885,7 @@ After that commit only the tests of the math functions, the reference file `pow.
 **Next:**
 
 1. The owner decides about `pow64`: A or B above.
-2. The long sweeps, with `sweep64b.sh`. Their largest errors go into `LARGEST_ERRORS` of `make.py` and `make_power.py`, where Python confirms them. If
+2. The rest of the long sweeps, with `sweep64b.sh`. The largest errors of all sweeps go into `LARGEST_ERRORS` of `make.py` and `make_power.py`, where Python confirms them. If
    `pow64.efe` changes, the lines of `pow64` have to leave the log first, because they stand for the old code.
 3. Row 16: the interpreter uses these functions.
 
