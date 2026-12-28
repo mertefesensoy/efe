@@ -6,9 +6,10 @@
 //! same source with each scalar type of a signature turned into a tensor. One test checks
 //! that both forms agree.
 //!
-//! **NaN.** The IR text lets an operation give any NaN. So where a result is compared with a
-//! reference, any NaN counts as any other (`same`). The functions themselves always
-//! return one pattern for each type, which `one_nan_for_each_type` checks bit by bit.
+//! **NaN.** The IR text lets an operation give any NaN. So where an `f32` result is compared
+//! with a reference, any NaN counts as any other (`same`). The functions themselves always
+//! return one pattern for each type, which `one_nan_for_each_type` checks bit by bit, and
+//! the comparisons of the narrow types do too.
 //!
 //! All 2^32 arguments of `f32` run only by hand, in a release build:
 //!

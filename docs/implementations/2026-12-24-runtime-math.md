@@ -424,8 +424,9 @@ ARM make different ones, so without this the hashes would differ between platfor
 |---|---|---|---|---|---|
 | `7f` | `7e` | `7e00` | `7fc0` | `7fc00000` | `7ff8000000000000` |
 
-Two rules follow for the tests. Where a result is compared with a reference, any NaN counts as any
-other, and the hashes of the 16-bit types have the fixed pattern in place of every NaN. Where the
+Two rules follow for the tests. Where an `f32` result is compared with a reference, any NaN counts as any
+other. For the narrow types that was so until 2026-12-28; now those comparisons are bit by bit. The hashes of the
+16-bit types have the fixed pattern in place of every NaN. Where the
 functions are compared with themselves on another platform, or with the Rust port, the bits
 of the NaN count too. `one_nan_for_each_type` checks them.
 
@@ -524,7 +525,8 @@ one number whether the interpreter gives the same bits there.
 
 Measured on this laptop while other work ran on it: with 8 threads about 2.4 parts a second for `exp`
 and `log`. With one thread a part takes 2.3 s for `exp`, 3.4 s for `log`, 5.5 s for `sin`, 5.0 s for `cos`
-and 4.2 s for `tanh`. From that, the time with 8 threads for what is left (estimated):
+and 4.2 s for `tanh`. From that, the time with 8 threads for what was left on
+2026-12-24 (estimated). Steps 1 to 3 are done since 2026-12-28:
 
 | Step | Parts | Arguments | Time |
 |---|---|---|---|
@@ -603,7 +605,7 @@ with the hard cases in the files:
 |---|---|
 | The last bit of the fourth word of `TURN` | No test fails. It moves the angle by less than `2^-64` of a turn, and only from 2^87 on. That is below `2^-25` of a step unless the result is smaller than about `2^-12`, and then the hard cases don't prove that it is harmless. Not settled |
 | The last bit of the fifth word | No test fails, and it has no effect: no argument reaches that bit |
-| The series of `tanh` used up to 1/4 | No test fails, **but it is not harmless**: up to `2^-13` of a step. The check of all arguments finds wrong results in the parts 998 and 999 within two seconds, such as `3e608deb` |
+| The series of `tanh` used up to 1/4 | No test fails, **but it is not harmless**: up to about `2^-13` of a step, by hand. The check of all arguments finds wrong results in the parts 998 and 999 within two seconds, such as `3e608deb` |
 | The last bit of the third word of `TURN` | Noticed by three tests |
 
 So for these three functions the tests alone don't protect the code. The hash of the code does, and it goes in when all
@@ -684,7 +686,8 @@ that passes. So a green run on a system means that it gives these bits.
 - *So far:* the same number on Windows 11, x86-64, in a debug and in a release build. Linux and macOS haven't run it.
 
 **Looked for in the tests and gone:** `powi`. The standard library says that its precision may differ between platforms. The
-tests used it for powers of 2 only. `two` in `exact64.rs` makes those from bits. Other functions of the platform's math library
+tests used it for powers of 2 only. `two` in `exact64.rs` makes those from bits. The interpreter itself still uses `powi` where it reads a pattern of a narrow type (`decode` in `round.rs`). That
+isn't changed here, and the hash covers it. Other functions of the platform's math library
 aren't used in these tests. The files are read with LF or CRLF.
 
 **Time.** All 28 tests take 17 to 18 s in debug and 3 s in release on this laptop (i7-13650HX), with the check of all arguments
@@ -774,7 +777,7 @@ Efe code and `exact.rs` are the same today. It goes on by itself. At this time t
 - `f64` and the powers beyond the points and the short sweeps of `cargo test`: the seven steps of `sweep64.sh`. No sweep can
   try all 2^64 arguments or pairs.
 - Linux, macOS and ARM: nothing has run there. `the_same_bits_on_every_system` answers it in CI.
-- `efe_cli` with its tests builds with Rust 1.85 on Windows (`cargo +1.85 check`), but its tests ran only with 1.95.0.
+- Rust 1.85: only `cargo +1.85 check -p efe_cli --test runtime_math` ran, on Windows. The tests ran with 1.95.0 only.
 - Native code: no backend compiles these functions yet.
 
 **The whole suite** at this state, in pieces, debug, Windows 11, rustc 1.95.0: 121 groups, 1,482 passed, none failed, 88 ignored.

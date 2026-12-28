@@ -103,7 +103,7 @@ fn error_in(format: &Format, got: u64, exact: Exact) -> f64 {
 }
 
 /// The size of the `f32` nearest to an exact result. A middle between the bounds counts as the
-/// exact result, and the even neighbour is taken: the bounds are 2^-80 of the result apart or less.
+/// exact result, and the even neighbour is taken: the bounds are 2^-79 of the result apart or less.
 pub fn nearest32(exact: Exact) -> u32 {
     let (low, above, e) = match exact {
         #[allow(clippy::cast_possible_truncation)]
