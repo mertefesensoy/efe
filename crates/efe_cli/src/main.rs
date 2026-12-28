@@ -7,6 +7,8 @@
 //!                           or write its exact bytes to <out.ir>
 //! efe run <file.efe> [--seed N] [-- <args>...]
 //!                           check a file, then run its `fn main()`
+//! efe build <file.efe> [-o <out.exe>] [--keep]
+//!                           check a file, then make a Windows program of it (experimental)
 //! efe --help                print usage
 //! efe --version             print the version
 //! ```
@@ -14,7 +16,8 @@
 //! `efe check` is where each stage of the toolchain plugs in. `efe ir` runs
 //! the same checks, then lowers the file to the IR (`efe_ir`) and prints its
 //! text form on stdout. `efe run` lowers it too, then interprets `main`
-//! (`efe_interp`); what the program prints goes to stdout.
+//! (`efe_interp`); what the program prints goes to stdout. `efe build` gives the
+//! IR to the native compiler, which is written in Efe (`native`, `toolchain`).
 //!
 //! - **Today** it runs the lexer, the parser, name resolution and the type and
 //!   shape checker. Each stage runs only when the ones before it were clean: a
@@ -63,6 +66,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 mod modules;
+mod native;
+mod toolchain;
 
 /// Stack size of the thread that checks each file (`efe check`, `efe ir`).
 const CHECK_STACK: usize = 8 * 1024 * 1024;
@@ -76,6 +81,7 @@ const USAGE: &str = "\
 usage: efe check <file.efe>...
        efe ir <file.efe> [-o <out.ir>]
        efe run <file.efe> [--seed N] [-- <args>...]
+       efe build <file.efe> [-o <out.exe>] [--keep]
        efe --help
        efe --version
 
@@ -84,6 +90,10 @@ commands:
   ir       check a file, then print its intermediate representation;
            -o writes its exact bytes to a file, the input an IR reader accepts
   run      check a file, then run its `fn main()`; --seed N seeds `normal` and `uniform`
+  build    check a file, then make a Windows program of it, on any system;
+           experimental: it covers only a small part of Efe so far.
+           Without -o, app.efe gives app.exe in the current folder.
+           --keep also writes the IR and the assembly text, as app.ir and app.s
 ";
 
 fn main() -> ExitCode {
@@ -111,6 +121,7 @@ fn main() -> ExitCode {
             }
         },
         Some("run") => run_file(args.collect()),
+        Some("build") => native::build(args),
         Some("--help" | "-h" | "help") => write_stdout(USAGE),
         Some("--version" | "-V") => write_stdout(&format!("efe {}\n", env!("CARGO_PKG_VERSION"))),
         _ => {
@@ -394,33 +405,12 @@ fn run_source(entry: &Path, path: &str, src: &str, seed: u64, args: &[String]) -
         eprintln!("error: internal: the IR of {path} breaks the verifier's rules: {b}");
         return ExitCode::from(1);
     }
-    let Some(main) = module.main else {
-        eprintln!("error: {path} has no `fn main()` to run");
-        eprintln!("  = help: add one: `fn main() {{ … }}`");
-        return ExitCode::from(1);
-    };
-    let Some(takes_args) = module.main_accepts_args() else {
-        let f = module.function(main);
-        let (src, span) = sources
-            .as_ref()
-            .and_then(|sources| {
-                sources
-                    .location(f.span)
-                    .map(|(id, span)| (sources.file_text(id), span))
-            })
-            .unwrap_or((src, f.span));
-        let lines = efe_resolve::LineIndex::new(src);
-        let (line, col) = lines.position(span.start);
-        let report = efe_lexer::render_report(
-            src,
-            span,
-            line,
-            col,
-            "`main` must take no parameters or one `list[str]`, and return nothing or a `Result`",
-            Some("write `fn main() { … }` or `fn main(args: list[str]) { … }`"),
-        );
-        eprint!("{}", with_path(&report, path));
-        return ExitCode::from(1);
+    let takes_args = match entry_args(&module, sources.as_ref(), path, src) {
+        Ok(takes_args) => takes_args,
+        Err(report) => {
+            eprint!("{report}");
+            return ExitCode::from(1);
+        }
     };
     if !takes_args && !args.is_empty() {
         eprintln!("error: `main` takes no program arguments");
@@ -439,6 +429,42 @@ fn run_source(entry: &Path, path: &str, src: &str, seed: u64, args: &[String]) -
         &options,
         &mut Stdout,
     ))
+}
+
+/// Whether `main` takes the program's arguments, or the report to print if there is no `main`
+/// that can be run.
+fn entry_args(
+    module: &efe_ir::Module,
+    sources: Option<&efe_resolve::Sources>,
+    path: &str,
+    src: &str,
+) -> Result<bool, String> {
+    let Some(main) = module.main else {
+        return Err(format!(
+            "error: {path} has no `fn main()` to run\n  = help: add one: `fn main() {{ … }}`\n"
+        ));
+    };
+    if let Some(takes_args) = module.main_accepts_args() {
+        return Ok(takes_args);
+    }
+    let f = module.function(main);
+    let (src, span) = sources
+        .and_then(|sources| {
+            sources
+                .location(f.span)
+                .map(|(id, span)| (sources.file_text(id), span))
+        })
+        .unwrap_or((src, f.span));
+    let (line, col) = efe_resolve::LineIndex::new(src).position(span.start);
+    let report = efe_lexer::render_report(
+        src,
+        span,
+        line,
+        col,
+        "`main` must take no parameters or one `list[str]`, and return nothing or a `Result`",
+        Some("write `fn main() { … }` or `fn main(args: list[str]) { … }`"),
+    );
+    Err(with_path(&report, path))
 }
 
 /// The exit status of a run, after printing a runtime error's report to

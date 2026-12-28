@@ -1,0 +1,98 @@
+object 1
+section .text align 16 size 343
+  55 48 89 e5 48 83 ec 40 b9 03 00 00 00 ff 15 00
+  00 00 00 b9 f5 ff ff ff ff 15 00 00 00 00 48 89
+  05 00 00 00 00 48 8d 05 d4 ff ff ff 48 89 05 00
+  00 00 00 48 8b 0d 00 00 00 00 ff 15 00 00 00 00
+  48 c7 04 24 14 00 00 00 e8 03 00 00 00 cc cc cc
+  55 48 89 e5 48 83 ec 20 48 8b 45 10 48 89 04 24
+  e8 0b 00 00 00 48 8d 65 00 5d c3 cc cc cc cc cc
+  55 48 89 e5 48 81 ec d0 00 00 00 48 8b 45 10 48
+  85 c0 74 0f 48 83 e8 01 48 89 04 24 e8 df ff ff
+  ff eb 05 e8 08 00 00 00 48 8d 65 00 5d c3 cc cc
+  55 48 89 e5 89 85 00 f0 ff ff 89 85 00 e0 ff ff
+  48 81 ec 00 20 00 00 e8 14 00 00 00 31 c0 48 8b
+  00 48 8d 65 00 5d c3 cc cc cc cc cc cc cc cc cc
+  55 48 89 e5 48 83 ec 30 31 c9 8b 15 00 00 00 00
+  4c 8d 05 00 00 00 00 45 31 c9 ff 15 00 00 00 00
+  0f b7 c0 48 89 05 00 00 00 00 48 8b 0d 00 00 00
+  00 48 8d 15 00 00 00 00 41 b8 08 02 00 00 4c 8d
+  4d f8 48 c7 44 24 20 00 00 00 00 ff 15 00 00 00
+  00 48 8d 65 00 5d c3 cc cc cc cc cc cc cc cc cc
+  55 48 89 e5 48 83 ec 20 48 8b 01 48 8b 40 10 48
+  89 05 00 00 00 00 e8 85 ff ff ff b9 07 00 00 00
+  ff 15 00 00 00 00 cc
+section .rdata align 4 size 4
+  3e 00 00 00
+section .data align 8 size 8
+  00 00 00 00 00 00 00 00
+section .bss align 8 size 528
+section .pdata align 4 size 72
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00
+section .xdata align 4 size 8
+  01 04 02 05 04 03 01 50
+symbol _start .text 0 line 9
+import __imp_SetErrorMode kernel32.dll SetErrorMode line 14
+import __imp_GetStdHandle kernel32.dll GetStdHandle line 16
+symbol global.out .bss 0 line 116
+symbol global.start .bss 8 line 118
+symbol global.filter .data 0 line 112
+import __imp_SetUnhandledExceptionFilter kernel32.dll SetUnhandledExceptionFilter line 21
+symbol fn.outer .text 80 line 27
+symbol end.0 .text 78 line 25
+symbol fn.deep .text 112 line 39
+symbol end.1 .text 107 line 37
+symbol fn.last .text 160 line 58
+symbol end.2 .text 158 line 56
+symbol fn.trace .text 208 line 72
+symbol end.3 .text 199 line 70
+symbol const.0 .rdata 0 line 108
+symbol global.trace .bss 32 line 124
+import __imp_RtlCaptureStackBackTrace kernel32.dll RtlCaptureStackBackTrace line 80
+symbol global.count .bss 24 line 122
+import __imp_WriteFile kernel32.dll WriteFile line 88
+symbol end.4 .text 295 line 92
+symbol fn.filter .text 304 line 94
+symbol global.fault .bss 16 line 120
+import __imp_ExitProcess kernel32.dll ExitProcess line 103
+symbol end.5 .text 343 line 105
+symbol pdata.0 .pdata 0 line 128
+symbol unwind.0 .xdata 0 line 149
+reloc .text 15 rel32 __imp_SetErrorMode line 14
+reloc .text 26 rel32 __imp_GetStdHandle line 16
+reloc .text 33 rel32 global.out line 17
+reloc .text 47 rel32 global.start line 19
+reloc .text 54 rel32 global.filter line 20
+reloc .text 60 rel32 __imp_SetUnhandledExceptionFilter line 21
+reloc .text 220 rel32 const.0 line 77
+reloc .text 227 rel32 global.trace line 78
+reloc .text 236 rel32 __imp_RtlCaptureStackBackTrace line 80
+reloc .text 246 rel32 global.count line 82
+reloc .text 253 rel32 global.out line 83
+reloc .text 260 rel32 global.start line 84
+reloc .text 285 rel32 __imp_WriteFile line 88
+reloc .text 322 rel32 global.fault line 100
+reloc .text 338 rel32 __imp_ExitProcess line 103
+reloc .data 0 addr64 fn.filter line 113
+reloc .pdata 0 rva32 _start line 129
+reloc .pdata 4 rva32 end.0 line 130
+reloc .pdata 8 rva32 unwind.0 line 131
+reloc .pdata 12 rva32 fn.outer line 132
+reloc .pdata 16 rva32 end.1 line 133
+reloc .pdata 20 rva32 unwind.0 line 134
+reloc .pdata 24 rva32 fn.deep line 135
+reloc .pdata 28 rva32 end.2 line 136
+reloc .pdata 32 rva32 unwind.0 line 137
+reloc .pdata 36 rva32 fn.last line 138
+reloc .pdata 40 rva32 end.3 line 139
+reloc .pdata 44 rva32 unwind.0 line 140
+reloc .pdata 48 rva32 fn.trace line 141
+reloc .pdata 52 rva32 end.4 line 142
+reloc .pdata 56 rva32 unwind.0 line 143
+reloc .pdata 60 rva32 fn.filter line 144
+reloc .pdata 64 rva32 end.5 line 145
+reloc .pdata 68 rva32 unwind.0 line 146

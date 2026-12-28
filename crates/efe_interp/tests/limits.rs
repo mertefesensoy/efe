@@ -146,3 +146,81 @@ fn match_arms_count_as_blocks() {
         "{e}"
     );
 }
+
+/// `m[k] = push(get_or(m, k, []), v)` reads the value in place (decision 201), and
+/// still counts as the call that it is written as, and as the block that the `match` in
+/// `get_or` opens (F14, decision 303). So moves don't decide where a program stops.
+#[test]
+fn a_get_or_in_place_meets_the_limits_of_a_call() {
+    // `calls` functions are open around the op, with `blocks` blocks in all.
+    let program = |calls: usize, blocks: usize, op: &str| {
+        // Every call but the innermost has `each` blocks open, at least two, and the
+        // last `rest` of them one more.
+        let (each, rest) = (blocks / (calls - 1), blocks % (calls - 1));
+        let inside = |n: usize, call: &str| {
+            (0..n).fold(call.to_owned(), |inner, _| format!("if true {{ {inner} }}"))
+        };
+        format!(
+            "fn hide(x) -> _ {{ x }}
+let WORDS = hide(push([], \"x\"));
+fn last() {{
+    let mut m: map[str, list[i64]] = [\"a\": [1]];
+    {op}
+    print(m);
+}}
+fn down(n: i64) {{
+    if n > 1 {{
+        if n > {rest} {{ {} }} else {{ {} }}
+    }} else {{ {} }}
+}}
+fn main() {{ down({}); }}
+",
+            inside(each - 2, "down(n - 1);"),
+            inside(each - 1, "down(n - 1);"),
+            inside(each - 1 + rest.min(1), "last();"),
+            calls - 1
+        )
+    };
+    let present = "m[\"a\"] = push(get_or(m, \"a\", []), 2);";
+    let missing = "m[\"b\"] = push(get_or(m, \"b\", []), 2);";
+    let unfit = "m[\"b\"] = push(get_or(m, \"b\", WORDS), 2);";
+    let both = |src: &str| {
+        let with = |moves: bool| {
+            let options = Options {
+                moves,
+                ..Options::default()
+            };
+            outcome(src, &options).map(|(out, _)| out)
+        };
+        let (on, off) = (with(true), with(false));
+        assert_eq!(on, off, "with moves and without:\n{src}");
+        on
+    };
+    let too_many = |out: Result<String, String>, what: &str| {
+        let e = out.expect_err("above a limit");
+        assert!(e.starts_with(&format!("runtime error: {what}")), "{e}");
+        e
+    };
+    let (calls, blocks) = (
+        "too many nested calls: the limit is 1000",
+        "too deeply nested",
+    );
+    for (op, prints) in [
+        (present, "[\"a\": [1, 2]]\n"),
+        (missing, "[\"a\": [1], \"b\": [2]]\n"),
+    ] {
+        // The 999th call, the 1,000th and the 1,001st.
+        assert_eq!(both(&program(998, 2500, op)).as_deref(), Ok(prints));
+        assert_eq!(both(&program(999, 2500, op)).as_deref(), Ok(prints));
+        too_many(both(&program(1000, 2500, op)), calls);
+        // The 4,999th block, the 5,000th and the 5,001st, which opens in the prelude.
+        assert_eq!(both(&program(999, 4998, op)).as_deref(), Ok(prints));
+        assert_eq!(both(&program(999, 4999, op)).as_deref(), Ok(prints));
+        let e = too_many(both(&program(999, 5000, op)), blocks);
+        assert!(e.contains("called from t.efe:5:"), "{e}");
+        // With both at their limit, the call is first.
+        too_many(both(&program(1000, 5000, op)), calls);
+    }
+    // Arguments that don't fit each other are an error before the call.
+    too_many(both(&program(1000, 5000, unfit)), "`get_or`'s `V` is");
+}

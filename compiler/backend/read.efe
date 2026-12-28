@@ -1,0 +1,92 @@
+// Reads an IR file for the backend. What is wrong with it is shown with two places: the one
+// in the IR file, and the one in the source that its line comes from.
+
+import backend.data as data;
+import backend.names;
+import ir.check as rules;
+import ir.module as m;
+import ir.parse;
+import ir.source;
+
+/// The module that `src` is, or why it is none. `path` is how an error calls the IR file.
+/// `role` says whose sources it was made from, and `entry` is the path of the program's
+/// entry file, as in `main.ir:7:3: … and on the next line `  it comes from main.efe:2:5`.
+pub fn module(path: str, src: str, role: names.Role, entry: str) -> Result[m.Module, str] {
+    let read = parse.parse(src);
+    if read.error != "" {
+        return Result.Err(e: shown(path, src, role, entry, read.at, read.error));
+    }
+    let broken = rules.check(read.module);
+    if broken.why != "" {
+        return Result.Err(e: shown(path, src, role, entry, broken.at, broken.why));
+    }
+    Result.Ok(v: read.module)
+}
+
+fn shown(path: str, src: str, role: names.Role, entry: str, at: i64, why: str) -> str {
+    let first = f"{path}:{source.position(src, at)}: {why}";
+    match origin(line(src, at)) {
+        Option.Some(v: o) => {
+            let from = match role {
+                names.Role.Program => if o.label == "std" { "std/prelude.efe" } else { data.path(entry, o.label) },
+                names.Role.Runtime => data.given([], role, o.label).path,
+            };
+            f"{first}\n  it comes from {from}:{o.place}"
+        }
+        Option.None => first,
+    }
+}
+
+/// The line of byte `at`, without its end.
+fn line(src: str, at: i64) -> str {
+    let mut from = if at > len(src) { len(src) } else { at };
+    let mut to = from;
+    while from > 0 && src[from - 1] != 10 {
+        from = from - 1;
+    }
+    while to < len(src) && src[to] != 10 {
+        to = to + 1;
+    }
+    src[from..to]
+}
+
+/// A place in the source: the module, and a line and a column as in `20:17`.
+struct Origin { label: str; place: str; }
+
+/// The place at the end of a line of IR, as in `@output:20:17..20:28`. A function's line and
+/// that of an op with regions have ` {` after it. **It comes from the text and not from the
+/// module,** since a file that can't be read gives none.
+fn origin(line: str) -> Option[Origin] {
+    let mut end = len(line);
+    if end > 2 && line[end - 2..] == " {" {
+        end = end - 2;
+    }
+    let mut from = end;
+    while from > 0 && line[from - 1] != 64 {
+        from = from - 1;
+    }
+    if from == 0 {
+        return Option.None;
+    }
+    // The four numbers from the back, with one or two characters between them. In front of
+    // them the module's name stands, if there is one.
+    let second_col = number(line, end);
+    let second = number(line, second_col - 1);
+    let col = number(line, second - 2);
+    let first = number(line, col - 1);
+    let whole = second_col < end && second < second_col - 1 && col < second - 2 && first < col - 1;
+    if !whole || first < from || line[second - 2..second] != ".." || line[col - 1] != 58 || line[second_col - 1] != 58 {
+        return Option.None;
+    }
+    let label = if first == from { "" } else { line[from..first - 1] };
+    Option.Some(v: Origin(label: label, place: line[first..second - 2]))
+}
+
+/// Where the digits begin that end at `end`.
+fn number(line: str, end: i64) -> i64 {
+    let mut from = end;
+    while from > 0 && line[from - 1] >= 48 && line[from - 1] <= 57 {
+        from = from - 1;
+    }
+    from
+}

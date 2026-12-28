@@ -420,6 +420,77 @@ fn an_overflow_hint_names_a_type_that_holds_the_result() {
     }
 }
 
+/// A power whose exact result doesn't even fit in 128 bits has the hint of one that no
+/// integer type holds, for every type and both signs. A narrow type had the hint to
+/// convert to `i64`. The results beside it keep their hints.
+#[test]
+fn a_power_past_128_bits_fits_no_integer_type() {
+    let hint = |ty: &str, x: &str, y: &str| {
+        let e = error(&format!(
+            "fn f(a: {ty}, b: {ty}) -> {ty} {{ a ** b }}\nfn main() {{ print(f({x}, {y})); }}\n"
+        ));
+        assert!(e.contains("** ") || e.contains("`**`"), "{e}");
+        let hint = e
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("= help: ").map(str::to_owned));
+        (
+            e.contains(&format!("`{x} ** {y}` overflows `{ty}`, which")),
+            hint.unwrap_or_default(),
+        )
+    };
+    let none = "no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable";
+    let wider = "convert to a wider type first, as in `i64(x)`";
+    let u64_holds = "convert first to a type that holds it, as in `u64(x)`";
+    // Whether the message has the operands, because no 128 bits hold the result.
+    let (past, held) = (true, false);
+    for (ty, x, y, operands, want) in [
+        // Past 2^127 - 1, and below -2^127.
+        ("i8", "10", "40", past, none),
+        ("i8", "-10", "40", past, none),
+        ("i8", "-10", "41", past, none),
+        ("i8", "2", "127", past, none),
+        ("i16", "10", "40", past, none),
+        ("i16", "-10", "41", past, none),
+        ("i32", "10", "40", past, none),
+        ("i32", "-10", "41", past, none),
+        ("i64", "10", "40", past, none),
+        ("i64", "-10", "41", past, none),
+        ("u8", "10", "40", past, none),
+        ("u16", "10", "40", past, none),
+        ("u32", "10", "40", past, none),
+        ("u64", "10", "40", past, none),
+        // An exponent above 2^32 - 1.
+        ("i64", "2", "4294967296", past, none),
+        ("u64", "2", "4294967296", past, none),
+        // Within 128 bits, but no type holds it.
+        ("i8", "-2", "127", held, none),
+        ("i16", "10", "20", held, none),
+        ("u8", "2", "64", held, none),
+        ("i8", "-2", "65", held, none),
+        // `u64` alone holds it.
+        ("i8", "2", "63", held, u64_holds),
+        ("u32", "2", "63", held, u64_holds),
+        ("i64", "2", "63", held, u64_holds),
+        // `i64` holds it.
+        ("i8", "2", "7", held, wider),
+        ("i8", "-2", "63", held, wider),
+        ("i16", "2", "62", held, wider),
+        ("i32", "-10", "11", held, wider),
+        ("u8", "2", "8", held, wider),
+        ("u16", "2", "16", held, wider),
+        ("u32", "2", "62", held, wider),
+    ] {
+        assert_eq!(
+            hint(ty, x, y),
+            (operands, want.to_owned()),
+            "{x}_{ty} ** {y}"
+        );
+    }
+    // An `i4` holds at most 7, and its lowest number to its highest power is -8^7.
+    assert_eq!(hint("i4", "7", "7"), (held, wider.to_owned()));
+    assert_eq!(hint("i4", "-8", "7"), (held, wider.to_owned()));
+}
+
 /// The right side of a short-circuit becomes its value, so it is checked
 /// unless its type is a scalar `bool`: a scalar of unknown element type went
 /// through, and `let b: bool` held a float.

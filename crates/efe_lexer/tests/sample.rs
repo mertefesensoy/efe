@@ -1,4 +1,4 @@
-//! The sample program `examples/attention.efe`: error-free, every token kind
+//! The sample program `tests/fixtures/attention.efe`: error-free, every token kind
 //! present, and every span invariant upheld. The kinds added after it was
 //! frozen are covered by a fixture of their own,
 //! `tests/fixtures/later_tokens.efe` (decision 150), held to the same rules.
@@ -12,7 +12,7 @@ use efe_lexer::{TokenKind, lex};
 
 /// Loaded at compile time, so the test always sees the file in the repository.
 /// `.gitattributes` keeps it LF on every platform, so byte offsets are stable.
-const SAMPLE: &str = include_str!("../../../examples/attention.efe");
+const SAMPLE: &str = include_str!("fixtures/attention.efe");
 
 /// The token kinds added after the sample was frozen, and their fixture: the
 /// bit operators (Stage G1, decision 107), and `match` and `=>` (Stage G2).

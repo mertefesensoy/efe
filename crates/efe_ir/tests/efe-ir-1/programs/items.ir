@@ -1,0 +1,73 @@
+efe-ir 1
+
+enum @std.Option[type T] { Some(v: T), None }
+
+fn @entering(%l: list[tensor[f32; 2]], %x: tensor[f32; _], %u: unknown, %more: unknown) -> list[tensor[f32; 2]] @4:1..10:2 {
+  local $n: list[tensor[f32; 2]]
+  %0 = check %x, item : tensor[f32; 2] @5:17..5:27
+  %1 = push %l, %0 : list[tensor[f32; 2]] @5:17..5:27
+  local.set $n, %1 @5:5..5:28
+  %2 = local.get $n : list[tensor[f32; 2]] @6:16..6:17
+  %3 = const 0 : i64 @6:19..6:20
+  %4 = check %u, item : tensor[f32; 2] @6:9..6:24
+  %5 = insert %2, %3, %4 : list[tensor[f32; 2]] @6:9..6:24
+  local.set $n, %5 @6:5..6:25
+  %6 = local.get $n : list[tensor[f32; 2]] @7:16..7:17
+  %7 = check %more, item : list[tensor[f32; 2]] @7:9..7:24
+  %8 = concat %6, %7 : list[tensor[f32; 2]] @7:9..7:24
+  local.set $n, %8 @7:5..7:25
+  %9 = const 1 : {integer} @8:7..8:8
+  %10 = local.get $n : list[tensor[f32; 2]] @8:5..8:6
+  %11 = check %x, item : tensor[f32; 2] @8:5..8:9
+  %12 = index_set %10[%9], %11 : list[tensor[f32; 2]] @8:5..8:9
+  local.set $n, %12 @8:5..8:14
+  %13 = local.get $n : list[tensor[f32; 2]] @9:5..9:6
+  return %13 @9:5..9:6
+}
+
+fn @keyed(%m: map[str, i64], %k: unknown, %v: unknown) -> map[str, i64] @12:1..16:2 {
+  local $out: map[str, i64]
+  local.set $out, %m @13:5..13:21
+  %0 = local.get $out : map[str, i64] @14:5..14:8
+  %1 = check %k, item : str @14:5..14:11
+  %2 = check %v, item : i64 @14:5..14:11
+  %3 = index_set %0[%1], %2 : map[str, i64] @14:5..14:11
+  local.set $out, %3 @14:5..14:16
+  %4 = local.get $out : map[str, i64] @15:5..15:8
+  return %4 @15:5..15:8
+}
+
+fn @literals(%x: tensor[f32; _], %k: unknown, %v: unknown) @18:1..23:2 {
+  %0 = const 2 : {integer} @19:44..19:45
+  %1 = ones %0 : tensor[f32; 2] @19:39..19:46
+  %2 = check %x, item : tensor[f32; 2] @19:35..19:47
+  %3 = list.new %2, %1 : list[tensor[f32; 2]] @19:35..19:47
+  %4 = check %k, item : str @20:28..20:34
+  %5 = check %v, item : i64 @20:28..20:34
+  %6 = map.new %4: %5 : map[str, i64] @20:28..20:34
+  %7 = enum.new @std.Option::Some(%x) : @std.Option[tensor[f32; _]] @21:37..21:54
+  %8 = check %7, annotation : @std.Option[tensor[f32; 2]] @21:5..21:55
+  print %3, %6, %8 @22:5..22:19
+  return @18:38..23:2
+}
+
+fn @known(%l: list[tensor[f32; 2]], %x: tensor[f32; 2], %m: map[str, i64]) -> i64 @26:1..32:2 {
+  local $n: list[tensor[f32; 2]]
+  local $c: map[str, i64]
+  %0 = push %l, %x : list[tensor[f32; 2]] @27:17..27:27
+  local.set $n, %0 @27:5..27:28
+  %1 = const 0 : {integer} @28:7..28:8
+  %2 = local.get $n : list[tensor[f32; 2]] @28:5..28:6
+  %3 = index_set %2[%1], %x : list[tensor[f32; 2]] @28:5..28:9
+  local.set $n, %3 @28:5..28:14
+  local.set $c, %m @29:5..29:19
+  %4 = local.get $n : list[tensor[f32; 2]] @30:18..30:19
+  %5 = len %4 : i64 @30:14..30:20
+  %6 = const "a" : str @30:7..30:10
+  %7 = local.get $c : map[str, i64] @30:5..30:6
+  %8 = index_set %7[%6], %5 : map[str, i64] @30:5..30:11
+  local.set $c, %8 @30:5..30:21
+  %9 = local.get $c : map[str, i64] @31:9..31:10
+  %10 = len %9 : i64 @31:5..31:11
+  return %10 @31:5..31:11
+}

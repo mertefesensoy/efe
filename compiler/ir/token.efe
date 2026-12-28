@@ -1,0 +1,373 @@
+// Names, numbers and strings (specification, sections 1, 4 and 10).
+
+import ir.source;
+
+// ----- Names -----
+
+/// The end of the identifier at `i`, which is `i` where there is none.
+pub fn name_end(src: str, i: i64) -> i64 {
+    let n = len(src);
+    let mut at = i;
+    let mut going = true;
+    while going && at < n {
+        match src[at] {
+            97..123 | 65..91 | 95 => { at = at + 1; }
+            48..58 => {
+                if at == i { going = false; } else { at = at + 1; }
+            }
+            128.. => {
+                if source.is_hidden(source.code_point(src, at)) {
+                    going = false;
+                } else {
+                    at = source.after(src, at);
+                }
+            }
+            _ => { going = false; }
+        }
+    }
+    at
+}
+
+/// Reads an identifier into `text`.
+pub fn ident(c0: source.Cursor, what: str) -> source.Cursor {
+    let mut c = c0;
+    if !c.ok {
+        return c;
+    }
+    let end = name_end(c.src, c.pos);
+    if end == c.pos {
+        let at = c.pos;
+        return source.wrong(c, at, f"expected {what}");
+    }
+    c.text = c.src[c.pos..end];
+    c.pos = end;
+    c
+}
+
+/// Reads identifiers joined by `.` into `text`: an item's name, without `@`.
+pub fn path(c0: source.Cursor, what: str) -> source.Cursor {
+    let mut c = c0;
+    let from = c.pos;
+    c = ident(c, what);
+    while c.ok && source.byte(c.src, c.pos) == 46 {
+        c.pos = c.pos + 1;
+        c = ident(c, "a name after `.`");
+    }
+    if c.ok {
+        c.text = c.src[from..c.pos];
+    }
+    c
+}
+
+/// Reads the name of an operation into `text`: ASCII letters, digits, `_`, `.`.
+pub fn word(c0: source.Cursor) -> source.Cursor {
+    let mut c = c0;
+    if !c.ok {
+        return c;
+    }
+    let mut end = c.pos;
+    let mut going = true;
+    while going && end < c.size {
+        match c.src[end] {
+            97..123 | 95 | 46 | 48..58 => { end = end + 1; }
+            _ => { going = false; }
+        }
+    }
+    if end == c.pos {
+        return source.wrong(c, end, "expected an operation");
+    }
+    c.text = c.src[c.pos..end];
+    c.pos = end;
+    c
+}
+
+// ----- Numbers -----
+
+/// The end of the ASCII digits at `i`.
+pub fn digits_end(src: str, i: i64) -> i64 {
+    let n = len(src);
+    let mut at = i;
+    while at < n && src[at] >= 48 && src[at] < 58 {
+        at = at + 1;
+    }
+    at
+}
+
+/// The number written from `from` to `to`, or -1 if that isn't a `Nat` or doesn't
+/// surely fit in an `i64`. `nat` then says what is wrong, or reads it.
+pub fn short_nat(src: str, from: i64, to: i64) -> i64 {
+    if to == from || to > from + 18 || (src[from] == 48 && to > from + 1) {
+        -1
+    } else {
+        parse_i64(src[from..to])
+    }
+}
+
+/// Compares two numbers written without a sign or leading zeros: -1, 0 or 1.
+/// It works on the digits, so it takes numbers of any size.
+pub fn compare(a: str, b: str) -> i64 {
+    if len(a) != len(b) {
+        if len(a) < len(b) { -1 } else { 1 }
+    } else if a == b {
+        0
+    } else if a < b {
+        -1
+    } else {
+        1
+    }
+}
+
+/// Reads a `Nat` into `text`: digits without a leading zero, of any size.
+pub fn digits(c0: source.Cursor, what: str) -> source.Cursor {
+    let mut c = c0;
+    if !c.ok {
+        return c;
+    }
+    let from = c.pos;
+    let end = digits_end(c.src, from);
+    if end == from {
+        return source.wrong(c, from, f"expected {what}");
+    }
+    if end > from + 1 && source.byte(c.src, from) == 48 {
+        return source.fail(c, from, "a number has no leading zero");
+    }
+    c.text = c.src[from..end];
+    c.pos = end;
+    c
+}
+
+/// Reads a `Nat` that fits in an `i64` into `num`.
+pub fn nat(c0: source.Cursor, what: str) -> source.Cursor {
+    let from = c0.pos;
+    let end = digits_end(c0.src, from);
+    let value = short_nat(c0.src, from, end);
+    if value >= 0 && c0.ok {
+        let mut fast = c0;
+        fast.num = value;
+        fast.pos = end;
+        return fast;
+    }
+    let mut c = digits(c0, what);
+    if c.ok {
+        if compare(c.text, "9223372036854775807") > 0 {
+            return source.fail(c, from, "this number doesn't fit in an `i64`");
+        }
+        c.num = parse_i64(c.text);
+    }
+    c
+}
+
+/// Reads `[ "-" ], Nat` that fits in an `i64` into `num`. Zero has no sign.
+pub fn int(c0: source.Cursor, what: str) -> source.Cursor {
+    let mut c = c0;
+    if !c.ok || source.byte(c.src, c.pos) != 45 {
+        return nat(c, what);
+    }
+    let from = c.pos;
+    c.pos = from + 1;
+    c = digits(c, what);
+    if c.ok {
+        if c.text == "0" {
+            return source.fail(c, from, "zero is written `0`, never `-0`");
+        }
+        if compare(c.text, "9223372036854775808") > 0 {
+            return source.fail(c, from, "this number doesn't fit in an `i64`");
+        }
+        c.num = parse_i64("-" + c.text);
+    }
+    c
+}
+
+/// The end of the exponent at `i`: `i` where there is none.
+fn exponent_end(src: str, i: i64) -> i64 {
+    match source.byte(src, i) {
+        101 | 69 => {
+            let sign = source.byte(src, i + 1);
+            let from = if sign == 43 || sign == 45 { i + 2 } else { i + 1 };
+            let end = digits_end(src, from);
+            if end == from { i } else { end }
+        }
+        _ => i,
+    }
+}
+
+/// The end of the point and the digits at `i`: `i` where there are none. In
+/// `1..2` the point starts a range.
+fn fraction_end(src: str, i: i64) -> i64 {
+    if source.byte(src, i) != 46 {
+        return i;
+    }
+    let end = digits_end(src, i + 1);
+    if end == i + 1 { i } else { end }
+}
+
+/// Reads a numeric constant into `text`, as it is written. `num` is 1 for a
+/// float constant and 0 for an integer.
+pub fn number(c0: source.Cursor) -> source.Cursor {
+    let mut c = c0;
+    if !c.ok {
+        return c;
+    }
+    let from = c.pos;
+    let first = if source.byte(c.src, from) == 45 { from + 1 } else { from };
+    let whole = digits_end(c.src, first);
+    if whole == first {
+        return source.wrong(c, first, "expected a number");
+    }
+    let end = exponent_end(c.src, fraction_end(c.src, whole));
+    if end == whole {
+        if whole > first + 1 && source.byte(c.src, first) == 48 {
+            return source.fail(c, first, "an integer has no leading zero");
+        }
+        if first > from && c.src[first..whole] == "0" {
+            return source.fail(c, from, "zero is written `0`, never `-0`");
+        }
+    }
+    c.text = c.src[from..end];
+    c.num = if end == whole { 0 } else { 1 };
+    c.pos = end;
+    c
+}
+
+// ----- Strings -----
+
+/// `text` as a string constant is written, with its quotes.
+pub fn quote(text: str) -> str {
+    let mut out = "\"";
+    // `text[from..at]` is what has been looked at and stands for itself.
+    let mut from = 0;
+    let mut at = 0;
+    while at < len(text) {
+        let code = source.code_point(text, at);
+        let end = source.after(text, at);
+        if code == 34 || code == 92 || source.is_hidden(code) {
+            out = out + text[from..at] + escape(code);
+            from = end;
+        }
+        at = end;
+    }
+    out + text[from..] + "\""
+}
+
+/// How a string writes the character `code`, one that it escapes.
+fn escape(code: i64) -> str {
+    match code {
+        34 => "\\\"",
+        92 => "\\\\",
+        10 => "\\n",
+        9 => "\\t",
+        13 => "\\r",
+        0 => "\\0",
+        _ => f"\\u{{{code:x}}}",
+    }
+}
+
+/// Reads a string constant into `text`, with its escapes replaced. Only the
+/// canonical spelling is accepted: `quote` gives it back.
+pub fn string(c0: source.Cursor) -> source.Cursor {
+    let mut c = source.eat(c0, "\"");
+    if !c.ok {
+        return c;
+    }
+    let mut out = "";
+    let mut from = c.pos;
+    let mut at = c.pos;
+    let mut going = true;
+    while going {
+        let b = source.byte(c.src, at);
+        if b == 34 {
+            going = false;
+        } else if b == 92 {
+            out = out + c.src[from..at];
+            c.pos = at;
+            c = unescape(c);
+            if !c.ok {
+                return c;
+            }
+            out = out + c.text;
+            at = c.pos;
+            from = at;
+        } else if b >= 32 && b < 127 {
+            at = at + 1;
+        } else if b == -1 || b == 10 {
+            return source.wrong(c, at, "expected the string's closing `\"`");
+        } else if source.is_hidden(source.code_point(c.src, at)) {
+            return source.wrong(c, at, "a string escapes control and invisible characters");
+        } else {
+            at = source.after(c.src, at);
+        }
+    }
+    c.text = out + c.src[from..at];
+    c.pos = at + 1;
+    c
+}
+
+/// Reads one escape into `text`.
+fn unescape(c0: source.Cursor) -> source.Cursor {
+    let mut c = c0;
+    let from = c.pos;
+    let short = match source.byte(c.src, from + 1) {
+        34 => "\"",
+        92 => "\\",
+        110 => "\n",
+        116 => "\t",
+        114 => "\r",
+        48 => "\0",
+        _ => "",
+    };
+    if short != "" {
+        c.text = short;
+        c.pos = from + 2;
+        return c;
+    }
+    c = source.eat(c, "\\u{");
+    if !c.ok {
+        return c;
+    }
+    let mut code = 0;
+    let mut at = c.pos;
+    // The longest code that is escaped has five digits.
+    while at < c.pos + 6 && hex(source.byte(c.src, at)) >= 0 {
+        code = code * 16 + hex(source.byte(c.src, at));
+        at = at + 1;
+    }
+    // Escaping the character again says whether this is its one spelling: a
+    // code that isn't escaped so, a leading zero or a capital fails.
+    if !source.is_hidden(code) || !source.sees(c, f"{code:x}}}") {
+        return source.fail(c, from, "this isn't how a string writes a character: only control and invisible characters are `\\u{h}`, in lowercase and without leading zeros");
+    }
+    if escape(code) != f"\\u{{{code:x}}}" {
+        return source.fail(c, from, f"this character is written `{escape(code)}`");
+    }
+    c.text = character(code);
+    c.pos = at + 1;
+    c
+}
+
+/// The value of a lowercase hexadecimal digit, or -1.
+fn hex(b: i64) -> i64 {
+    match b {
+        48..58 => b - 48,
+        97..103 => b - 87,
+        _ => -1,
+    }
+}
+
+/// The text of one code point that `is_hidden` accepts, so never a surrogate or
+/// one past U+10FFFF.
+fn character(code: i64) -> str {
+    if code < 0x80 {
+        from_utf8([u8(code)])
+    } else if code < 0x800 {
+        from_utf8([u8(0xC0 | (code >> 6)), u8(0x80 | (code & 63))])
+    } else if code < 0x10000 {
+        from_utf8([u8(0xE0 | (code >> 12)), u8(0x80 | ((code >> 6) & 63)), u8(0x80 | (code & 63))])
+    } else {
+        from_utf8([
+            u8(0xF0 | (code >> 18)),
+            u8(0x80 | ((code >> 12) & 63)),
+            u8(0x80 | ((code >> 6) & 63)),
+            u8(0x80 | (code & 63)),
+        ])
+    }
+}

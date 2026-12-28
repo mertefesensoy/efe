@@ -1,0 +1,87 @@
+// One function for each op and type, for the golden. `numbers.efe` runs them all.
+
+
+fn add_i64(a: i64, b: i64) -> i64 { a + b }
+fn sub_i64(a: i64, b: i64) -> i64 { a - b }
+fn mul_i64(a: i64, b: i64) -> i64 { a * b }
+fn div_i64(a: i64, b: i64) -> i64 { a / b }
+fn rem_i64(a: i64, b: i64) -> i64 { a % b }
+fn neg_i64(a: i64) -> i64 { -a }
+fn not_i64(a: i64) -> i64 { !a }
+fn compare_i64(a: i64, b: i64) { print(a == b, a != b, a < b, a > b, a <= b, a >= b); }
+fn i64_of_i64(a: i64) -> i64 { i64(a) }
+fn u64_of_i64(a: i64) -> u64 { u64(a) }
+fn u8_of_i64(a: i64) -> u8 { u8(a) }
+
+fn add_u64(a: u64, b: u64) -> u64 { a + b }
+fn sub_u64(a: u64, b: u64) -> u64 { a - b }
+fn mul_u64(a: u64, b: u64) -> u64 { a * b }
+fn div_u64(a: u64, b: u64) -> u64 { a / b }
+fn rem_u64(a: u64, b: u64) -> u64 { a % b }
+fn neg_u64(a: u64) -> u64 { -a }
+fn not_u64(a: u64) -> u64 { !a }
+fn compare_u64(a: u64, b: u64) { print(a == b, a != b, a < b, a > b, a <= b, a >= b); }
+fn i64_of_u64(a: u64) -> i64 { i64(a) }
+fn u64_of_u64(a: u64) -> u64 { u64(a) }
+fn u8_of_u64(a: u64) -> u8 { u8(a) }
+
+fn add_u8(a: u8, b: u8) -> u8 { a + b }
+fn sub_u8(a: u8, b: u8) -> u8 { a - b }
+fn mul_u8(a: u8, b: u8) -> u8 { a * b }
+fn div_u8(a: u8, b: u8) -> u8 { a / b }
+fn rem_u8(a: u8, b: u8) -> u8 { a % b }
+fn neg_u8(a: u8) -> u8 { -a }
+fn not_u8(a: u8) -> u8 { !a }
+fn compare_u8(a: u8, b: u8) { print(a == b, a != b, a < b, a > b, a <= b, a >= b); }
+fn i64_of_u8(a: u8) -> i64 { i64(a) }
+fn u64_of_u8(a: u8) -> u64 { u64(a) }
+fn u8_of_u8(a: u8) -> u8 { u8(a) }
+
+fn not_bool(a: bool) -> bool { !a }
+fn compare_bool(a: bool, b: bool) { print(a == b, a != b); }
+
+/// A number of 32 bits stands in the instruction. A longer one goes through `rcx`.
+fn numbers_i64(a: i64) { print(a + 2147483647, a + 2147483648, a * -2147483648, a * -2147483649, a / 7, a % 5000000000, 5 - a, a < -5000000000); }
+fn numbers_u64(a: u64) { print(a + 2147483647, a + 2147483648, a * 3, a / 18446744073709551615, a % 7, 18446744073709551615 - a, a < 5); }
+fn numbers_u8(a: u8) { print(a + 5, a * 3, a / 7, a % 7, 255 - a, a < 5); }
+
+fn main() {
+    add_i64(1, 1);
+    sub_i64(1, 1);
+    mul_i64(1, 1);
+    div_i64(1, 1);
+    rem_i64(1, 1);
+    neg_i64(0);
+    not_i64(0);
+    compare_i64(1, 2);
+    i64_of_i64(1);
+    u64_of_i64(1);
+    u8_of_i64(1);
+    add_u64(1, 1);
+    sub_u64(1, 1);
+    mul_u64(1, 1);
+    div_u64(1, 1);
+    rem_u64(1, 1);
+    neg_u64(0);
+    not_u64(0);
+    compare_u64(1, 2);
+    i64_of_u64(1);
+    u64_of_u64(1);
+    u8_of_u64(1);
+    add_u8(1, 1);
+    sub_u8(1, 1);
+    mul_u8(1, 1);
+    div_u8(1, 1);
+    rem_u8(1, 1);
+    neg_u8(0);
+    not_u8(0);
+    compare_u8(1, 2);
+    i64_of_u8(1);
+    u64_of_u8(1);
+    u8_of_u8(1);
+    not_bool(true);
+    compare_bool(true, false);
+    numbers_i64(1);
+    numbers_u64(1);
+    numbers_u8(1);
+}

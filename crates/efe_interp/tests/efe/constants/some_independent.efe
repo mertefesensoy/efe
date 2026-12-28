@@ -1,0 +1,9 @@
+let A = one();
+let B = one() + 1;
+let N = f();
+fn f() -> i64 { B }
+let C = "text";
+fn one() -> i64 { 1 }
+let D = zeros(2);
+let M = f() + A;
+fn main() { print(N, M); }

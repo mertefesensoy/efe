@@ -1,7 +1,7 @@
 // Text and bits in Efe (Stage G1): counting words and building a formatted
 // table from a `str`, and packing three fields into one integer and back.
 //
-//     cargo run --release --bin efe -- run examples/strings.efe
+//     efe run examples/strings.efe
 //
 // A `str` is UTF-8 indexed by byte offsets: `s[i]` is a byte, `s[a..b]` a
 // slice between character boundaries, `bytes(s)` its bytes and

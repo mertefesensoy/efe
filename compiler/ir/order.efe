@@ -1,0 +1,312 @@
+// The order of globals (specification, section 7, "Globals"): no function that a
+// global's body can reach reads that global or a later one. So a backend can
+// compute the globals in the text's order without checking whether one is there.
+//
+// The module is one graph. Its nodes are the bodies of the globals and the
+// functions, the layouts, the types, and the names of methods, in that order.
+// `to` has what each leads to, and `reads` the globals it names itself. The
+// types and layouts are shared, so the graph is about as large as the text.
+
+import ir.module as m;
+
+/// A read that can come too early: `why` is empty if there is none. It is in
+/// `globals[body]`, or in the function that many past them, at an op of the body
+/// or, with -1, in what comes before its ops.
+pub struct Early { why: str; body: i64; op: i64; }
+
+struct Graph {
+    to: list[list[i64]];
+    reads: list[list[i64]];
+    /// The layouts that each body makes values of.
+    makes: list[list[i64]];
+}
+
+/// The first node of each kind.
+struct Starts { funcs: i64; layouts: i64; types: i64; names: i64; }
+
+/// What one node leads to and reads.
+struct Node { to: list[i64]; reads: list[i64]; }
+
+pub fn check(module: m.Module) -> Early {
+    let none = Early(why: "", body: 0, op: -1);
+    let globals = len(module.globals);
+    if globals == 0 {
+        return none;
+    }
+    let funcs = globals;
+    let layouts = funcs + len(module.funcs);
+    let types = layouts + len(module.layouts);
+    let s = Starts(funcs: funcs, layouts: layouts, types: types, names: types + len(module.types));
+    let names = method_names(module, s.names);
+    let g = methods_linked(module, s, names, graph(module, s, names));
+    let nodes = len(g.to);
+    let mut met = fill(nodes, false);
+    // The node that each was reached from.
+    let mut from = fill(nodes, -1);
+    for i in 0..globals {
+        met[i] = true;
+        let mut work: list[i64] = [i];
+        while len(work) > 0 {
+            let n = last(work);
+            work = pop(work);
+            for r in g.reads[n] {
+                if r >= i {
+                    return early(module, s, from, i, n, r);
+                }
+            }
+            // What an earlier global reached reads only globals before that one,
+            // so it needs no second look.
+            for t in g.to[n] {
+                if !met[t] {
+                    met[t] = true;
+                    from[t] = n;
+                    work = push(work, t);
+                }
+            }
+        }
+    }
+    none
+}
+
+/// `n` times `x`.
+fn fill[type T](n: i64, x: T) -> list[T] {
+    let mut out: list[T] = [];
+    for i in 0..n {
+        out = push(out, x);
+    }
+    out
+}
+
+/// A node for each name that a layer's method has.
+fn method_names(module: m.Module, start: i64) -> map[str, i64] {
+    let mut names: map[str, i64] = [:];
+    for l in module.layouts {
+        match l.shape {
+            m.Shape.Layer(methods, ..) => {
+                for x in methods {
+                    if !has(names, x.name) {
+                        names[x.name] = start + len(names);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// A body reads what the types of its parameters, result, slots and ops name. A
+/// pattern's binding isn't one of those: its value was made by an op that does.
+fn graph(module: m.Module, s: Starts, names: map[str, i64]) -> Graph {
+    let mut to: list[list[i64]] = [];
+    let mut reads: list[list[i64]] = [];
+    let mut makes: list[list[i64]] = [];
+    // The last body that named each type.
+    let mut named = fill(len(module.types), -1);
+    for k in 0..s.layouts {
+        let is_global = k < s.funcs;
+        let b = if is_global { module.globals[k].body } else { module.funcs[k - s.funcs].body };
+        let mut out: list[i64] = [];
+        let mut read: list[i64] = [];
+        let mut made: list[i64] = [];
+        let whole = if is_global { module.globals[k].ty } else { module.funcs[k - s.funcs].ret };
+        named[whole.n] = k;
+        out = push(out, s.types + whole.n);
+        if !is_global {
+            for x in module.funcs[k - s.funcs].params {
+                if named[x.ty.n] != k {
+                    named[x.ty.n] = k;
+                    out = push(out, s.types + x.ty.n);
+                }
+            }
+        }
+        for x in b.slots {
+            if named[x.ty.n] != k {
+                named[x.ty.n] = k;
+                out = push(out, s.types + x.ty.n);
+            }
+        }
+        for op in b.ops {
+            if named[op.ty.n] != k {
+                named[op.ty.n] = k;
+                out = push(out, s.types + op.ty.n);
+            }
+            match op.kind {
+                m.Kind.GlobalGet(global) => { read = push(read, global.n); }
+                m.Kind.Call(func, ..) => { out = push(out, s.funcs + func.n); }
+                m.Kind.CallMethod(name, ..) => {
+                    if has(names, name) {
+                        out = push(out, names[name]);
+                    }
+                }
+                m.Kind.LayerNew(layout, ..) => { made = push(made, layout.n); }
+                _ => {}
+            }
+        }
+        to = push(to, out);
+        reads = push(reads, read);
+        makes = push(makes, made);
+    }
+    for l in module.layouts {
+        to = push(to, field_types(l, s));
+        reads = push(reads, []);
+    }
+    for t in module.types {
+        let n = of_type(t, s);
+        to = push(to, n.to);
+        reads = push(reads, n.reads);
+    }
+    for i in 0..len(names) {
+        to = push(to, []);
+        reads = push(reads, []);
+    }
+    Graph(to: to, reads: reads, makes: makes)
+}
+
+/// The types of what `l` holds. Its methods aren't part of a value.
+fn field_types(l: m.Layout, s: Starts) -> list[i64] {
+    let mut out: list[i64] = [];
+    match l.shape {
+        m.Shape.Enum(variants) => {
+            for v in variants {
+                for f in v.fields {
+                    out = push(out, s.types + f.ty.n);
+                }
+            }
+        }
+        m.Shape.Struct(fields) => {
+            for f in fields {
+                out = push(out, s.types + f.ty.n);
+            }
+        }
+        m.Shape.Layer(members, ..) => {
+            for x in members {
+                out = push(out, s.types + x.ty.n);
+            }
+        }
+    }
+    out
+}
+
+fn of_type(t: m.Type, s: Starts) -> Node {
+    match t {
+        m.Type.Tensor(dims, ..) => Node(to: [], reads: globals_in(dims)),
+        m.Type.List(item) => Node(to: [s.types + item.n], reads: []),
+        m.Type.Map(key, value) => Node(to: [s.types + key.n, s.types + value.n], reads: []),
+        m.Type.Named(layout, sizes, args, ..) => {
+            let mut to: list[i64] = [s.layouts + layout.n];
+            for a in args {
+                to = push(to, s.types + a.n);
+            }
+            Node(to: to, reads: globals_in(sizes))
+        }
+        _ => Node(to: [], reads: []),
+    }
+}
+
+fn globals_in(dims: list[m.Dim]) -> list[i64] {
+    let mut out: list[i64] = [];
+    for d in dims {
+        match d {
+            m.Dim.Size(size) => {
+                for t in size.terms {
+                    for a in t.atoms {
+                        match a {
+                            m.Atom.Global(global) => { out = push(out, global.n); }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `g0` with each method's name leading to the methods that a global can run by
+/// it: those of the layers that a body which some global reaches makes. Such a
+/// method can make another layer, whose methods then count too, so the search goes
+/// on until nothing new is found.
+fn methods_linked(module: m.Module, s: Starts, names: map[str, i64], g0: Graph) -> Graph {
+    let mut to = g0.to;
+    let mut met = fill(len(to), false);
+    let mut exists = fill(len(module.layouts), false);
+    let mut work: list[i64] = [];
+    for i in 0..s.funcs {
+        met[i] = true;
+        work = push(work, i);
+    }
+    while len(work) > 0 {
+        let n = last(work);
+        work = pop(work);
+        for t in to[n] {
+            if !met[t] {
+                met[t] = true;
+                work = push(work, t);
+            }
+        }
+        if n < s.layouts {
+            for l in g0.makes[n] {
+                if !exists[l] {
+                    exists[l] = true;
+                    match module.layouts[l].shape {
+                        m.Shape.Layer(methods, ..) => {
+                            for x in methods {
+                                let name = names[x.name];
+                                let func = s.funcs + x.func.n;
+                                to[name] = push(to[name], func);
+                                if met[name] && !met[func] {
+                                    met[func] = true;
+                                    work = push(work, func);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    Graph(to: to, reads: g0.reads, makes: g0.makes)
+}
+
+/// The error for node `n`, which global `i` reaches and which reads global `r`.
+fn early(module: m.Module, s: Starts, from: list[i64], i: i64, n: i64, r: i64) -> Early {
+    // Up to the body it is in, by a type that this names and maybe a layout.
+    let mut body = n;
+    let mut ty = -1;
+    let mut layout = -1;
+    while body >= s.layouts {
+        if body >= s.types {
+            ty = body - s.types;
+        } else if layout < 0 {
+            layout = body - s.layouts;
+        }
+        body = from[body];
+    }
+    let b = if body < s.funcs { module.globals[body].body } else { module.funcs[body - s.funcs].body };
+    let mut op = -1;
+    let mut k = 0;
+    while op < 0 && k < len(b.ops) {
+        let here = match b.ops[k].kind {
+            m.Kind.GlobalGet(global) => ty < 0 && global.n == r,
+            _ => false,
+        };
+        if here || (ty >= 0 && b.ops[k].ty.n == ty) {
+            op = k;
+        }
+        k = k + 1;
+    }
+    let name = module.globals[r].name;
+    let what = if ty < 0 {
+        f"this reads `@{name}`"
+    } else if layout < 0 {
+        f"a type here has the size `@{name}`"
+    } else {
+        f"a type here names `@{module.layouts[layout].name}`, which has the size `@{name}`"
+    };
+    let first = module.globals[i].name;
+    let why = if r == i { f"`@{first}` itself can reach this" } else { f"`@{first}` can reach this and is computed before `@{name}`" };
+    Early(why: f"{what}, but {why}", body: body, op: op)
+}

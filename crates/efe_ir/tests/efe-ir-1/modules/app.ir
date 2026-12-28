@@ -1,0 +1,125 @@
+efe-ir 1
+
+struct @geo.shapes.Shape { name: str, sides: i64 }
+struct @geo.shapes.Kind.Pt { x: i64 }
+enum @geo.shapes.Kind { Pt, Solid(depth: f32) }
+layer @geo.shapes.Lin {
+  param w: tensor[f32; 2] = @geo.shapes.Lin::init::w
+  fn forward = @geo.shapes.Lin::forward
+}
+
+global @geo.N: {integer} untyped @geo:2:1..2:15 {
+  %0 = const 3 : {integer} @geo:2:13..2:14
+  return %0 @geo:2:13..2:14
+}
+
+global @geo.shapes.SIDES: {integer} untyped @geo.shapes:2:1..2:19 {
+  %0 = const 4 : {integer} @geo.shapes:2:17..2:18
+  return %0 @geo.shapes:2:17..2:18
+}
+
+fn @std.contains[type T](%xs: list[T], %x: T) -> bool where T: eq @std:183:1..191:2 {
+  for %0 : T in %xs @std:185:5..189:6 {
+    %1 = eq %0, %x : bool @std:186:12..186:18
+    if %1 @std:186:9..188:10 {
+      %2 = const true : bool @std:187:20..187:24
+      return %2 @std:187:13..187:25
+    } else {
+      yield @std:186:9..188:10
+    }
+    yield @std:185:17..189:6
+  }
+  %3 = const false : bool @std:190:5..190:10
+  return %3 @std:190:5..190:10
+}
+
+fn @geo.fill() -> tensor[f32; @geo.N] @geo:3:1..3:44 {
+  %0 = const 3 : {integer} @geo:3:40..3:41
+  %1 = ones %0 : tensor[f32; 3] @geo:3:35..3:42
+  return %1 @geo:3:35..3:42
+}
+
+fn @geo.shapes.square(%name: str) -> @geo.shapes.Shape @geo.shapes:4:1..4:70 {
+  %0 = global.get @geo.shapes.SIDES : i64 @geo.shapes:4:62..4:67
+  %1 = struct.new @geo.shapes.Shape(%name, %0) : @geo.shapes.Shape @geo.shapes:4:37..4:68
+  return %1 @geo.shapes:4:37..4:68
+}
+
+fn @geo.shapes.corner(%x: tensor[f32; @geo.shapes.SIDES]) -> f32 @geo.shapes:5:1..5:53 {
+  %0 = const 0 : {integer} @geo.shapes:5:49..5:50
+  %1 = index %x[%0] : f32 @geo.shapes:5:47..5:51
+  return %1 @geo.shapes:5:47..5:51
+}
+
+fn @geo.shapes.Lin::init::w() -> tensor[f32; 2] @geo.shapes:7:5..7:39 {
+  %0 = const 2 : {integer} @geo.shapes:7:36..7:37
+  %1 = ones %0 : tensor[f32; 2] @geo.shapes:7:31..7:38
+  return %1 @geo.shapes:7:31..7:38
+}
+
+fn @geo.shapes.Lin::forward(%self: own @geo.shapes.Lin, %x: f32) -> f32 @geo.shapes:8:5..8:56 {
+  %0 = field %self.w : tensor[f32; 2] @geo.shapes:8:43..8:49
+  %1 = sum %0 : f32 @geo.shapes:8:39..8:50
+  %2 = mul %1, %x : f32 @geo.shapes:8:39..8:54
+  return %2 @geo.shapes:8:39..8:54
+}
+
+fn @geo.shapes.lin() -> @geo.shapes.Lin @geo.shapes:10:1..10:30 {
+  %0 = call @geo.shapes.Lin::init::w() : tensor[f32; 2] @geo.shapes:10:23..10:28
+  %1 = layer.new @geo.shapes.Lin(%0) : @geo.shapes.Lin @geo.shapes:10:23..10:28
+  return %1 @geo.shapes:10:23..10:28
+}
+
+fn @geo.shapes.Lin.forward(%x: f32) -> f32 @geo.shapes.Lin:3:1..3:44 {
+  %0 = const 100.0 : f32 @geo.shapes.Lin:3:37..3:42
+  %1 = add %x, %0 : f32 @geo.shapes.Lin:3:33..3:42
+  return %1 @geo.shapes.Lin:3:33..3:42
+}
+
+fn @describe(%s: @geo.shapes.Shape) -> str @5:1..5:54 {
+  %0 = const "é→" : str @5:41..5:43
+  %1 = field %s.name : str @5:44..5:50
+  %2 = add %0, %1 : str @5:39..5:52
+  return %2 @5:39..5:52
+}
+
+fn @main() @6:1..12:2 {
+  %0 = const "ş" : str @7:30..7:33
+  %1 = call @geo.shapes.square(%0) : @geo.shapes.Shape @7:16..7:34
+  %2 = call @describe(%1) : str @7:42..7:56
+  %3 = field %1.sides : i64 @7:58..7:68
+  print %2, %3 @7:36..7:69
+  %4 = const 4 : {integer} @8:30..8:31
+  %5 = ones %4 : tensor[f32; 4] @8:25..8:32
+  %6 = call @geo.shapes.corner(%5) : f32 @8:11..8:33
+  %7 = const "a" : str @8:45..8:48
+  %8 = list.new %7 : list[str] @8:44..8:49
+  %9 = const "a" : str @8:51..8:54
+  %10 = call @std.contains(%8, %9) : bool @8:35..8:55
+  %11 = call @geo.fill() : tensor[f32; @geo.N] @8:57..8:67
+  print %6, %10, %11 @8:5..8:68
+  %12 = call @geo.shapes.lin() : @geo.shapes.Lin @9:11..9:23
+  %13 = const 3.0 : f32 @9:32..9:35
+  %14 = call @geo.shapes.Lin::forward(%12, %13) : f32 @9:11..9:36
+  %15 = const 3.0 : f32 @9:50..9:53
+  %16 = call @geo.shapes.Lin.forward(%15) : f32 @9:38..9:54
+  print %14, %16 @9:5..9:55
+  %17 = enum.new @geo.shapes.Kind::Pt : @geo.shapes.Kind @10:13..10:27
+  %18 = const 7 : i64 @10:48..10:49
+  %19 = struct.new @geo.shapes.Kind.Pt(%18) : @geo.shapes.Kind.Pt @10:37..10:50
+  print %17, %19 @10:52..10:63
+  %20 = const 2.0 : f32 @11:36..11:39
+  %21 = enum.new @geo.shapes.Kind::Solid(%20) : @geo.shapes.Kind @11:11..11:40
+  match %21 @11:5..11:116 {
+    @geo.shapes.Kind::Solid(depth: %22 : f32) => {
+      print %22 @11:71..11:83
+      yield @11:71..11:83
+    }
+    @geo.shapes.Kind::Pt => {
+      %23 = const "pt" : str @11:109..11:113
+      print %23 @11:103..11:114
+      yield @11:103..11:114
+    }
+  }
+  return @11:5..11:116
+}

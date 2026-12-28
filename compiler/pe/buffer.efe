@@ -1,0 +1,64 @@
+// Numbers and text at places in a byte tensor. The writer makes the tensor once, in
+// its final size, and everything here changes it in place: write
+// `b = buffer.put(b, at, 4, n)`, so that `b` moves in and out.
+//
+// Every number is little-endian.
+
+/// `b` with the low `width` bytes of `v` at `at`. A negative `v` is in two's
+/// complement.
+pub fn put(b0: tensor[u8; _], at: i64, width: i64, v0: i64) -> tensor[u8; _] {
+    let mut b = b0;
+    let mut v = v0;
+    for i in at..at + width {
+        b[i] = u8(v & 0xFF);
+        v = v >> 8;
+    }
+    b
+}
+
+/// `b` with the UTF-8 bytes of `s` at `at`.
+pub fn put_text(b0: tensor[u8; _], at: i64, s: str) -> tensor[u8; _] {
+    let mut b = b0;
+    for i in 0..len(s) {
+        b[at + i] = s[i];
+    }
+    b
+}
+
+/// `b` with `items` at `at`.
+pub fn put_all(b0: tensor[u8; _], at: i64, items: list[u8]) -> tensor[u8; _] {
+    let mut b = b0;
+    let mut i = at;
+    for x in items {
+        b[i] = x;
+        i = i + 1;
+    }
+    b
+}
+
+/// The signed number in the 4 bytes at `at`.
+pub fn signed32(b: tensor[u8; _], at: i64) -> i64 {
+    let low = i64(b[at]) | (i64(b[at + 1]) << 8) | (i64(b[at + 2]) << 16);
+    let high = i64(b[at + 3]);
+    low + ((if high >= 128 { high - 256 } else { high }) << 24)
+}
+
+/// The number in the 4 bytes at `at`, which is never negative.
+pub fn unsigned32(b: tensor[u8; _], at: i64) -> i64 {
+    signed32(b, at) & 0xFFFFFFFF
+}
+
+/// The signed number in the 8 bytes at `at`. The last byte's top bit becomes the sign,
+/// since `<<` drops what leaves the 64 bits.
+pub fn signed64(b: tensor[u8; _], at: i64) -> i64 {
+    let mut v = 0;
+    for i in 0..8 {
+        v = (v << 8) | i64(b[at + 7 - i]);
+    }
+    v
+}
+
+/// `n` rounded up to a multiple of `a`. Neither is negative, and `a` isn't 0.
+pub fn up(n: i64, a: i64) -> i64 {
+    (n + a - 1) / a * a
+}

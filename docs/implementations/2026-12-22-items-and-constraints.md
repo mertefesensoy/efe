@@ -1,7 +1,8 @@
 # Items entering lists and maps, and constraints
 
 - **Date:** 2026-12-22
-- **Status:** merged into `main` as `67fcffe` (#37)
+- **Status:** implemented and merged
+  ([#37](https://github.com/mertefesensoy/efe/pull/37), `67fcffe`)
 - **Scope:** `crates/efe_check`, `crates/efe_ir` (lowering, printer,
   verifier), `crates/efe_interp`, `docs/ir/efe-ir-1.md`
 
@@ -716,6 +717,13 @@ The owner's answers of 22 and 23 December 2026, as numbered in `memory/MEMORY.md
      does. The inventory test fails if an op that reads an item is missing
      from that list. The soundness mode accepts only the exceptions the
      specification lists.
+274. **Two effects of the freeze rules on typed programs are intended.** The
+     value of a whole number in a `let mut`, a list or a map is no size, so
+     decision 269 covers `let mut n = 2; let t: tensor[f32; 3] = ones(n);`:
+     it compiles, and fails when it runs. And `fn total(h: Held[N], …)`,
+     looping over `h.l`, stops at an item of another size than the first,
+     since each item is printed `tensor[f32; N]`. A function for items of any
+     size takes `list[tensor[f32; _]]`.
 
 ## 9. Verification
 
@@ -832,6 +840,26 @@ can't be reached: an `if` of type `never` has no value, and the interpreter
 doesn't support `parameters` yet. That a generator reaches a form doesn't mean
 that it reaches that very place. The table is `efe-items-evidence/gaps.txt`,
 made by `gaps.py`.
+
+### Linux review
+
+By the owner, on `3d4a08e`, with rustc 1.97.0. It found nothing to fix. CI's four
+jobs (Linux, Windows, macOS and Rust 1.85) passed on the same commit.
+
+| Check | Result |
+|---|---|
+| Release tests | 1,143 passed. Windows has one more, a Windows-only test in `crates/efe_cli/tests/file_io.rs`. |
+| Footprint gates | Passed |
+| Random expressions in the mode, 300,000, seed 81122001 | No findings |
+| Sizes from numbers in the mode, 100,000, seed 81122002 | No findings |
+| Boundaryfuzz in the mode, 40,000, seed 81122003 | No findings |
+| Boundaryfuzz's routes in the mode, 60,000, seed 81122004 | No findings |
+| Movefuzz in the mode, 30,000, seed 81122005 | No findings |
+| The independent checker in Python, written from the specification | Accepts all 40 goldens |
+| Instructions in a 3-step training run | 39,619,856,943 on `main`, 39,620,450,236 on the PR: 593,293 more, or 0.0015% |
+
+The owner agreed with both effects on typed programs that the PR pointed out
+(decision 274).
 
 ## 10. Related Docs
 

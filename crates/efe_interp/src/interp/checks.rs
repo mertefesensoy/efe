@@ -9,19 +9,18 @@ use std::rc::Rc;
 use efe_check::dim::{Dim, Poly};
 use efe_check::ty::{Dt, Rest, Ty};
 use efe_ir::{CheckReason, FieldLayout, FuncId, Op, OpKind, ValueId};
-use efe_parser::{BoundKind, ElemType};
+use efe_parser::{BoundKind, Dtype, ElemType};
 use efe_resolve::DefId;
 
 use super::sites::Site;
 use super::{Env, Frame, Interp, ModuleNames, R, subst_params, write_ty};
-use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK, names_param};
+use crate::carried::{
+    Clash, HAS_DT, LOOSE, Pairs, RtDt, RtKind, RtTy, SHARED, Settled, Stands, Types, WEAK,
+    named_elements, names_element, names_param,
+};
 use crate::error::Fail;
 use crate::misfits::{Left, Part, Place, Was, holds_weak};
 use crate::value::{Agg, ListVal, Value};
-
-/// The deepest a check walks a wanted type (a static type of the program,
-/// within the parser's nesting limit) before it stops checking.
-const MAX_DEPTH: usize = 256;
 
 /// Why a value doesn't fit a type.
 pub(super) enum Misfit {
@@ -67,6 +66,40 @@ pub(super) fn checks_params(f: &efe_ir::Function) -> bool {
         }
     }
     false
+}
+
+/// What the weak arguments that meet one element-type variable say of it.
+#[derive(Default)]
+struct Vote {
+    /// One is a float.
+    float: bool,
+    /// A finite float is beyond `f32`.
+    above_f32: bool,
+    /// An integer is above `i64`.
+    above_i64: bool,
+}
+
+impl Vote {
+    /// The type they settle on, where the variable's bound asks for a float or not.
+    fn decide(&self, float_bound: bool) -> Dtype {
+        match self {
+            Vote { float: true, .. } if self.above_f32 => Dtype::F64,
+            Vote { float: true, .. } => Dtype::F32,
+            _ if float_bound => Dtype::F32,
+            _ if self.above_i64 => Dtype::U64,
+            _ => Dtype::I64,
+        }
+    }
+}
+
+/// The vote on `var`. A function has few variables, so a list of them does.
+fn vote_of(votes: &mut Vec<(DefId, Vote)>, var: DefId) -> &mut Vote {
+    let at = votes.iter().position(|(v, _)| *v == var);
+    let at = at.unwrap_or_else(|| {
+        votes.push((var, Vote::default()));
+        votes.len() - 1
+    });
+    &mut votes[at].1
 }
 
 /// `first`, `second`, … for the argument or field at `i`.
@@ -263,7 +296,7 @@ impl<'m> Interp<'m, '_> {
             let before = binds.iter().enumerate().fold(0u128, |m, (k, b)| {
                 if b.is_some() { m | 1 << (k % 128) } else { m }
             });
-            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, loose, 0) {
+            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, loose) {
                 let owner = format!("{}.{}", layout.name, names.map_or("?", |v| v.name.as_str()));
                 let earlier = match from[k] {
                     Some(j) => format!("field `{}`", declared[j].name),
@@ -312,7 +345,7 @@ impl<'m> Interp<'m, '_> {
             if args.iter().any(|a| a.flags & HAS_DT != 0) {
                 for (f, val) in declared.iter().zip(fields.iter_mut()) {
                     if holds_weak(val) {
-                        let t = self.types.target(&f.ty, params, args, 0);
+                        let t = self.types.target(&f.ty, params, args);
                         let v = std::mem::replace(val, Value::Unit);
                         *val = self.convert(v, &t, Spot::Field(f.name.as_str()))?;
                     }
@@ -331,7 +364,6 @@ impl<'m> Interp<'m, '_> {
     /// sizes, binding in `env` the sizes and element types not bound yet,
     /// and in `binds` the type variables. An unknown part passes, and a
     /// size widened to `_` is left to the item reads (decision 193).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn fit(
         &self,
         want: &Ty,
@@ -340,12 +372,29 @@ impl<'m> Interp<'m, '_> {
         deferred: &mut Vec<(Poly, i64)>,
         binds: &mut Binds,
         src: usize,
-        depth: usize,
     ) -> Result<(), Misfit> {
-        crate::work::compared();
-        if depth > MAX_DEPTH || matches!(got.kind, RtKind::Unknown) {
-            return Ok(());
+        let mut todo = Pairs::new(want, got);
+        while let Some((want, got)) = todo.pop() {
+            crate::work::compared();
+            if !matches!(got.kind, RtKind::Unknown) {
+                self.fit_node(want, got, env, deferred, binds, src, &mut todo)?;
+            }
         }
+        Ok(())
+    }
+
+    /// [`Interp::fit`] of one node: its parts are added to `todo`.
+    #[allow(clippy::too_many_arguments)]
+    fn fit_node<'t>(
+        &self,
+        want: &'t Ty,
+        got: &'t Rc<RtTy>,
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+        binds: &mut Binds,
+        src: usize,
+        todo: &mut Pairs<'t>,
+    ) -> Result<(), Misfit> {
         match want {
             Ty::Unknown | Ty::Error | Ty::Never | Ty::Hole(_) => Ok(()),
             Ty::Param(p) => match binds.get(p) {
@@ -373,17 +422,14 @@ impl<'m> Interp<'m, '_> {
                 };
                 match tt.dtype {
                     Dt::Known(e) if !dt_fits(*dt, e) => return Err(Misfit::Type),
-                    Dt::Param(d) => {
-                        if let RtDt::Known(e) = dt {
-                            match env.dtypes.get(&d) {
-                                Some(bound) if bound != e => return Err(Misfit::Type),
-                                Some(_) => {}
-                                None => {
-                                    env.dtypes.insert(d, *e);
-                                }
-                            }
+                    Dt::Param(d) => match (env.dtypes.get(&d), dt) {
+                        // Bound, it is the type it stands for.
+                        (Some(bound), _) if !dt_fits(*dt, *bound) => return Err(Misfit::Type),
+                        (None, RtDt::Known(e)) => {
+                            env.dtypes.insert(d, *e);
                         }
-                    }
+                        _ => {}
+                    },
                     _ => {}
                 }
                 let Some(dims) = dims else { return Ok(()) };
@@ -440,9 +486,7 @@ impl<'m> Interp<'m, '_> {
                 if d != def {
                     return Err(Misfit::Type);
                 }
-                for (a, g) in args.iter().zip(got_args.iter()) {
-                    self.fit(a, g, env, deferred, binds, src, depth + 1)?;
-                }
+                todo.add(args, got_args.iter());
                 Ok(())
             }
             Ty::Struct { def, dims, args } => {
@@ -458,31 +502,22 @@ impl<'m> Interp<'m, '_> {
                         self.dim(d, n, env, deferred).map_err(|_| Misfit::Type)?;
                     }
                 }
-                for (a, g) in args.iter().zip(got_args.iter()) {
-                    self.fit(a, g, env, deferred, binds, src, depth + 1)?;
-                }
+                todo.add(args, got_args.iter());
                 Ok(())
             }
             Ty::List { args } => {
                 let RtKind::List(elem) = &got.kind else {
                     return Err(Misfit::Type);
                 };
-                match args.first() {
-                    Some(a) => self.fit(a, elem, env, deferred, binds, src, depth + 1),
-                    None => Ok(()),
-                }
+                todo.add(args, [elem]);
+                Ok(())
             }
             Ty::Map { args } => {
                 let RtKind::Map(k, v) = &got.kind else {
                     return Err(Misfit::Type);
                 };
-                if let Some(a) = args.first() {
-                    self.fit(a, k, env, deferred, binds, src, depth + 1)?;
-                }
-                match args.get(1) {
-                    Some(a) => self.fit(a, v, env, deferred, binds, src, depth + 1),
-                    None => Ok(()),
-                }
+                todo.add(args, [k, v]);
+                Ok(())
             }
         }
     }
@@ -550,7 +585,7 @@ impl<'m> Interp<'m, '_> {
         let mut deferred = Vec::new();
         let mut binds = Binds::new();
         let mut fits = self
-            .fit(want, &got, env, &mut deferred, &mut binds, 0, 0)
+            .fit(want, &got, env, &mut deferred, &mut binds, 0)
             .is_ok();
         // What each field of a struct carries: where two differ in a size, the
         // struct's own type leaves it open.
@@ -591,7 +626,7 @@ impl<'m> Interp<'m, '_> {
             return None;
         }
         let got = self.types.of_value(v);
-        self.fit(want, &got, env, deferred, &mut Binds::new(), 0, 0)
+        self.fit(want, &got, env, deferred, &mut Binds::new(), 0)
             .err()
             .map(|_| self.types.show(&got))
     }
@@ -615,18 +650,17 @@ impl<'m> Interp<'m, '_> {
         if layout.dims.is_empty() && args.is_empty() {
             return Ok(());
         }
-        let mut inner = Env::default();
-        let mut inner_deferred = Vec::new();
-        for (f, val) in layout.fields.iter().zip(a.fields.iter()) {
+        let (mut inner, mut inner_deferred) = (env.of_elements(), Vec::new());
+        let fields = layout.fields.iter().zip(a.fields.iter());
+        let fit = fields.map(|(f, val)| {
             let ty = subst_params(&f.ty, &layout.type_params, args);
             self.conform(val.clone(), &ty, &mut inner, &mut inner_deferred)?;
-            if self
-                .carried_sizes(val, &ty, &mut inner, &mut inner_deferred)
-                .is_some()
-            {
-                return Err(Fail::new(""));
-            }
-        }
+            let sizes = self.carried_sizes(val, &ty, &mut inner, &mut inner_deferred);
+            sizes.map_or(Ok(()), |_| Err(Fail::new("")))
+        });
+        let fit = fit.collect::<Result<(), Fail>>();
+        env.dtypes = std::mem::take(&mut inner.dtypes);
+        fit?;
         for (d, want) in layout.dims.iter().zip(dims) {
             if let Some(&size) = inner.dims.get(d) {
                 self.dim(want, size, env, deferred)?;
@@ -658,7 +692,7 @@ impl<'m> Interp<'m, '_> {
                 // `check.call` refused arguments that clash.
                 let _ = self
                     .types
-                    .bind_params(&p.ty, &got, &f.type_params, &mut binds, LOOSE, 0);
+                    .bind_params(&p.ty, &got, &f.type_params, &mut binds, LOOSE);
             }
         }
         binds
@@ -687,7 +721,7 @@ impl<'m> Interp<'m, '_> {
                 .iter()
                 .map(|b| b.clone().unwrap_or_else(|| self.types.unknown()))
                 .collect();
-            let target = self.types.target(&op.ty, params, &bound, 0);
+            let target = self.types.target(&op.ty, params, &bound);
             self.convert(v, &target, Spot::Whole).map_err(|e| Fail {
                 message: format!(
                     "{} can't become `{}`: {}",
@@ -702,7 +736,7 @@ impl<'m> Interp<'m, '_> {
         };
         let got = self.types.of_value(&v);
         self.types
-            .bind_params(&op.ty, &got, params, &mut fr.params, LOOSE, 0)
+            .bind_params(&op.ty, &got, params, &mut fr.params, LOOSE)
             .map_err(|k| {
                 let bound = fr.params[k]
                     .as_ref()
@@ -751,9 +785,15 @@ impl<'m> Interp<'m, '_> {
         let mut env = Env::default();
         let mut deferred = Vec::new();
         let mut binds = Binds::new();
+        // An untyped argument is held to what a typed one after it says too.
+        if !f.vars.is_empty() && vals.iter().any(|v| holds_weak(v)) {
+            for (p, v) in f.params.iter().zip(vals) {
+                self.typed_elements(&p.ty, v, &mut env);
+            }
+        }
         for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
             let got = self.types.of_value(v);
-            match self.fit(&p.ty, &got, &mut env, &mut deferred, &mut binds, k, 0) {
+            match self.fit(&p.ty, &got, &mut env, &mut deferred, &mut binds, k) {
                 Ok(()) => {}
                 Err(Misfit::Type) => {
                     return Err(self.mismatch(
@@ -846,7 +886,7 @@ impl<'m> Interp<'m, '_> {
                 .zip(Rc::make_mut(&mut a).fields.iter_mut())
             {
                 if holds_weak(val) {
-                    let t = self.types.target(&f.ty, params, &args, 0);
+                    let t = self.types.target(&f.ty, params, &args);
                     let old = std::mem::replace(val, Value::Unit);
                     *val = self.convert(old, &t, Spot::Field(f.name.as_str()))?;
                 }
@@ -903,19 +943,22 @@ impl<'m> Interp<'m, '_> {
         vals: &[&Value],
     ) -> Result<(), Fail> {
         for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
-            let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, v) else {
-                continue;
-            };
-            if want.dtype != Dt::Param(var) {
-                continue;
-            }
-            let holds = match bound {
-                BoundKind::Float => t.is_float() || (t.weak && t.is_int()),
-                BoundKind::Int => t.is_int(),
-                _ => t.is_float() || t.is_int(),
-            };
-            if !holds {
-                let shown = match crate::carried::Types::tensor_dt(t) {
+            let mut wrong = None;
+            self.elements_of(&p.ty, v, |named, dt| {
+                let float = |e| matches!(e, ElemType::Num(d) if crate::value::is_float(d));
+                let holds = match (bound, dt) {
+                    (BoundKind::Float, RtDt::Known(e)) => float(e),
+                    (BoundKind::Float, _) => true,
+                    (BoundKind::Int, RtDt::Known(e)) => e != ElemType::Bool && !float(e),
+                    (BoundKind::Int, _) => dt == RtDt::WeakInt,
+                    _ => dt != RtDt::Known(ElemType::Bool),
+                };
+                if named == var && !holds {
+                    wrong = Some(dt);
+                }
+            });
+            if let Some(dt) = wrong {
+                let shown = match dt {
                     RtDt::Known(e) => e.as_str(),
                     RtDt::WeakInt => "{integer}",
                     RtDt::WeakFloat => "{float}",
@@ -951,10 +994,91 @@ impl<'m> Interp<'m, '_> {
         })
     }
 
+    /// Each element type that `v` has where `ty` names an element-type variable.
+    fn elements_of(&self, ty: &Ty, v: &Value, mut found: impl FnMut(DefId, RtDt)) {
+        match (ty, v) {
+            (Ty::Tensor(want), Value::Tensor(t)) => {
+                if let Dt::Param(var) = want.dtype {
+                    found(var, Types::tensor_dt(t));
+                }
+            }
+            _ if carries(ty) && names_element(ty) => {
+                named_elements(ty, &self.types.of_value(v), found);
+            }
+            _ => {}
+        }
+    }
+
+    /// Binds in `env` the element-type variables of `ty` that `v`, of a type of its own,
+    /// gives one. The first to do so decides.
+    fn typed_elements(&self, ty: &Ty, v: &Value, env: &mut Env) {
+        self.elements_of(ty, v, |var, dt| {
+            if let RtDt::Known(e) = dt {
+                env.dtypes.entry(var).or_insert(e);
+            }
+        });
+    }
+
+    /// Binds in `env` each element-type variable of `f` that `args` give a type.
+    ///
+    /// The first argument with a type of its own decides. Where there is none, the
+    /// weak ones decide together, so that their order doesn't matter (decision 314):
+    /// `f32` if one is a float, or `f64` if a finite value is beyond `f32`. Of
+    /// integers alone, `f32` where the bound asks for a float, as in typed code, and
+    /// else `i64`, or `u64` if one is above `i64`.
+    ///
+    /// It only decides. A number that the type can't hold, such as a negative one
+    /// beside one above `i64`, is an error where the argument is converted.
+    #[inline(never)]
+    fn settle_elements(&self, f: &efe_ir::Function, args: &[Value], env: &mut Env) {
+        let named = || f.params.iter().map(|p| &p.ty).zip(args);
+        for (ty, a) in named() {
+            self.typed_elements(ty, a, env);
+        }
+        let mut votes: Vec<(DefId, Vote)> = Vec::new();
+        for (ty, a) in named() {
+            let mut open = false;
+            self.elements_of(ty, a, |var, dt| {
+                if !env.dtypes.contains_key(&var) {
+                    vote_of(&mut votes, var).float |= dt == RtDt::WeakFloat;
+                    open = true;
+                }
+            });
+            // Which numbers are too large: a tensor says it itself, and of anything
+            // else, what is in it or moved out of it.
+            match (ty, a) {
+                _ if !open => {}
+                (Ty::Tensor(want), Value::Tensor(t)) => {
+                    let Dt::Param(var) = want.dtype else {
+                        continue;
+                    };
+                    let vote = vote_of(&mut votes, var);
+                    vote.above_f32 |= t.is_float() && t.needs_f64();
+                    vote.above_i64 |= t.weak_int_type() == Some(Dtype::U64);
+                }
+                _ => {
+                    for l in self.types.leaves(a).iter() {
+                        let Some(var) = l.meets(ty) else { continue };
+                        if let Some((_, vote)) = votes.iter_mut().find(|(v, _)| *v == var) {
+                            let above = |d| l.refuses(ElemType::Num(d));
+                            vote.above_f32 |= l.number.is_float() && above(Dtype::F32);
+                            vote.above_i64 |= l.number.is_int() && above(Dtype::I64);
+                        }
+                    }
+                }
+            }
+        }
+        for (var, vote) in votes {
+            let e = vote.decide(f.bounds.contains(&(var, BoundKind::Float)));
+            env.dtypes.insert(var, ElemType::Num(e));
+        }
+    }
+
     /// The arguments of a call of `f` with their weak numbers converted to the
     /// type the call settles on (decision 268): what the other arguments bind
     /// `f`'s type and element-type variables to, whichever comes first. Where
-    /// only weak ones could say, they stay as they are.
+    /// only weak ones could say, they settle an element-type variable together
+    /// ([`Interp::settle_elements`]), and those of a type variable stay as they are.
     #[inline(never)]
     pub(super) fn settle_args(
         &self,
@@ -962,37 +1086,18 @@ impl<'m> Interp<'m, '_> {
         args: Vec<Value>,
         env: &mut Env,
     ) -> Result<Vec<Value>, Fail> {
-        // An element-type variable is bound by the first argument that has a
-        // type of its own.
-        for (p, a) in f.params.iter().zip(&args) {
-            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
-                if let (Dt::Param(d), false) = (want.dtype, t.weak) {
-                    env.dtypes.entry(d).or_insert_with(|| t.dtype());
-                }
-            }
-        }
-        // Untyped integers alone, where the bound asks for a float, are floats,
-        // as in typed code.
-        for (p, a) in f.params.iter().zip(&args) {
-            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
-                if let Dt::Param(d) = want.dtype {
-                    if t.is_int() && f.bounds.contains(&(d, BoundKind::Float)) {
-                        env.dtypes
-                            .entry(d)
-                            .or_insert(ElemType::Num(efe_parser::Dtype::F32));
-                    }
-                }
-            }
-        }
-        if f.type_params.is_empty() {
+        self.settle_elements(f, &args, env);
+        if f.type_params.is_empty() && env.dtypes.is_empty() {
             return Ok(args);
         }
         let (mut binds, mut deferred) = (Binds::new(), Vec::new());
         let mut own = Env::default();
-        for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
+        // Only a type variable needs to know what every argument carries.
+        let generic = !f.type_params.is_empty();
+        for (k, (p, a)) in f.params.iter().zip(&args).enumerate().filter(|_| generic) {
             // What doesn't fit is reported where the argument is checked.
             let got = self.types.of_value(a);
-            let _ = self.fit(&p.ty, &got, &mut own, &mut deferred, &mut binds, k, 0);
+            let _ = self.fit(&p.ty, &got, &mut own, &mut deferred, &mut binds, k);
         }
         let bound: Vec<Rc<RtTy>> = f
             .type_params
@@ -1010,7 +1115,12 @@ impl<'m> Interp<'m, '_> {
                 if !holds_weak(&a) {
                     return Ok(a);
                 }
-                let target = self.types.target(&p.ty, &f.type_params, &bound, 0);
+                let stands = Stands {
+                    params: &f.type_params,
+                    args: &bound,
+                    dtypes: Some(&env.dtypes),
+                };
+                let target = self.types.target_in(&p.ty, stands);
                 self.settle_arg(a, &target, &p.name, &f.name)
             })
             .collect()
@@ -1151,10 +1261,11 @@ impl<'m> Interp<'m, '_> {
     ) -> Result<Value, Fail> {
         let mut todo: Vec<Job<'m>> = vec![Job::Go(v, Rc::clone(target), spot)];
         let mut done: Vec<Value> = Vec::new();
+        let mut settled = Settled::default();
         while let Some(job) = todo.pop() {
             match job {
                 Job::Go(v, target, spot) => {
-                    self.convert_one(v, target, spot, &mut todo, &mut done)?
+                    self.convert_one(v, target, spot, &mut todo, &mut done, &mut settled)?
                 }
                 Job::List { cache, elem, n } => {
                     let items = done.split_off(done.len() - n);
@@ -1216,7 +1327,7 @@ impl<'m> Interp<'m, '_> {
                         {
                             map.val = j;
                         }
-                        map.insert(k, v);
+                        map.insert(k, v)?;
                     }
                     (map.key, map.val) = (key, val);
                     let map = Rc::new(map);
@@ -1237,6 +1348,7 @@ impl<'m> Interp<'m, '_> {
         spot: Spot<'m>,
         todo: &mut Vec<Job<'m>>,
         done: &mut Vec<Value>,
+        settled: &mut Settled,
     ) -> Result<(), Fail> {
         if target.flags & HAS_DT == 0 || !holds_weak(&v) {
             done.push(v);
@@ -1247,7 +1359,7 @@ impl<'m> Interp<'m, '_> {
             // (decision 292).
             (Value::Moved(was), _) => {
                 self.left_fits(&was.lefts(), &target, spot)?;
-                let ty = was.ty().map(|t| self.types.settle(t, &target, 0));
+                let ty = was.ty().map(|t| self.types.settle(t, &target, settled));
                 done.push(Value::Moved(match ty {
                     Some(t) => Was::new(t, was.lefts()),
                     None => was,
@@ -1273,7 +1385,7 @@ impl<'m> Interp<'m, '_> {
                         }
                     }
                 }
-                let now = self.types.settle(&l.elem, elem, 0);
+                let now = self.types.settle(&l.elem, elem, settled);
                 let (items, cache) = match Rc::try_unwrap(l) {
                     Ok(mut owned) => (std::mem::take(&mut owned.items).into_values(), None),
                     Err(shared) => {
@@ -1295,7 +1407,9 @@ impl<'m> Interp<'m, '_> {
                     done.push(Value::Enum(e));
                     return Ok(());
                 };
-                let ty = e.ty.as_ref().map(|t| self.types.settle(t, &target, 0));
+                let ty =
+                    e.ty.as_ref()
+                        .map(|t| self.types.settle(t, &target, settled));
                 let (variant, fields) = match Rc::try_unwrap(e) {
                     Ok(mut owned) => (owned.variant, std::mem::take(&mut owned.fields)),
                     Err(shared) => (shared.variant, shared.fields.clone()),
@@ -1312,7 +1426,7 @@ impl<'m> Interp<'m, '_> {
                     n: fields.len(),
                 });
                 for (f, val) in declared.iter().zip(fields.into_vec()).rev() {
-                    let t = self.types.target(&f.ty, &layout.type_params, args, 0);
+                    let t = self.types.target(&f.ty, &layout.type_params, args);
                     todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
                 }
             }
@@ -1331,8 +1445,8 @@ impl<'m> Interp<'m, '_> {
                     }
                 }
                 let now = (
-                    self.types.settle(&m.key, kt, 0),
-                    self.types.settle(&m.val, vt, 0),
+                    self.types.settle(&m.key, kt, settled),
+                    self.types.settle(&m.val, vt, settled),
                 );
                 let (entries, cache): (Vec<(Value, Value)>, _) = match Rc::try_unwrap(m) {
                     Ok(mut owned) => (
@@ -1372,7 +1486,7 @@ impl<'m> Interp<'m, '_> {
                     n: fields.len(),
                 });
                 for (f, val) in layout.fields.iter().zip(fields.into_vec()).rev() {
-                    let t = self.types.target(&f.ty, &layout.type_params, args, 0);
+                    let t = self.types.target(&f.ty, &layout.type_params, args);
                     todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
                 }
             }
@@ -1384,7 +1498,12 @@ impl<'m> Interp<'m, '_> {
     /// The error of converting to `target` a value that moved out and left
     /// `left`: that of the first number that doesn't fit.
     #[inline(never)]
-    fn left_fits(&self, left: &[Left], target: &Rc<RtTy>, spot: Spot<'m>) -> Result<(), Fail> {
+    pub(super) fn left_fits(
+        &self,
+        left: &[Left],
+        target: &Rc<RtTy>,
+        spot: Spot<'m>,
+    ) -> Result<(), Fail> {
         for l in left {
             let mut ty = Rc::clone(target);
             for part in l.route() {
@@ -1394,7 +1513,7 @@ impl<'m> Interp<'m, '_> {
                     | (Part::Key, RtKind::Map(t, _))
                     | (Part::Value, RtKind::Map(_, t)) => Some(t),
                     (Part::Arg(k), RtKind::Struct(_, args, _) | RtKind::Enum(_, args)) => {
-                        args.get(*k)
+                        args.get(k)
                     }
                     _ => None,
                 };

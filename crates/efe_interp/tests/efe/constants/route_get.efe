@@ -1,0 +1,4 @@
+let N = M + 1;
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

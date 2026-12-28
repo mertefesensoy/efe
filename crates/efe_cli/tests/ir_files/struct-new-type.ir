@@ -1,0 +1,9 @@
+efe-ir 1
+
+struct @A {  }
+struct @B {  }
+
+fn @f() @1:1..9:2 {
+  %0 = struct.new @A() : @B @1:1..1:9
+  return @1:1..1:9
+}

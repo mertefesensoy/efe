@@ -1,0 +1,66 @@
+// For the tests: compiles any number of programs with one runtime.
+//
+// The arguments are the runtime's IR and `raw.s`, and then for each program the path of its
+// entry file, its IR, the least frames of some functions as in `f:4096 main:64`, the number
+// of its source files, and the label and the text of each. The result is an error, or the
+// most bytes of stack that the program can need and then its text. After it comes a line
+// `--`. As in the driver, the program's IR is read first. The two are called `main.ir` and
+// `runtime.ir`.
+
+import backend.data as data;
+import backend.names;
+import backend.program;
+import backend.read;
+
+fn main(args: list[str]) {
+    let runtime = read.module("runtime.ir", args[0], names.Role.Runtime, "");
+    let mut i = 2;
+    while i < len(args) {
+        let mut files: list[data.File] = [];
+        let end = i + 4 + 2 * parse_i64(args[i + 3]);
+        let mut k = i + 4;
+        while k < end {
+            files = push(files, data.File(label: args[k], path: data.path(args[i], args[k]), text: args[k + 1]));
+            k = k + 2;
+        }
+        let options = program.Options(frames: frames(args[i + 2]));
+        match read.module("main.ir", args[i + 1], names.Role.Program, args[i]) {
+            Result.Ok(v: app) => {
+                match runtime {
+                    Result.Ok(v) => { compile(program.Input(program: app, runtime: v, raw: args[1], files: files, options: options)); }
+                    Result.Err(e) => { print("error: " + e); }
+                }
+            }
+            Result.Err(e) => { print("error: " + e); }
+        }
+        print("--");
+        i = end;
+    }
+}
+
+fn compile(input: program.Input) {
+    match program.compile(input) {
+        Result.Ok(v) => { print(v.stack); print(v.text); }
+        Result.Err(e) => { print("error: " + e); }
+    }
+}
+
+/// Reads `f:4096 main:64`.
+fn frames(text: str) -> map[str, i64] {
+    let mut out: map[str, i64] = [:];
+    let mut from = 0;
+    let mut name = "";
+    for i in 0..len(text) + 1 {
+        if i == len(text) || text[i] == 32 {
+            if name != "" {
+                out[name] = parse_i64(text[from..i]);
+            }
+            name = "";
+            from = i + 1;
+        } else if text[i] == 58 {
+            name = text[from..i];
+            from = i + 1;
+        }
+    }
+    out
+}

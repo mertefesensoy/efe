@@ -1,0 +1,36 @@
+// What `print` writes: each value as the interpreter shows it, a space between two of
+// them, and a line end at the end.
+
+import output;
+import raw;
+import wide;
+
+pub fn int(v: i64) {
+    if v < 0 {
+        output.byte(45);
+    }
+    output.number(wide.size(v));
+}
+
+/// A `u64`, and a `u8` too.
+pub fn uint(v: u64) {
+    output.number(v);
+}
+
+/// Not `bool`: in this file that would be the function, and no longer the type.
+pub fn boolean(v: bool) {
+    output.text(if v { raw.text("true") } else { raw.text("false") });
+}
+
+/// The bytes of the text object `s`, as they are.
+pub fn text(s: u64) {
+    output.text(s);
+}
+
+pub fn space() {
+    output.byte(32);
+}
+
+pub fn line() {
+    output.line();
+}

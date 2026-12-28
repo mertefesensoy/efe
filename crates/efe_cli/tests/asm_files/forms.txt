@@ -1,0 +1,65 @@
+# Every form that section 6 of the assembly contract names (draft 8), row by row and in its order:
+#   instructions | forms | bits
+# In a form, `r` is a register and `m` an address, of each size under "bits" or with a size of its own. `i` is a
+# number, `x` an xmm register, `[]` an address without a size, `name` a function and `.L` a local label. `-` is no
+# operand. Written from the contract's text, and not from `table.efe`, which `asm_forms.rs` compares with it.
+
+# By the increment of the backend that needs them.
+mov | r,r r,m m,r r,i m,i | 64 32
+mov | m,r | 8 16
+movabs | r,i | 64
+lea | r,[] | 64
+push, pop | r | 64
+movzx | r32,r8 r32,m8 |
+movzx, movsx | r32,r8 r32,m8 r32,r16 r32,m16 r64,r8 r64,m8 r64,r16 r64,m16 |
+movsxd | r64,r32 r64,m32 |
+add, sub, cmp, xor | r,r r,m r,i | 64
+add, sub, cmp, xor | r,r m,i | 32
+and, or | r,r r,m r,i | 64
+test | r,r | 64
+neg, mul, div, idiv | r | 64
+imul | r | 64
+adc | r,r r,i | 64
+sbb | r,r | 64
+imul | r,r r,m | 64
+cqo | - |
+not | r | 64
+shl, shr, sar | r,i r,cl | 64
+jmp | .L |
+jo, jb, jae, je, jne, jbe, ja, js, jl, jge, jle, jg | .L |
+seto, setb, setae, sete, setne, setbe, seta, sets, setl, setge, setle, setg | r8 |
+jp, jnp | .L |
+setp, setnp | r8 |
+jno, jns | .L |
+setno, setns | r8 |
+call | name m64 |
+call | r64 |
+ret, int3 | - |
+movd | x,r32 r32,x |
+movq | x,r64 r64,x |
+movss | x,x x,m32 m32,x |
+movsd | x,x x,m64 m64,x |
+addss, subss, mulss, divss, sqrtss, ucomiss | x,x x,m32 |
+addsd, subsd, mulsd, divsd, sqrtsd, ucomisd | x,x x,m64 |
+cvtsi2ss, cvtsi2sd | x,r32 x,r64 |
+cvttss2si, cvttsd2si | r32,x r64,x |
+cvtss2sd | x,x x,m32 |
+cvtsd2ss | x,x x,m64 |
+rep movsb, rep stosb | - |
+cpuid, xgetbv | - |
+
+# Allowed, and supported last.
+mov | r,r r,m r,i m,i | 8 16
+add, sub, and, or, xor, cmp, adc, sbb | r,r r,m m,r r,i m,i | 8 16 32 64
+test | r,r m,r r,i m,i | 8 16 32 64
+neg, not, mul, imul, div, idiv | r m | 8 16 32 64
+imul | r,r r,m r,r,i r,m,i | 16 32 64
+shl, shr, sar, rol, ror | r,i r,cl m,i m,cl | 8 16 32 64
+cmovo, cmovno, cmovb, cmovae, cmove, cmovne, cmovbe, cmova | r,r r,m | 16 32 64
+cmovs, cmovns, cmovp, cmovnp, cmovl, cmovge, cmovle, cmovg | r,r r,m | 16 32 64
+seto, setno, setb, setae, sete, setne, setbe, seta | m8 |
+sets, setns, setp, setnp, setl, setge, setle, setg | m8 |
+jmp | r64 m64 |
+ud2, cdq | - |
+movaps, movups | x,x x,m128 m128,x |
+xorps, andps, andnps, orps | x,x x,m128 |

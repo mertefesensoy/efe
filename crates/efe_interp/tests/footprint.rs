@@ -130,6 +130,64 @@ const CASES: &[Case] = &[
         check: "len(xs) == n && xs[n - 1] == n - 1",
         limit: None,
     },
+    // Decision 223: one byte per item, however the list is made.
+    Case {
+        name: "bytes",
+        decl: "",
+        ty: "list[u8]",
+        build: "let mut xs: list[u8] = [];
+                for i in 0..n { xs = push(xs, u8(i % 256)); }",
+        check: "len(xs) == n && last(xs) == u8((n - 1) % 256)",
+        limit: Some(2_000_000),
+    },
+    Case {
+        name: "bytes-slice",
+        decl: "",
+        ty: "list[u8]",
+        build: "let mut all: list[u8] = [0];
+                for i in 0..n { all = push(all, u8(i % 256)); }
+                let xs = all[1..];",
+        check: "len(xs) == n && last(xs) == u8((n - 1) % 256)",
+        limit: Some(2_000_000),
+    },
+    Case {
+        name: "bytes-concat",
+        decl: "",
+        ty: "list[u8]",
+        build: "let mut all: list[u8] = [];
+                for i in 0..n { all = push(all, u8(i % 256)); }
+                let xs = concat(all[..n / 2], all[n / 2..]);",
+        check: "len(xs) == n && last(xs) == u8((n - 1) % 256)",
+        limit: Some(2_000_000),
+    },
+    Case {
+        name: "bytes-tensor",
+        decl: "",
+        ty: "list[u8]",
+        build: "let xs = bytes_to_list(expand(7_u8, n));",
+        check: "len(xs) == n && last(xs) == 7",
+        limit: Some(2_000_000),
+    },
+    Case {
+        name: "bytes-untyped",
+        decl: "fn u(x) -> _ { x }",
+        ty: "list[u8]",
+        build: "let mut all = u([]);
+                for i in 0..n { all = push(all, 7); }
+                let xs: list[u8] = all;",
+        check: "len(xs) == n && last(xs) == 7",
+        limit: Some(2_000_000),
+    },
+    Case {
+        name: "bytes-gained",
+        decl: "fn u(x) -> _ { x }",
+        ty: "list[_]",
+        build: "let mut xs: list[_] = [];
+                for i in 0..n { xs = push(xs, u(7)); }
+                xs[0] = u8(xs[0]);",
+        check: "len(xs) == n && last(xs) == 7",
+        limit: Some(2_000_000),
+    },
 ];
 
 // Process counters are observations only. Sample outside the peak window.

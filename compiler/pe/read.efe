@@ -1,0 +1,235 @@
+// The text form of an `Object`, read back. `object.text` writes it, and
+// `docs/self-hosting/object.md` shows it. Tests use it to hand objects to the writer.
+//
+// Only what `object.text` writes is accepted. The functions here look at what they
+// need, and `read` compares the whole text at the end, so nothing is ever ignored.
+// The object may still break a rule of `object.broken`: that is for the writer to say.
+
+import object;
+
+/// The object of `src`, or the first line that is wrong. `Problem.line` is a line of
+/// `src` here, not of the assembly text.
+pub fn read(src: str) -> Result[object.Object, object.Problem] {
+    let end = len(src);
+    let mut o = object.Object(sections: [], symbols: [], relocs: [], imports: []);
+    // The section being read. Its bytes grow in a list of their own.
+    let mut open = false;
+    let mut head = object.Section(kind: object.Kind.Text, align: 1, data: [], size: 0);
+    let mut data: list[u8] = [];
+    let mut names: map[str, i64] = [:];
+    let mut number = 0;
+    let mut at = 0;
+    while at < end {
+        number = number + 1;
+        let from = at;
+        while at < end && src[at] != 10 {
+            if src[at] < 32 || src[at] > 126 {
+                return wrong(number, at - from + 1, "only visible ASCII and spaces can be here");
+            }
+            at = at + 1;
+        }
+        let line = src[from..at];
+        at = at + 1;
+        if len(line) > 1 && line[0] == 32 && line[1] == 32 {
+            if !open {
+                return wrong(number, 1, "bytes outside a section");
+            }
+            let mut i = 2;
+            while i < len(line) {
+                let high = digit(line, i);
+                let low = digit(line, i + 1);
+                if high < 0 || low < 0 {
+                    return wrong(number, i + 1, "expected a byte of two hexadecimal digits");
+                }
+                data = push(data, u8(high * 16 + low));
+                i = i + 3;
+            }
+        } else {
+            let words = split(line);
+            if open && words[0] != "section" {
+                open = false;
+                head.data = data;
+                o.sections = push(o.sections, head);
+            }
+            let mut why = "expected `section`, `symbol`, `import` or `reloc`";
+            if number == 1 {
+                why = if line == "object 1" { "" } else { "expected `object 1`" };
+            } else if words[0] == "section" {
+                if open {
+                    head.data = data;
+                    o.sections = push(o.sections, head);
+                }
+                data = [];
+                why = shape(words, ["section", "", "align", "#", "size", "#"]);
+                if why == "" {
+                    let kind = find_kind(words[1]);
+                    match kind {
+                        Option.Some(v: k) => {
+                            head = object.Section(kind: k, align: parse_i64(words[3]), data: [], size: parse_i64(words[5]));
+                            open = true;
+                        }
+                        Option.None => { why = f"no section is called `{words[1]}`"; }
+                    }
+                }
+            } else if words[0] == "symbol" {
+                why = shape(words, ["symbol", "", "", "#", "line", "#"]);
+                if why == "" {
+                    let section = find_section(o.sections, words[2]);
+                    if section < 0 {
+                        why = f"no section `{words[2]}` before this line";
+                    } else {
+                        names[words[1]] = len(o.symbols);
+                        let place = object.Place.In(section: object.SectionId(n: section), offset: parse_i64(words[3]));
+                        o.symbols = push(o.symbols, object.Symbol(name: words[1], place: place, line: parse_i64(words[5])));
+                    }
+                }
+            } else if words[0] == "import" {
+                why = shape(words, ["import", "", "", "", "line", "#"]);
+                if why == "" {
+                    names[words[1]] = len(o.symbols);
+                    let place = object.Place.Slot(import: len(o.imports));
+                    o.symbols = push(o.symbols, object.Symbol(name: words[1], place: place, line: parse_i64(words[5])));
+                    o.imports = push(o.imports, object.Import(dll: words[2], name: words[3]));
+                }
+            } else if words[0] == "reloc" {
+                why = shape(words, ["reloc", "", "#", "", "", "line", "#"]);
+                if why == "" {
+                    let section = find_section(o.sections, words[1]);
+                    let how = find_how(words[3]);
+                    if section < 0 {
+                        why = f"no section `{words[1]}` before this line";
+                    } else if !has(names, words[4]) {
+                        why = f"no symbol `{words[4]}` before this line";
+                    } else {
+                        match how {
+                            Option.Some(v: h) => {
+                                o.relocs = push(o.relocs, object.Reloc(
+                                    section: object.SectionId(n: section), offset: parse_i64(words[2]),
+                                    symbol: object.SymbolId(n: names[words[4]]), how: h, line: parse_i64(words[6]),
+                                ));
+                            }
+                            Option.None => { why = f"no relocation is called `{words[3]}`"; }
+                        }
+                    }
+                }
+            }
+            if why != "" {
+                return wrong(number, 1, why);
+            }
+        }
+    }
+    if open {
+        head.data = data;
+        o.sections = push(o.sections, head);
+    }
+    let again = object.text(o);
+    if again != src {
+        return differs(src, again);
+    }
+    Result.Ok(v: o)
+}
+
+fn wrong(line: i64, col: i64, why: str) -> Result[object.Object, object.Problem] {
+    Result.Err(e: object.Problem(line: line, col: col, why: why))
+}
+
+/// The error at the first byte where `src` isn't what `object.text` writes.
+fn differs(src: str, again: str) -> Result[object.Object, object.Problem] {
+    let mut at = 0;
+    let mut line = 1;
+    let mut start = 0;
+    while at < len(src) && at < len(again) && src[at] == again[at] {
+        if src[at] == 10 {
+            line = line + 1;
+            start = at + 1;
+        }
+        at = at + 1;
+    }
+    wrong(line, at - start + 1, "`object.text` writes this in another way or order")
+}
+
+/// The words of `line`, which one space separates. Two spaces give an empty word.
+fn split(line: str) -> list[str] {
+    let mut words: list[str] = [];
+    let mut from = 0;
+    for i in 0..len(line) {
+        if line[i] == 32 {
+            words = push(words, line[from..i]);
+            from = i + 1;
+        }
+    }
+    push(words, line[from..])
+}
+
+/// Why `words` don't have the shape `want`, or "". In it, "#" is a number, "" any
+/// word, and everything else itself.
+fn shape(words: list[str], want: list[str]) -> str {
+    if len(words) != len(want) {
+        return f"expected {len(want)} words, and here are {len(words)}";
+    }
+    for i in 0..len(want) {
+        let ok = match want[i] {
+            "" => len(words[i]) > 0,
+            "#" => is_number(words[i]),
+            _ => words[i] == want[i],
+        };
+        if !ok {
+            let what = match want[i] { "" => "a name", "#" => "a number", _ => want[i] };
+            return f"expected {what} as word {i + 1}, and here is `{words[i]}`";
+        }
+    }
+    ""
+}
+
+/// True for 1 to 18 decimal digits, which always fit in an `i64`.
+fn is_number(s: str) -> bool {
+    for i in 0..len(s) {
+        if s[i] < 48 || s[i] > 57 {
+            return false;
+        }
+    }
+    len(s) > 0 && len(s) < 19
+}
+
+/// The hexadecimal digit at `i`, or -1.
+fn digit(s: str, i: i64) -> i64 {
+    if i >= len(s) {
+        return -1;
+    }
+    match s[i] {
+        48..58 => i64(s[i]) - 48,
+        97..103 => i64(s[i]) - 87,
+        _ => -1,
+    }
+}
+
+fn find_kind(name: str) -> Option[object.Kind] {
+    match name {
+        ".text" => Option.Some(v: object.Kind.Text),
+        ".rdata" => Option.Some(v: object.Kind.Rdata),
+        ".data" => Option.Some(v: object.Kind.Data),
+        ".bss" => Option.Some(v: object.Kind.Bss),
+        ".pdata" => Option.Some(v: object.Kind.Pdata),
+        ".xdata" => Option.Some(v: object.Kind.Xdata),
+        _ => Option.None,
+    }
+}
+
+fn find_how(name: str) -> Option[object.How] {
+    match name {
+        "rel32" => Option.Some(v: object.How.Rel32),
+        "addr64" => Option.Some(v: object.How.Addr64),
+        "rva32" => Option.Some(v: object.How.Rva32),
+        _ => Option.None,
+    }
+}
+
+/// The first section called `name`, or -1. There are at most a few.
+fn find_section(sections: list[object.Section], name: str) -> i64 {
+    for i in 0..len(sections) {
+        if object.section_name(sections[i].kind) == name {
+            return i;
+        }
+    }
+    -1
+}

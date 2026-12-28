@@ -1,0 +1,48 @@
+// What the runtime can do with memory, and what `raw.s` has. **None of these bodies ever
+// runs:** the backend replaces every call of a function here, in the runtime only
+// (`compiler/backend/calls.efe`, which holds the same signatures). An address is a `u64`.
+//
+// Lengths are `u64` as addresses are, so `+` and `-` on both are checked.
+
+/// One, four or eight bytes from memory. The first two fill the upper bytes with 0.
+pub fn load8(at: u64) -> u64 { at }
+pub fn load32(at: u64) -> u64 { at }
+pub fn load64(at: u64) -> u64 { at }
+
+/// The lowest byte of `v`, its lowest four bytes, or all of it.
+pub fn store8(at: u64, v: u64) { }
+pub fn store32(at: u64, v: u64) { }
+pub fn store64(at: u64, v: u64) { }
+
+/// The address of a constant text, as an object with its header. `s` has to be a constant.
+pub fn text(s: str) -> u64 { 0 }
+
+/// The same address. It says that this memory isn't an object with a count, so an offset
+/// below 4 is right. Only `output` and `report` may use it.
+pub fn plain(at: u64) -> u64 { at }
+
+/// The runtime's variables, and the buffer for output. `raw.s` says what is where.
+pub fn state() -> u64 { 0 }
+pub fn buffer() -> u64 { 0 }
+
+/// The `rbp` of the function that asks. There, the caller's `rbp` stands.
+pub fn frame() -> u64 { 0 }
+
+/// The tables for error reports (`compiler/backend/data.efe`).
+pub fn places() -> u64 { 0 }
+pub fn lines() -> u64 { 0 }
+pub fn files() -> u64 { 0 }
+pub fn source() -> u64 { 0 }
+
+/// Copies `n` bytes, the first one first.
+pub fn copy(to: u64, from: u64, n: u64) { }
+
+/// Windows' handle of stdout for -11, and of stderr for -12.
+pub fn std_handle(which: i64) -> u64 { 0 }
+
+/// Writes up to `n` bytes, with `n` below 2^32. The result is how many were written, or -1
+/// less Windows' error code.
+pub fn write_file(handle: u64, at: u64, n: u64) -> i64 { 0 }
+
+/// Ends the program.
+pub fn exit(status: u64) { }

@@ -1,0 +1,30 @@
+efe-ir 1
+
+global @N: tensor[f32; @M] @2:1..2:39 {
+  %0 = const 3 : {integer} @2:35..2:36
+  %1 = ones %0 : tensor[{float}; 3] @2:30..2:37
+  %2 = call @hide(%1) : unknown @2:25..2:38
+  %3 = check %2, annotation : tensor[f32; @M] @2:25..2:38
+  return %3 @2:25..2:38
+}
+
+global @M: i64 @4:1..4:17 {
+  %0 = call @three() : i64 @4:9..4:16
+  return %0 @4:9..4:16
+}
+
+fn @hide(%x: unknown) -> unknown @1:1..1:22 {
+  return %x @1:19..1:20
+}
+
+fn @three() -> i64 @3:1..3:24 {
+  %0 = const 3 : i64 @3:21..3:22
+  return %0 @3:21..3:22
+}
+
+fn @main() @5:1..5:27 {
+  %0 = global.get @N : tensor[f32; @M] @5:19..5:20
+  %1 = global.get @M : i64 @5:22..5:23
+  print %0, %1 @5:13..5:24
+  return @5:11..5:27
+}

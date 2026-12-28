@@ -23,7 +23,7 @@ use efe_resolve::DefId;
 
 use super::checks::Binds;
 use super::{Env, Frame, Interp, R, to_i64};
-use crate::carried::{OPEN, RtDt, RtKind, RtTy, names_param};
+use crate::carried::{OPEN, RtDt, RtKind, RtTy, names_param, parts};
 use crate::error::Fail;
 use crate::value::{ListVal, Value};
 
@@ -31,18 +31,15 @@ use crate::value::{ListVal, Value};
 /// whose sizes are those of the layer whose method this is.
 fn names_sizes(ty: &Ty) -> bool {
     let known = |d: &Dim| matches!(d, Dim::Known(_));
-    match ty {
+    parts(ty).any(|ty| match ty {
         Ty::Tensor(t) => {
             t.shape.prefix.iter().chain(&t.shape.suffix).any(known)
                 || matches!(t.shape.rest, Some(Rest::Param(_)))
         }
-        Ty::Struct { dims, args, .. } => dims.iter().any(known) || args.iter().any(names_sizes),
-        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().any(names_sizes)
-        }
+        Ty::Struct { dims, .. } => dims.iter().any(known),
         Ty::Layer { own, .. } => *own,
         _ => false,
-    }
+    })
 }
 
 /// True if a call of `f` can give a value whose sizes only its caller's type
@@ -66,14 +63,7 @@ fn returns_what_it_reads(f: &Function) -> bool {
 /// True if `ty` has the size or rank variable `d`.
 fn names_var(ty: &Ty, d: DefId) -> bool {
     let rank = |ty: &Ty| matches!(ty, Ty::Tensor(t) if t.shape.rest == Some(Rest::Param(d)));
-    super::names_size(ty, d)
-        || match ty {
-            Ty::Enum { args, .. }
-            | Ty::Struct { args, .. }
-            | Ty::List { args }
-            | Ty::Map { args } => args.iter().any(|a| names_var(a, d)),
-            _ => rank(ty),
-        }
+    super::names_size(ty, d) || parts(ty).any(rank)
 }
 
 /// For each value of `f`, whether it is an item that is matched with its
@@ -111,7 +101,7 @@ pub(super) fn claims_of(m: &Module, f: &Function) -> Vec<bool> {
 pub(super) fn sized_containers(m: &Module, f: &Function) -> Vec<bool> {
     let holds = |ty: &Ty| match ty {
         Ty::List { .. } | Ty::Map { .. } | Ty::Enum { .. } => names_sizes(ty),
-        Ty::Struct { def, .. } => names_sizes(ty) && holds_container(m, *def, 0),
+        Ty::Struct { def, .. } => names_sizes(ty) && holds_container(m, *def),
         _ => false,
     };
     f.params.iter().map(|p| holds(&p.ty)).collect()
@@ -119,15 +109,23 @@ pub(super) fn sized_containers(m: &Module, f: &Function) -> Vec<bool> {
 
 /// True if a field of struct `def`, or of a struct in it, is a list, a map, an
 /// enum or of a type parameter.
-fn holds_container(m: &Module, def: DefId, depth: usize) -> bool {
-    m.struct_of(def).is_some_and(|s| {
-        s.fields.iter().any(|f| match &f.ty {
-            Ty::List { .. } | Ty::Map { .. } | Ty::Enum { .. } | Ty::Param(_) => true,
-            // A struct holds itself only through a container.
-            Ty::Struct { def, .. } => depth < 64 && holds_container(m, *def, depth + 1),
-            _ => false,
-        })
-    })
+fn holds_container(m: &Module, def: DefId) -> bool {
+    // A struct holds itself only through a container. One that two fields hold
+    // is looked at once.
+    let (mut seen, mut work) = (vec![def], vec![def]);
+    while let Some(def) = work.pop() {
+        for f in m.struct_of(def).into_iter().flat_map(|s| &s.fields) {
+            match &f.ty {
+                Ty::List { .. } | Ty::Map { .. } | Ty::Enum { .. } | Ty::Param(_) => return true,
+                Ty::Struct { def, .. } if !seen.contains(def) => {
+                    seen.push(*def);
+                    work.push(*def);
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// What a container carries, kept for the message of a call's result: the
@@ -290,7 +288,7 @@ impl<'m> Interp<'m, '_> {
                 return None;
             }
             let fits = args.first().is_none_or(|a| {
-                self.fit(a, &l.elem, env, deferred, &mut Binds::new(), 0, 0)
+                self.fit(a, &l.elem, env, deferred, &mut Binds::new(), 0)
                     .is_ok()
             });
             if fits {

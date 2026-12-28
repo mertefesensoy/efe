@@ -1,0 +1,193 @@
+// For `asm_text.rs`: reads each argument as an assembly file and writes back what the
+// parser made of it, one line per statement, as if this program stood in `compiler/`.
+//
+//     4:3 [7 12@19] lea rdx, [rip + str.0]     line:column, the columns of the operands
+//                                              and, behind `@`, of the names in them
+//     $ 21                                     the end of the file, and its line
+//     ! 3:7: why                               the first error
+//
+// Everything is written in one way: numbers in decimal, one blank between words, no
+// `+ 0`. The tables here are written out, and share nothing with the parser's.
+
+import object;
+import asm.inst;
+import asm.text;
+
+let WORDS = ["mov", "add", "sub", "lea", "call", "jmp", "jne", "ret", "int3", "push", "movabs", "movaps", "vmovaps", "rep movsb", "rep stosb"];
+
+let R64 = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+let R32 = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"];
+let R16 = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"];
+let R8 = ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"];
+
+fn register(bits: i64, n: i64) -> str {
+    match bits {
+        8 => R8[n],
+        16 => R16[n],
+        32 => R32[n],
+        64 => R64[n],
+        128 => f"xmm{n}",
+        256 => f"ymm{n}",
+        _ => f"?{bits}:{n}",
+    }
+}
+
+fn size(bits: i64) -> str {
+    match bits {
+        0 => "",
+        8 => "byte ptr ",
+        16 => "word ptr ",
+        32 => "dword ptr ",
+        64 => "qword ptr ",
+        128 => "xmmword ptr ",
+        256 => "ymmword ptr ",
+        _ => f"?{bits} ",
+    }
+}
+
+fn plus(n: i64) -> str {
+    // `-n` would overflow for -2^63.
+    if n == 0 { "" } else if n < 0 { f" - {str(n)[1..]}" } else { f" + {n}" }
+}
+
+fn place(at: inst.Place) -> str {
+    let index = if at.index == inst.NONE {
+        ""
+    } else {
+        register(64, at.index) + (if at.scale == 1 { "" } else { f"*{at.scale}" })
+    };
+    if at.base != inst.NONE {
+        register(64, at.base) + (if index == "" { "" } else { " + " + index }) + plus(at.disp)
+    } else if index != "" {
+        index + plus(at.disp)
+    } else {
+        f"{at.disp}"
+    }
+}
+
+fn operand(o: inst.Operand) -> str {
+    match o {
+        inst.Operand.Reg(bits, n) => register(bits, n),
+        inst.Operand.Imm(v, big) => if big { f"{to_bits(v)}" } else { f"{v}" },
+        inst.Operand.Mem(bits, at) => f"{size(bits)}[{place(at)}]",
+        inst.Operand.Rip(bits, to) => f"{size(bits)}[rip + {to.text}{plus(to.add)}]",
+        inst.Operand.Code(to) => to.text + plus(to.add),
+        inst.Operand.Local(n) => f".L{n}",
+    }
+}
+
+/// The columns of an operand, and of the name in it.
+fn columns(a: inst.Arg) -> str {
+    match a.is {
+        inst.Operand.Rip(to, ..) => f"{a.col}@{to.col}",
+        inst.Operand.Code(to) => f"{a.col}@{to.col}",
+        _ => f"{a.col}",
+    }
+}
+
+fn string(data: list[u8]) -> str {
+    let mut out = "\"";
+    for b in data {
+        out = out + match b {
+            34 => "\\\"",
+            92 => "\\\\",
+            10 => "\\n",
+            9 => "\\t",
+            13 => "\\r",
+            32..127 => from_utf8([b]),
+            _ => f"\\{b:03o}",
+        };
+    }
+    out + "\""
+}
+
+/// The columns and the text of a statement.
+fn write(s: inst.Statement) -> str {
+    match s {
+        inst.Statement.End => "[] end",
+        inst.Statement.Syntax => "[] .intel_syntax noprefix",
+        inst.Statement.Label(name) => f"[] {name}:",
+        inst.Statement.Local(n) => f"[] .L{n}:",
+        inst.Statement.Inst(op, args) => {
+            let mut at = "";
+            let mut out = "";
+            for a in args {
+                at = at + (if at == "" { "" } else { " " }) + columns(a);
+                out = out + (if out == "" { " " } else { ", " }) + operand(a.is);
+            }
+            f"[{at}] {WORDS[op.n]}{out}"
+        }
+        inst.Statement.Section(kind) => match kind {
+            object.Kind.Text => "[] .text",
+            object.Kind.Data => "[] .data",
+            object.Kind.Bss => "[] .bss",
+            object.Kind.Rdata => "[] .section .rdata,\"dr\"",
+            object.Kind.Pdata => "[] .section .pdata,\"dr\"",
+            object.Kind.Xdata => "[] .section .xdata,\"dr\"",
+        },
+        inst.Statement.Align(log2, code) => f"[] .p2align {log2}" + (if code { ", 0xcc" } else { "" }),
+        inst.Statement.Data(width, values) => {
+            let mut out = match width {
+                1 => "[] .byte",
+                2 => "[] .short",
+                4 => "[] .long",
+                8 => "[] .quad",
+                _ => f"[] ?{width}",
+            };
+            let mut comma = " ";
+            for v in values {
+                out = out + comma + f"{v}";
+                comma = ", ";
+            }
+            out
+        }
+        inst.Statement.Address(how, to) => {
+            let word = match how {
+                object.How.Addr64 => ".quad",
+                object.How.Rva32 => ".rva",
+                object.How.Rel32 => "?rel32",
+            };
+            f"[@{to.col}] {word} {to.text}{plus(to.add)}"
+        }
+        inst.Statement.Ascii(bytes: data) => f"[] .ascii {string(data)}",
+        inst.Statement.Zero(n) => f"[] .zero {n}",
+    }
+}
+
+fn read(src: str, words: map[str, inst.OpId], quiet: bool) {
+    let mut r = text.next(text.start(src, words));
+    let mut n = 0;
+    while r.problem.why == "" && r.got.is != inst.Statement.End {
+        n = n + 1;
+        if !quiet {
+            print(f"{r.got.number}:{r.got.col} {write(r.got.is)}");
+        }
+        r = text.next(r);
+    }
+    if quiet {
+        print("statements", n);
+    }
+    // Calling `next` again changes nothing.
+    let got = r.got;
+    let problem = r.problem;
+    r = text.next(r);
+    if r.got != got || r.problem != problem {
+        print("next isn't at rest");
+    } else if problem.why == "" {
+        print(f"$ {got.number}");
+    } else {
+        print(f"! {problem.line}:{problem.col}: {problem.why}");
+    }
+}
+
+/// With `quiet` as the first argument, it only counts the statements.
+fn main(args: list[str]) {
+    let mut words: map[str, inst.OpId] = [:];
+    for w in WORDS {
+        words[w] = inst.OpId(n: len(words));
+    }
+    let quiet = len(args) > 0 && args[0] == "quiet";
+    for i in (if quiet { 1 } else { 0 })..len(args) {
+        read(args[i], words, quiet);
+    }
+}

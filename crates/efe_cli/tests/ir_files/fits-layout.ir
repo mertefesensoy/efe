@@ -1,0 +1,10 @@
+efe-ir 1
+
+struct @A {  }
+struct @B {  }
+
+fn @f(%x: @A) @1:1..9:2 {
+  local $a: @B
+  local.set $a, %x @2:1..2:2
+  return @1:1..1:9
+}

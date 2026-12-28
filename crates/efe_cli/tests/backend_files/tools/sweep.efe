@@ -1,0 +1,28 @@
+// For the tests: the arguments are the runtime's IR and `raw.s`, and then IR files. For each
+// of them, `text`, or the error that `compile` gives, and then how many things aren't
+// covered in all of its functions, also in those that `main` doesn't reach.
+
+import backend.data as data;
+import backend.facts;
+import backend.names;
+import backend.program;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let runtime = parse.parse(args[0]).module;
+    for ir in args[2..] {
+        let module = parse.parse(ir).module;
+        let files = [data.File(label: "", path: "main.efe", text: "")];
+        let input = program.Input(program: module, runtime: runtime, raw: args[1], files: files, options: program.no_options());
+        match program.compile(input) {
+            Result.Ok(..) => { print("text"); }
+            Result.Err(e) => { print("error:", e); }
+        }
+        let mut every: list[bool] = [];
+        for f in module.funcs {
+            every = push(every, true);
+        }
+        print(len(facts.uncovered(module, facts.type_texts(module), names.Role.Program, every)));
+        print("--");
+    }
+}

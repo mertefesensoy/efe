@@ -1,0 +1,58 @@
+efe-ir 1
+
+enum @E { A(x: tensor[f32; @M]), B }
+
+global @N: i64 @2:1..2:27 {
+  %0 = const 5 : {integer} @2:16..2:17
+  %1 = call @hide(%0) : unknown @2:11..2:18
+  %2 = const false : bool @2:20..2:25
+  %3 = call @f(%1, %2) : i64 @2:9..2:26
+  return %3 @2:9..2:26
+}
+
+global @M: i64 @1:1..1:17 {
+  %0 = call @three() : i64 @1:9..1:16
+  return %0 @1:9..1:16
+}
+
+fn @three() -> i64 @4:1..4:24 {
+  %0 = const 3 : i64 @4:21..4:22
+  return %0 @4:21..4:22
+}
+
+fn @hide(%x: unknown) -> unknown @5:1..5:22 {
+  return %x @5:19..5:20
+}
+
+fn @f(%u: unknown, %go: bool) -> i64 @6:1..6:89 {
+  %0 = if %go : i64 @6:28..6:87 {
+    %1 = match %u : i64 @6:36..6:74 {
+      @E::A(x: %2 : tensor[f32; @M]) => {
+        %3 = len %2 : i64 @6:56..6:62
+        yield %3 @6:56..6:62
+      }
+      @E::B => {
+        %4 = const 2 : i64 @6:71..6:72
+        yield %4 @6:71..6:72
+      }
+    }
+    yield %1 @6:34..6:76
+  } else {
+    %5 = const 7 : i64 @6:84..6:85
+    yield %5 @6:82..6:87
+  }
+  return %0 @6:28..6:87
+}
+
+fn @main() @7:1..7:59 {
+  %0 = global.get @N : i64 @7:19..7:20
+  %1 = global.get @M : i64 @7:22..7:23
+  %2 = const 3 : {integer} @7:44..7:45
+  %3 = ones %2 : tensor[{float}; 3] @7:39..7:46
+  %4 = call @hide(%3) : unknown @7:34..7:47
+  %5 = enum.new @E::A(%4) : @E @7:27..7:48
+  %6 = const true : bool @7:50..7:54
+  %7 = call @f(%5, %6) : i64 @7:25..7:55
+  print %0, %1, %7 @7:13..7:56
+  return @7:11..7:59
+}

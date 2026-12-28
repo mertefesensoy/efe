@@ -1,0 +1,328 @@
+// The fixed words of the format and what they stand for, both ways. Each pair
+// of functions is the inverse of the other. The second has no `_`, so a variant
+// added to the tables doesn't compile until it has a word.
+
+import ir.module as m;
+
+/// The element type called `word`, or `Option.None`.
+pub fn elem(word: str) -> Option[m.Elem] {
+    match word {
+        "bool" => Option.Some(v: m.Elem.Bool),
+        "i4" => Option.Some(v: m.Elem.I4),
+        "i8" => Option.Some(v: m.Elem.I8),
+        "i16" => Option.Some(v: m.Elem.I16),
+        "i32" => Option.Some(v: m.Elem.I32),
+        "i64" => Option.Some(v: m.Elem.I64),
+        "u8" => Option.Some(v: m.Elem.U8),
+        "u16" => Option.Some(v: m.Elem.U16),
+        "u32" => Option.Some(v: m.Elem.U32),
+        "u64" => Option.Some(v: m.Elem.U64),
+        "f16" => Option.Some(v: m.Elem.F16),
+        "bf16" => Option.Some(v: m.Elem.Bf16),
+        "f32" => Option.Some(v: m.Elem.F32),
+        "f64" => Option.Some(v: m.Elem.F64),
+        "f8e4m3" => Option.Some(v: m.Elem.F8e4m3),
+        "f8e5m2" => Option.Some(v: m.Elem.F8e5m2),
+        _ => Option.None,
+    }
+}
+
+pub fn elem_word(e: m.Elem) -> str {
+    match e {
+        m.Elem.Bool => "bool",
+        m.Elem.I4 => "i4",
+        m.Elem.I8 => "i8",
+        m.Elem.I16 => "i16",
+        m.Elem.I32 => "i32",
+        m.Elem.I64 => "i64",
+        m.Elem.U8 => "u8",
+        m.Elem.U16 => "u16",
+        m.Elem.U32 => "u32",
+        m.Elem.U64 => "u64",
+        m.Elem.F16 => "f16",
+        m.Elem.Bf16 => "bf16",
+        m.Elem.F32 => "f32",
+        m.Elem.F64 => "f64",
+        m.Elem.F8e4m3 => "f8e4m3",
+        m.Elem.F8e5m2 => "f8e5m2",
+        m.Elem.WeakInt => "{integer}",
+        m.Elem.WeakFloat => "{float}",
+        m.Elem.Unknown => "_",
+        m.Elem.Var(name) => name,
+    }
+}
+
+/// The operation on two operands called `word`, or `Option.None`.
+pub fn binary(word: str) -> Option[m.BinOp] {
+    match word {
+        "add" => Option.Some(v: m.BinOp.Add),
+        "sub" => Option.Some(v: m.BinOp.Sub),
+        "mul" => Option.Some(v: m.BinOp.Mul),
+        "div" => Option.Some(v: m.BinOp.Div),
+        "rem" => Option.Some(v: m.BinOp.Rem),
+        "pow" => Option.Some(v: m.BinOp.Pow),
+        "matmul" => Option.Some(v: m.BinOp.MatMul),
+        "eq" => Option.Some(v: m.BinOp.Eq),
+        "ne" => Option.Some(v: m.BinOp.Ne),
+        "lt" => Option.Some(v: m.BinOp.Lt),
+        "gt" => Option.Some(v: m.BinOp.Gt),
+        "le" => Option.Some(v: m.BinOp.Le),
+        "ge" => Option.Some(v: m.BinOp.Ge),
+        "and" => Option.Some(v: m.BinOp.And),
+        "or" => Option.Some(v: m.BinOp.Or),
+        "bitand" => Option.Some(v: m.BinOp.BitAnd),
+        "bitor" => Option.Some(v: m.BinOp.BitOr),
+        "bitxor" => Option.Some(v: m.BinOp.BitXor),
+        "shl" => Option.Some(v: m.BinOp.Shl),
+        "shr" => Option.Some(v: m.BinOp.Shr),
+        _ => Option.None,
+    }
+}
+
+pub fn binary_word(op: m.BinOp) -> str {
+    match op {
+        m.BinOp.Add => "add",
+        m.BinOp.Sub => "sub",
+        m.BinOp.Mul => "mul",
+        m.BinOp.Div => "div",
+        m.BinOp.Rem => "rem",
+        m.BinOp.Pow => "pow",
+        m.BinOp.MatMul => "matmul",
+        m.BinOp.Eq => "eq",
+        m.BinOp.Ne => "ne",
+        m.BinOp.Lt => "lt",
+        m.BinOp.Gt => "gt",
+        m.BinOp.Le => "le",
+        m.BinOp.Ge => "ge",
+        m.BinOp.And => "and",
+        m.BinOp.Or => "or",
+        m.BinOp.BitAnd => "bitand",
+        m.BinOp.BitOr => "bitor",
+        m.BinOp.BitXor => "bitxor",
+        m.BinOp.Shl => "shl",
+        m.BinOp.Shr => "shr",
+    }
+}
+
+/// The reason of a `check` called `word`, or `Option.None`.
+pub fn reason(word: str) -> Option[m.Reason] {
+    match word {
+        "annotation" => Option.Some(v: m.Reason.Annotation),
+        "scalar_logic" => Option.Some(v: m.Reason.ScalarLogic),
+        "loaded" => Option.Some(v: m.Reason.Loaded),
+        "loaded_bytes" => Option.Some(v: m.Reason.LoadedBytes),
+        "dropped_tail" => Option.Some(v: m.Reason.DroppedTail),
+        "dropped_return" => Option.Some(v: m.Reason.DroppedReturn),
+        "field" => Option.Some(v: m.Reason.Field),
+        "return" => Option.Some(v: m.Reason.Return),
+        "item" => Option.Some(v: m.Reason.Item),
+        _ => Option.None,
+    }
+}
+
+pub fn reason_word(r: m.Reason) -> str {
+    match r {
+        m.Reason.Annotation => "annotation",
+        m.Reason.ScalarLogic => "scalar_logic",
+        m.Reason.Loaded => "loaded",
+        m.Reason.LoadedBytes => "loaded_bytes",
+        m.Reason.DroppedTail => "dropped_tail",
+        m.Reason.DroppedReturn => "dropped_return",
+        m.Reason.Field => "field",
+        m.Reason.Return => "return",
+        m.Reason.Item => "item",
+    }
+}
+
+/// The option of a built-in called `word`, or `Option.None`.
+pub fn setter(word: str) -> Option[m.Setter] {
+    match word {
+        "axis" => Option.Some(v: m.Setter.Axis),
+        "mean" => Option.Some(v: m.Setter.Mean),
+        "std" => Option.Some(v: m.Setter.Std),
+        "low" => Option.Some(v: m.Setter.Low),
+        "high" => Option.Some(v: m.Setter.High),
+        "temperature" => Option.Some(v: m.Setter.Temperature),
+        _ => Option.None,
+    }
+}
+
+pub fn setter_word(s: m.Setter) -> str {
+    match s {
+        m.Setter.Axis => "axis",
+        m.Setter.Mean => "mean",
+        m.Setter.Std => "std",
+        m.Setter.Low => "low",
+        m.Setter.High => "high",
+        m.Setter.Temperature => "temperature",
+    }
+}
+
+/// The built-in called `word`, or `Option.None`.
+pub fn builtin(word: str) -> Option[m.Builtin] {
+    match word {
+        "abs" => Option.Some(v: m.Builtin.Abs),
+        "exp" => Option.Some(v: m.Builtin.Exp),
+        "log" => Option.Some(v: m.Builtin.Log),
+        "sqrt" => Option.Some(v: m.Builtin.Sqrt),
+        "round" => Option.Some(v: m.Builtin.Round),
+        "floor" => Option.Some(v: m.Builtin.Floor),
+        "ceil" => Option.Some(v: m.Builtin.Ceil),
+        "sin" => Option.Some(v: m.Builtin.Sin),
+        "cos" => Option.Some(v: m.Builtin.Cos),
+        "tanh" => Option.Some(v: m.Builtin.Tanh),
+        "relu" => Option.Some(v: m.Builtin.Relu),
+        "gelu" => Option.Some(v: m.Builtin.Gelu),
+        "sigmoid" => Option.Some(v: m.Builtin.Sigmoid),
+        "softmax" => Option.Some(v: m.Builtin.Softmax),
+        "sum" => Option.Some(v: m.Builtin.Sum),
+        "mean" => Option.Some(v: m.Builtin.Mean),
+        "max" => Option.Some(v: m.Builtin.Max),
+        "min" => Option.Some(v: m.Builtin.Min),
+        "norm" => Option.Some(v: m.Builtin.Norm),
+        "argmax" => Option.Some(v: m.Builtin.Argmax),
+        "zeros_like" => Option.Some(v: m.Builtin.ZerosLike),
+        "ones_like" => Option.Some(v: m.Builtin.OnesLike),
+        "finite" => Option.Some(v: m.Builtin.Finite),
+        "len" => Option.Some(v: m.Builtin.Len),
+        "transpose" => Option.Some(v: m.Builtin.Transpose),
+        "reshape" => Option.Some(v: m.Builtin.Reshape),
+        "zeros" => Option.Some(v: m.Builtin.Zeros),
+        "ones" => Option.Some(v: m.Builtin.Ones),
+        "expand" => Option.Some(v: m.Builtin.Expand),
+        "maximum" => Option.Some(v: m.Builtin.Maximum),
+        "minimum" => Option.Some(v: m.Builtin.Minimum),
+        "cross_entropy" => Option.Some(v: m.Builtin.CrossEntropy),
+        "embed" => Option.Some(v: m.Builtin.Embed),
+        "unembed" => Option.Some(v: m.Builtin.Unembed),
+        "parameters" => Option.Some(v: m.Builtin.Parameters),
+        "normal" => Option.Some(v: m.Builtin.Normal),
+        "uniform" => Option.Some(v: m.Builtin.Uniform),
+        "randint" => Option.Some(v: m.Builtin.Randint),
+        "sample" => Option.Some(v: m.Builtin.Sample),
+        "load_idx" => Option.Some(v: m.Builtin.LoadIdx),
+        "load_bytes" => Option.Some(v: m.Builtin.LoadBytes),
+        "read_text" => Option.Some(v: m.Builtin.ReadText),
+        "read_bytes" => Option.Some(v: m.Builtin.ReadBytes),
+        "write_text" => Option.Some(v: m.Builtin.WriteText),
+        "write_bytes" => Option.Some(v: m.Builtin.WriteBytes),
+        "print_text" => Option.Some(v: m.Builtin.PrintText),
+        "bytes" => Option.Some(v: m.Builtin.Bytes),
+        "from_utf8" => Option.Some(v: m.Builtin.FromUtf8),
+        "from_utf8_lossy" => Option.Some(v: m.Builtin.FromUtf8Lossy),
+        "push" => Option.Some(v: m.Builtin.Push),
+        "pop" => Option.Some(v: m.Builtin.Pop),
+        "insert" => Option.Some(v: m.Builtin.Insert),
+        "remove" => Option.Some(v: m.Builtin.Remove),
+        "last" => Option.Some(v: m.Builtin.Last),
+        "concat" => Option.Some(v: m.Builtin.Concat),
+        "chars" => Option.Some(v: m.Builtin.Chars),
+        "get" => Option.Some(v: m.Builtin.Get),
+        "has" => Option.Some(v: m.Builtin.Has),
+        "keys" => Option.Some(v: m.Builtin.Keys),
+        "values" => Option.Some(v: m.Builtin.Values),
+        "parse" => Option.Some(v: m.Builtin.Parse),
+        "format" => Option.Some(v: m.Builtin.Format),
+        "to_bits" => Option.Some(v: m.Builtin.ToBits),
+        "from_bits" => Option.Some(v: m.Builtin.FromBits),
+        "wrapping_add" => Option.Some(v: m.Builtin.WrappingAdd),
+        "wrapping_sub" => Option.Some(v: m.Builtin.WrappingSub),
+        "wrapping_mul" => Option.Some(v: m.Builtin.WrappingMul),
+        _ => Option.None,
+    }
+}
+
+pub fn builtin_word(b: m.Builtin) -> str {
+    match b {
+        m.Builtin.Abs => "abs",
+        m.Builtin.Exp => "exp",
+        m.Builtin.Log => "log",
+        m.Builtin.Sqrt => "sqrt",
+        m.Builtin.Round => "round",
+        m.Builtin.Floor => "floor",
+        m.Builtin.Ceil => "ceil",
+        m.Builtin.Sin => "sin",
+        m.Builtin.Cos => "cos",
+        m.Builtin.Tanh => "tanh",
+        m.Builtin.Relu => "relu",
+        m.Builtin.Gelu => "gelu",
+        m.Builtin.Sigmoid => "sigmoid",
+        m.Builtin.Softmax => "softmax",
+        m.Builtin.Sum => "sum",
+        m.Builtin.Mean => "mean",
+        m.Builtin.Max => "max",
+        m.Builtin.Min => "min",
+        m.Builtin.Norm => "norm",
+        m.Builtin.Argmax => "argmax",
+        m.Builtin.ZerosLike => "zeros_like",
+        m.Builtin.OnesLike => "ones_like",
+        m.Builtin.Finite => "finite",
+        m.Builtin.Len => "len",
+        m.Builtin.Transpose => "transpose",
+        m.Builtin.Reshape => "reshape",
+        m.Builtin.Zeros => "zeros",
+        m.Builtin.Ones => "ones",
+        m.Builtin.Expand => "expand",
+        m.Builtin.Maximum => "maximum",
+        m.Builtin.Minimum => "minimum",
+        m.Builtin.CrossEntropy => "cross_entropy",
+        m.Builtin.Embed => "embed",
+        m.Builtin.Unembed => "unembed",
+        m.Builtin.Parameters => "parameters",
+        m.Builtin.Normal => "normal",
+        m.Builtin.Uniform => "uniform",
+        m.Builtin.Randint => "randint",
+        m.Builtin.Sample => "sample",
+        m.Builtin.LoadIdx => "load_idx",
+        m.Builtin.LoadBytes => "load_bytes",
+        m.Builtin.ReadText => "read_text",
+        m.Builtin.ReadBytes => "read_bytes",
+        m.Builtin.WriteText => "write_text",
+        m.Builtin.WriteBytes => "write_bytes",
+        m.Builtin.PrintText => "print_text",
+        m.Builtin.Bytes => "bytes",
+        m.Builtin.FromUtf8 => "from_utf8",
+        m.Builtin.FromUtf8Lossy => "from_utf8_lossy",
+        m.Builtin.Push => "push",
+        m.Builtin.Pop => "pop",
+        m.Builtin.Insert => "insert",
+        m.Builtin.Remove => "remove",
+        m.Builtin.Last => "last",
+        m.Builtin.Concat => "concat",
+        m.Builtin.Chars => "chars",
+        m.Builtin.Get => "get",
+        m.Builtin.Has => "has",
+        m.Builtin.Keys => "keys",
+        m.Builtin.Values => "values",
+        m.Builtin.Parse => "parse",
+        m.Builtin.Format => "format",
+        m.Builtin.ToBits => "to_bits",
+        m.Builtin.FromBits => "from_bits",
+        m.Builtin.WrappingAdd => "wrapping_add",
+        m.Builtin.WrappingSub => "wrapping_sub",
+        m.Builtin.WrappingMul => "wrapping_mul",
+    }
+}
+
+/// The bound called `word`, or `Option.None`.
+pub fn bound(word: str) -> Option[m.Bound] {
+    match word {
+        "eq" => Option.Some(v: m.Bound.Eq),
+        "key" => Option.Some(v: m.Bound.Key),
+        "float" => Option.Some(v: m.Bound.Float),
+        "int" => Option.Some(v: m.Bound.Int),
+        "number" => Option.Some(v: m.Bound.Number),
+        _ => Option.None,
+    }
+}
+
+pub fn bound_word(b: m.Bound) -> str {
+    match b {
+        m.Bound.Eq => "eq",
+        m.Bound.Key => "key",
+        m.Bound.Float => "float",
+        m.Bound.Int => "int",
+        m.Bound.Number => "number",
+        m.Bound.None => "",
+    }
+}

@@ -6,8 +6,11 @@
 //! `start <= end`; there are no negative indices and nothing is clamped (an
 //! out-of-range index is an error, as in Rust).
 
+use efe_parser::{Dtype, ElemType};
+
 use crate::error::Fail;
-use crate::value::{Tensor, Value, shape_text, tensor_type_text};
+use crate::misfits;
+use crate::value::{Tensor, Value, convert, shape_text, tensor_type_text};
 
 /// What one index selects in its dimension.
 #[derive(Debug, Clone, Copy)]
@@ -78,9 +81,8 @@ pub(crate) fn select(
 fn pick(d: usize, size: usize, item: &Value) -> Result<Pick, Fail> {
     match item {
         Value::Range(bounds) => {
-            let (lo, hi) = **bounds;
-            let lo = lo.unwrap_or(0);
-            let hi = hi.unwrap_or(i64::try_from(size).unwrap_or(i64::MAX));
+            let lo = bounds.start.unwrap_or(0);
+            let hi = bounds.end.unwrap_or(size as i128);
             let ok = lo >= 0 && lo <= hi && usize::try_from(hi).is_ok_and(|h| h <= size);
             if !ok {
                 return Err(Fail::new(format!(
@@ -114,6 +116,37 @@ pub fn index(x: &Tensor, indices: &[Value]) -> Result<Tensor, Fail> {
     let mut t = Tensor::new(shape, x.data().gather_blocks(&starts, block));
     t.weak = x.weak;
     Ok(t)
+}
+
+/// `x` as a write into it finds it: untyped integers are stored as the type their numbers
+/// give them (decision 313), which the value written has to fit.
+#[inline]
+pub fn writable(x: Tensor) -> Tensor {
+    if x.weak && x.dtype() == ElemType::Num(Dtype::U64) {
+        narrowed(x)
+    } else {
+        x
+    }
+}
+
+/// The untyped `u64` tensor `x`, stored as an `i64` one if that holds it.
+///
+/// The tensor's index of misfits answers, and a write keeps that up to date, so `n` writes
+/// read the tensor once. It becomes an `i64` one at most once: then only an `i64` fits it.
+#[cold]
+#[inline(never)]
+fn narrowed(x: Tensor) -> Tensor {
+    let i64s = ElemType::Num(Dtype::I64);
+    if misfits::refused(&x, i64s) {
+        return x;
+    }
+    let Ok(mut out) = convert(&x, i64s) else {
+        return x;
+    };
+    // The same value: only its storage changed.
+    *out = *x;
+    out.set_mark(x.mark());
+    out
 }
 
 /// `x` with `x[indices]` replaced by `value` (already of `x`'s element

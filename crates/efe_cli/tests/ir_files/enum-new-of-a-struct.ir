@@ -1,0 +1,8 @@
+efe-ir 1
+
+struct @A {  }
+
+fn @f() @1:1..9:2 {
+  %0 = enum.new @A::B : @A @2:1..2:2
+  return @1:1..1:9
+}

@@ -1,0 +1,6 @@
+import raw;
+pub fn write_all(h: u64, at: u64, n: u64) -> i64 { let mut done: u64 = 0; while done < n { let k = raw.write_file(h, at + done, n - done); if k <= 0 { return k; } done = done + u64(k); } 0 }
+pub fn flush(h: u64) -> i64 { write_all(h, raw.plain(raw.buffer()), raw.load64(raw.state() + 32)) }
+pub fn put(s: u64) { let used = raw.load64(raw.state() + 32); raw.copy(raw.plain(raw.buffer()) + used, s + 32, raw.load64(s + 16)); }
+pub fn long(h: u64, s: u64) -> i64 { write_all(h, s + 32, raw.load64(s + 16)) }
+pub fn read_all(h: u64, to: u64, room: u64) -> u64 { let mut n: u64 = 0; while n < room { let k = raw.read_file(h, to + 32 + n, room - n); if k <= 0 { return n; } n = n + u64(k); } n }

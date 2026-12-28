@@ -1,0 +1,39 @@
+// For the tests: the third net on the IR of a runtime. The arguments are the IR, and then
+// lists of names with a space between two: the functions that generated code calls, and the
+// files that may call `plain`, `numbers`, `fresh`, `link` and its like, and `frame`. Without
+// these lists, they are those of the backend. Each refusal is a line, and then comes a line
+// `--`.
+
+import backend.addresses;
+import backend.calls;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let module = parse.parse(args[0]).module;
+    let real = len(args) == 1;
+    let files = if real {
+        addresses.files()
+    } else {
+        addresses.Files(
+            plain: words(args[2]), numbers: words(args[3]), fresh: words(args[4]), free: words(args[5]), frame: words(args[6]),
+        )
+    };
+    for r in addresses.refusals(module, files, if real { calls.entries() } else { words(args[1]) }) {
+        print(f"{r.label}:{r.loc.line}:{r.loc.col}: {r.why}");
+    }
+    print("--");
+}
+
+fn words(text: str) -> list[str] {
+    let mut out: list[str] = [];
+    let mut from = 0;
+    for i in 0..len(text) + 1 {
+        if i == len(text) || text[i] == 32 {
+            if i > from {
+                out = push(out, text[from..i]);
+            }
+            from = i + 1;
+        }
+    }
+    out
+}

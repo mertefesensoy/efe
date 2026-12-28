@@ -1,0 +1,76 @@
+efe-ir 1
+
+struct @Counter { n: i64 }
+enum @Slot[type K] where K: key { Full(k: K), Empty }
+layer @Weights {
+  param w: tensor[f32; 2]
+}
+
+fn @masks(%a: tensor[bool; 2], %b: tensor[bool; 2]) -> tensor[bool; 2] @17:1..19:2 {
+  %0 = and %a, %b : tensor[bool; 2] @18:5..18:11
+  %1 = not %a : tensor[bool; 2] @18:15..18:17
+  %2 = or %0, %1 : tensor[bool; 2] @18:5..18:17
+  return %2 @18:5..18:17
+}
+
+fn @bump(%c: unknown) @22:1..26:2 {
+  local $d: unknown
+  local.set $d, %c @23:5..23:19
+  %0 = local.get $d : unknown @24:11..24:12
+  %1 = field %0.?n : unknown @24:11..24:14
+  %2 = const 1 : {integer} @24:17..24:18
+  %3 = add %1, %2 : unknown @24:11..24:18
+  %4 = local.get $d : unknown @24:5..24:6
+  %5 = field_set %4.?n, %3 : unknown @24:5..24:8
+  local.set $d, %5 @24:5..24:19
+  %6 = local.get $d : unknown @25:11..25:12
+  print %6 @25:5..25:13
+  return @22:12..26:2
+}
+
+fn @sign(%x: i64) -> i64 @29:1..37:2 {
+  %0 = const 0 : i64 @30:20..30:21
+  %1 = lt %x, %0 : bool @30:16..30:21
+  %2 = if %1 : never @30:13..34:6 {
+    %3 = const -1 : i64 @31:16..31:18
+    return %3 @31:9..31:19
+  } else {
+    %4 = const 1 : i64 @33:16..33:17
+    return %4 @33:9..33:18
+  }
+  unreachable @30:13..34:6
+}
+
+fn @nothing() @40:1..43:2 {
+  %0 = const () : () @41:13..41:15
+  print %0 @42:5..42:13
+  return @40:14..43:2
+}
+
+fn @all(%m: @Weights) @46:1..48:2 {
+  %0 = parameters %m : tensor[_] @47:15..47:28
+  %1 = len %0 : {integer} @47:11..47:29
+  print %1 @47:5..47:30
+  return @46:20..48:2
+}
+
+fn @main() @50:1..55:2 {
+  %0 = const true : bool @51:18..51:22
+  %1 = const false : bool @51:24..51:29
+  %2 = array %0, %1 : tensor[bool; 2] @51:17..51:30
+  %3 = const true : bool @51:33..51:37
+  %4 = const true : bool @51:39..51:43
+  %5 = array %3, %4 : tensor[bool; 2] @51:32..51:44
+  %6 = call @masks(%2, %5) : tensor[bool; 2] @51:11..51:45
+  %7 = const -5 : i64 @51:52..51:54
+  %8 = call @sign(%7) : i64 @51:47..51:55
+  print %6, %8 @51:5..51:56
+  %9 = const 1 : i64 @52:21..52:22
+  %10 = struct.new @Counter(%9) : @Counter @52:10..52:23
+  call @bump(%10) @52:5..52:24
+  call @nothing() @53:5..53:14
+  %11 = const 1 : i64 @54:24..54:25
+  %12 = enum.new @Slot::Full(%11) : @Slot[i64] @54:11..54:26
+  print %12 @54:5..54:27
+  return @50:11..55:2
+}

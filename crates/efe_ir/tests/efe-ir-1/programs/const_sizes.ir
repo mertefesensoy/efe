@@ -1,0 +1,30 @@
+efe-ir 1
+
+struct @Row { x: tensor[f32; @N] }
+
+global @N: {integer} untyped @3:1..3:11 {
+  %0 = const 3 : {integer} @3:9..3:10
+  return %0 @3:9..3:10
+}
+
+fn @pad[K](%x: tensor[f32; @N, K]) -> tensor[f32; @N + 1, K] @7:1..9:2 {
+  %0 = global.get @N : {integer} @8:11..8:12
+  %1 = const 1 : {integer} @8:15..8:16
+  %2 = add %0, %1 : {integer} @8:11..8:16
+  %3 = dim %x, 1 : {integer} @8:18..8:19
+  %4 = zeros %2, %3 : tensor[f32; @N + 1, K] @8:5..8:20
+  return %4 @8:5..8:20
+}
+
+fn @main() @11:1..14:2 {
+  %0 = const 3 : {integer} @12:25..12:26
+  %1 = ones %0 : tensor[f32; 3] @12:20..12:27
+  %2 = struct.new @Row(%1) : @Row @12:13..12:28
+  %3 = const 3 : {integer} @13:27..13:28
+  %4 = const 2 : {integer} @13:30..13:31
+  %5 = ones %3, %4 : tensor[f32; 3, 2] @13:22..13:32
+  %6 = call @pad(%5) : tensor[f32; @N + 1, 2] @13:18..13:33
+  %7 = len %6 : {integer} @13:14..13:34
+  print %2, %7 @13:5..13:35
+  return @11:11..14:2
+}

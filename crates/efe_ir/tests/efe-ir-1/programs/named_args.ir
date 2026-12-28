@@ -1,0 +1,21 @@
+efe-ir 1
+
+struct @Config { width: i64, heads: i64, rate: f32 }
+
+fn @mix(%a: f32, %b: f32, %c: f32) -> f32 @4:1..4:52 {
+  %0 = mul %b, %c : f32 @4:45..4:50
+  %1 = sub %a, %0 : f32 @4:41..4:50
+  return %1 @4:41..4:50
+}
+
+fn @named() -> f32 @6:1..9:2 {
+  %0 = const 0.5 : f32 @7:28..7:35
+  %1 = const 8 : i64 @7:44..7:45
+  %2 = const 64 : i64 @7:54..7:56
+  %3 = struct.new @Config(%2, %1, %0) : @Config @7:15..7:57
+  %4 = const 1.0 : f32 @8:9..8:12
+  %5 = field %3.rate : f32 @8:17..8:25
+  %6 = const 2.0 : f32 @8:30..8:33
+  %7 = call @mix(%4, %6, %5) : f32 @8:5..8:34
+  return %7 @8:5..8:34
+}

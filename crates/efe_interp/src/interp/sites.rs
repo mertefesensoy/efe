@@ -9,7 +9,7 @@ use efe_check::ty::Ty;
 use efe_ir::{Builtin, FuncId, Function, Op, OpKind, ValueId};
 
 use super::Interp;
-use crate::carried::{RtTy, UNKNOWN, WEAK};
+use crate::carried::{RtTy, UNKNOWN, WEAK, parts};
 use crate::value::{EnumVal, Fields, ListVal, Value};
 
 /// One of these replaces the old map-only entry at the same index.
@@ -33,6 +33,9 @@ pub(super) enum Site {
     /// closed ones: its fields agree on them already.
     Settled,
     Insert(Rc<RtTy>, Rc<RtTy>),
+    /// A lookup in a map with a key of the static type that the map's keys have: the
+    /// checker has compared them (decision 305).
+    Lookup,
 }
 
 impl Site {
@@ -56,12 +59,19 @@ impl Site {
 
 /// True if `ty` says `_` for the size of a tensor or a struct in it.
 fn open_size(ty: &Ty) -> bool {
-    match ty {
+    parts(ty).any(|ty| match ty {
         Ty::Tensor(t) => t.shape.prefix.contains(&Dim::Unknown),
-        Ty::Struct { dims, args, .. } => dims.contains(&Dim::Unknown) || args.iter().any(open_size),
-        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => args.iter().any(open_size),
+        Ty::Struct { dims, .. } => dims.contains(&Dim::Unknown),
         _ => false,
-    }
+    })
+}
+
+/// A lookup of a `key` in a `map` whose keys have its static type.
+fn same_key(map: &Ty, key: &Ty) -> Option<Site> {
+    let Ty::Map { args } = map else {
+        return None;
+    };
+    crate::carried::one_known_key(args.first()?, key).then_some(Site::Lookup)
 }
 
 impl Interp<'_, '_> {
@@ -140,11 +150,10 @@ impl Interp<'_, '_> {
                 let Ty::List { args } = ty(base)? else {
                     return None;
                 };
-                let elem = args.first()?;
-                if elem != ty(item)? {
-                    return None;
-                }
-                self.types.closed(elem).map(Site::Push)
+                // One type has one node.
+                let elem = self.types.closed(args.first()?)?;
+                let item = self.types.closed(ty(item)?)?;
+                Rc::ptr_eq(&elem, &item).then_some(Site::Push(elem))
             }
             (OpKind::StructNew { .. } | OpKind::FieldSet { .. }, Ty::Struct { def, args, .. })
                 if !args.is_empty() || self.m.struct_of(*def)?.type_params.is_empty() =>
@@ -178,8 +187,38 @@ impl Interp<'_, '_> {
                     self.types.closed(ty(value)?)?,
                 ))
             }
+            (OpKind::Index { base, indices }, _) => {
+                let [key] = indices.as_slice() else {
+                    return None;
+                };
+                same_key(ty(base)?, ty(key)?)
+            }
+            // A call of `get_or` that reads its map in place is such a lookup.
+            (
+                OpKind::Builtin {
+                    func: Builtin::Get | Builtin::Has | Builtin::Remove,
+                    args,
+                    ..
+                }
+                | OpKind::Call { args, .. },
+                _,
+            ) => {
+                let [base, key, ..] = args.as_slice() else {
+                    return None;
+                };
+                same_key(ty(base)?, ty(key)?)
+            }
             _ => None,
         }
+    }
+
+    /// Whether this op looks up a key in a map with keys of the very same type.
+    pub(super) fn typed_lookup(&self, func: FuncId, result: ValueId) -> bool {
+        let site = self
+            .sites
+            .get(func.0 as usize)
+            .and_then(|s| s.get(result.0 as usize));
+        matches!(site, Some(Site::Lookup))
     }
 
     pub(super) fn site(&self, func: FuncId, op: &Op) -> &Site {

@@ -1,0 +1,7 @@
+import raw;
+// The place of a frame is the word before it, and `plain` doesn't last over a function's result.
+pub fn place(f: u64) -> u64 { raw.load32(raw.plain(f - 4)) }
+fn place_at(p: u64) -> u64 { raw.places() + (p - 1) * 12 }
+pub fn column(p: u64) -> u64 { raw.load32(raw.plain(place_at(p)) + 4) }
+pub fn line(p: u64) -> u64 { raw.load32(raw.plain(place_at(p))) }
+pub fn outwards(at: u64, last: u64) -> u64 { let mut f = at; while f != last && raw.load32(raw.plain(f - 4)) == 0 { f = raw.load64(raw.plain(f)); } f }

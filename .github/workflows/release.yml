@@ -1,0 +1,210 @@
+# Build, test and offer the files of a release. Pushing the tag of a version, such as
+# v0.1.0, starts it. It ends with a draft that only the repository's owner sees, and the
+# owner publishes it by hand. release/README.md says how.
+#
+# In a pull request that changes these files, everything runs but the last job, so mistakes
+# show before the tag. A pull request never makes a release or a draft.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - release/**
+      - examples/**
+      - CHANGELOG.md
+      - LICENSE
+      - NOTICE
+      - Cargo.toml
+      - Cargo.lock
+
+# Every job only reads, except for `draft`.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the older run. Nothing cancels the run of a tag.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  # The same as in ci.yml.
+  RUST_VERSION: 1.95.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: tag, version and text
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The whole history, to see whether the tag's commit is on main.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The changelog has a text for this version
+        run: bash release/notes.sh "$(bash release/version.sh)"
+      - name: The tag fits the version, and its commit is on main
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(bash release/version.sh)
+          if [ "$TAG" != "v$version" ]; then
+            echo "error: the tag is $TAG, but Cargo.toml has version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "error: the commit of $TAG isn't on main"
+            exit 1
+          fi
+
+  zip:
+    name: ${{ matrix.name }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            # The C runtime goes into efe.exe, because a fresh Windows may not have it.
+            rustflags: -C target-feature=+crt-static
+            program: efe.exe
+          - name: macos-apple
+            os: macos-26
+            target: aarch64-apple-darwin
+            program: efe
+          - name: macos-intel
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            program: efe
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            program: efe
+            # Built and tested in a container with an old glibc.
+            inside: bash release/old-linux.sh
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      INSIDE: ${{ matrix.inside }}
+      TARGET: ${{ matrix.target }}
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustc --version --verbose
+      - name: Build
+        run: $INSIDE cargo build --release --locked -p efe_cli --target "$TARGET"
+      # Exactly the build that people get. ci.yml tests a debug build, and no Intel Mac.
+      - name: Every test
+        run: |
+          $INSIDE cargo test --release --locked --workspace --no-fail-fast --target "$TARGET"
+          # What a normal run leaves out, but for the comparison with llvm-mc.
+          $INSIDE cargo test --release --locked -p efe_cli --no-fail-fast --target "$TARGET" \
+            --test backend_run --test backend_text --test docs -- --ignored
+      - name: Make the zip
+        run: bash release/package.sh "$NAME" "target/$TARGET/release/${{ matrix.program }}"
+      - name: Unpack the zip and use it
+        run: bash release/test-zip.sh "$NAME" | tee result.txt
+      - name: Use it on other Linux systems
+        if: matrix.name == 'linux-x86_64'
+        run: bash release/test-linux.sh "$(tail -1 result.txt)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zip-${{ matrix.name }}
+          path: |
+            dist/efe-*.zip
+            dist/primes-*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  ubuntu-22-04:
+    # A whole Ubuntu 22.04 and not a container of it.
+    name: linux-x86_64 on Ubuntu 22.04
+    needs: zip
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: zip-linux-x86_64
+          path: dist
+      - name: Unpack the zip and use it
+        run: |
+          expected=$(cat dist/primes-linux-x86_64.sha256)
+          bash release/test-zip.sh linux-x86_64
+          [ "$(cat dist/primes-linux-x86_64.sha256)" = "$expected" ]
+
+  together:
+    name: checksums
+    needs: zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: zip-*
+          path: dist
+          merge-multiple: true
+      - run: bash release/together.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            release-files
+            notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: draft release
+    needs: [check, zip, ubuntu-22-04, together]
+    # Only the push of a tag comes here, never a pull request.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that may write. It runs nothing from the repository.
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - name: Make the draft
+        run: |
+          # Drafts count too, and only this job can see them.
+          tags=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -qxF -- "$TAG" <<< "$tags"; then
+            echo "error: a release or a draft for $TAG exists already, and stays as it is"
+            exit 1
+          fi
+          cd release-files
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$TAG" --draft --verify-tag --title "Efe ${TAG#v}, a preview" \
+            --notes-file ../notes.md ./*.zip SHA256SUMS.txt

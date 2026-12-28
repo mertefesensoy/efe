@@ -1,0 +1,205 @@
+// The place in an IR file and the first error (specification, section 2).
+//
+// Every function that reads takes a `Cursor` and returns the next one. The
+// first error is kept, and from then on they do nothing, so a caller looks at
+// `ok` only where it loops or uses what was read. Two invariants keep every
+// input from stopping the program: `pos` is always at the start of a character,
+// and `byte` answers past the end too.
+
+/// Where reading is, and what the last token was.
+pub struct Cursor {
+    src: str;
+    /// `len(src)`.
+    size: i64;
+    /// The byte offset of the next character.
+    pos: i64;
+    /// False from the first error on.
+    ok: bool;
+    /// The byte offset and the text of the first error.
+    err_at: i64;
+    err: str;
+    /// What `nat` and `int` read last: 0 after an error.
+    num: i64;
+    /// What the readers of names and strings read last: empty after an error.
+    text: str;
+}
+
+pub fn start(src: str) -> Cursor {
+    Cursor(src: src, size: len(src), pos: 0, ok: true, err_at: 0, err: "", num: 0, text: "")
+}
+
+/// The byte at `i`, or -1 outside the text.
+pub fn byte(src: str, i: i64) -> i64 {
+    if i >= 0 && i < len(src) { i64(src[i]) } else { -1 }
+}
+
+/// `c` with the error `why` at byte `at`, unless it has one. A character that a
+/// shell or an editor puts into a file is named whatever the rule was.
+pub fn fail(c: Cursor, at: i64, why: str) -> Cursor {
+    match code_point(c.src, at) {
+        0x09 | 0x0D | 0xFEFF => wrong(c, at, why),
+        _ => keep(c, at, why),
+    }
+}
+
+fn keep(c0: Cursor, at: i64, why: str) -> Cursor {
+    let mut c = c0;
+    if c.ok {
+        c.ok = false;
+        c.err_at = at;
+        c.err = why;
+        c.num = 0;
+        c.text = "";
+    }
+    c
+}
+
+/// True if `text`, which isn't empty, is what comes next.
+pub fn sees(c: Cursor, text: str) -> bool {
+    let end = c.pos + len(text);
+    // A slice must end between two characters. Where it doesn't, the text
+    // differs from `text`, which is made of whole ones.
+    end <= c.size
+        && c.src[c.pos] == text[0]
+        && (end == c.size || (c.src[end] & 0xC0) != 0x80)
+        && c.src[c.pos..end] == text
+}
+
+/// Reads exactly `text`, which isn't empty.
+pub fn eat(c0: Cursor, text: str) -> Cursor {
+    let mut c = c0;
+    if !c.ok {
+        return c;
+    }
+    if sees(c, text) {
+        c.pos = c.pos + len(text);
+        return c;
+    }
+    // The first byte that differs is where the reader's eye should go. Going
+    // back to the start of its character keeps `pos`'s invariant.
+    let mut at = c.pos;
+    let mut i = 0;
+    while i < len(text) && byte(c.src, at) == byte(text, i) {
+        at = at + 1;
+        i = i + 1;
+    }
+    while at > c.pos && is_inside(byte(c.src, at)) {
+        at = at - 1;
+    }
+    wrong(c, at, f"expected {quoted(text)}")
+}
+
+/// The error `want`, with what is there instead.
+pub fn wrong(c: Cursor, at: i64, want: str) -> Cursor {
+    let why = f"{want}, but found {found(c.src, at)}";
+    keep(c, at, why)
+}
+
+/// True for a byte that continues a character: it can't start a slice.
+fn is_inside(b: i64) -> bool {
+    b >= 0x80 && b < 0xC0
+}
+
+/// The byte offset after the character at `i`.
+pub fn after(src: str, i: i64) -> i64 {
+    let mut end = i + 1;
+    while is_inside(byte(src, end)) {
+        end = end + 1;
+    }
+    end
+}
+
+/// The code point of the character at `i`, or -1 at the end.
+pub fn code_point(src: str, i: i64) -> i64 {
+    let b = byte(src, i);
+    if b < 0x80 {
+        return b;
+    }
+    let mut code = if b >= 0xF0 { b & 7 } else if b >= 0xE0 { b & 15 } else { b & 31 };
+    let end = after(src, i);
+    let mut k = i + 1;
+    while k < end {
+        code = (code << 6) | (byte(src, k) & 63);
+        k = k + 1;
+    }
+    code
+}
+
+/// True for a control character, and for one that can't be seen: the ones that
+/// a string escapes (section 10) and no name has (section 4).
+pub fn is_hidden(code: i64) -> bool {
+    if code < 0xAD {
+        return code < 0x20 || (code >= 0x7F && code < 0xA0);
+    }
+    match code {
+        0xAD | 0x34F | 0x61C | 0x180B..0x1810 | 0x200B..0x2010 | 0x202A..0x202F
+        | 0x2060..0x2065 | 0x2066..0x2070 | 0xFE00..0xFE10 | 0xFEFF | 0xFFF9..0xFFFC
+        | 0x13430..0x13440 | 0x1BCA0..0x1BCA4 | 0x1D173..0x1D17B | 0xE0001
+        | 0xE0020..0xE0080 | 0xE0100..0xE01F0 => true,
+        _ => false,
+    }
+}
+
+/// What stands at `i`, for an error.
+pub fn found(src: str, i: i64) -> str {
+    let code = code_point(src, i);
+    match code {
+        -1 => "the end of the file",
+        0x0A => "the end of the line",
+        0x20 => "a space",
+        0x0D => f"a carriage return (CR); IR lines end in LF only. {MAKE}",
+        0x09 => f"a tab. {MAKE}",
+        0xFEFF => f"a byte-order mark. {MAKE}",
+        _ => if is_hidden(code) { f"the character U+{code:04X}" } else { quoted(src[i..after(src, i)]) },
+    }
+}
+
+/// How to get a file that a reader accepts (decision 234).
+pub let MAKE = "Write the file with `efe ir <file> -o <out>`";
+
+/// `text` between backquotes, with a line's end named.
+pub fn quoted(text: str) -> str {
+    if text == "\n" {
+        "the end of the line"
+    } else if len(text) > 0 && text[len(text) - 1] == 10 {
+        f"`{text[..len(text) - 1]}` and the end of the line"
+    } else {
+        f"`{text}`"
+    }
+}
+
+/// The line and column of byte `at`, as sections 5 counts them: from 1, in
+/// characters. Only an error needs it, so nothing keeps track of lines.
+pub fn position(src: str, at: i64) -> str {
+    let mut line = 1;
+    let mut col = 1;
+    let mut i = 0;
+    while i < at && i < len(src) {
+        let b = byte(src, i);
+        if b == 10 {
+            line = line + 1;
+            col = 1;
+        } else if !is_inside(b) {
+            col = col + 1;
+        }
+        i = i + 1;
+    }
+    f"{line}:{col}"
+}
+
+/// The offset of the first line feed from `from` on, or `len(b)`. Comparing
+/// many bytes at once is about 30 times faster here than one by one.
+pub fn line_end(b: tensor[u8; _], from: i64) -> i64 {
+    let n = len(b);
+    let mut at = from;
+    while at < n {
+        let end = if at + 160 < n { at + 160 } else { n };
+        let hits = u8(b[at..end] == 10);
+        let first = argmax(hits);
+        if hits[first] == 1 {
+            return at + first;
+        }
+        at = end;
+    }
+    n
+}

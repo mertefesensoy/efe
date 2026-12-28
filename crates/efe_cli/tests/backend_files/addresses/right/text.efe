@@ -1,0 +1,5 @@
+import raw;
+// A `-` in a term that is added.
+pub fn last_byte(s: u64) -> u64 { let n = raw.load64(s + 16); raw.load8(s + 32 + (n - 1)) }
+pub fn last_byte2(s: u64) -> u64 { let n = raw.load64(s + 16); let last = n - 1; raw.load8(s + 32 + last) }
+pub fn from_end(s: u64, k: u64) -> u64 { let n = raw.load64(s + 16); raw.load8(s + 32 + (n - k - 1)) }

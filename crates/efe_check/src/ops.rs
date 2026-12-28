@@ -27,7 +27,7 @@
 //! (batch) dimensions combined by the broadcasting rule; a rank-1 left side
 //! drops its `n`, a rank-1 right side drops its `m`.
 
-use efe_parser::{BinaryOp, ElemType, Expr, ExprKind, Span};
+use efe_parser::{BinaryOp, ElemType, Expr, ExprKind, Lit, Span, UnaryOp};
 
 use crate::checker::Checker;
 use crate::dim::{Dim, Poly};
@@ -81,6 +81,16 @@ impl<'a> Checker<'a, '_> {
         lhs: &Expr<'a>,
         rhs: &Expr<'a>,
     ) -> Ty {
+        // The right side may have settled the left one, as in `x + f(x)`.
+        let (l, r) = (self.resolve_holes(l), self.resolve_holes(r));
+        let (l, r) = if matches!(l, Ty::Hole(_)) || matches!(r, Ty::Hole(_)) {
+            match self.open_operand(op, l, r, span, lhs, rhs) {
+                Ok(settled) => settled,
+                Err(ty) => return ty,
+            }
+        } else {
+            (l, r)
+        };
         let (lt, rt) = match (l, r) {
             (Ty::Error, _) | (_, Ty::Error) => return Ty::Error,
             (Ty::Tensor(a), Ty::Tensor(b)) => (a, b),
@@ -103,9 +113,6 @@ impl<'a> Checker<'a, '_> {
             }
             (Ty::Unknown | Ty::Never, Ty::Tensor(_) | Ty::Unknown | Ty::Never)
             | (Ty::Tensor(_), Ty::Unknown | Ty::Never) => return Ty::Unknown,
-            // A value whose type nothing fixed: operators pass no context
-            // (decision 171), so the hole is reported where it was opened.
-            (Ty::Hole(_), _) | (_, Ty::Hole(_)) => return Ty::Error,
             (a, b) if matches!(a, Ty::Param(_)) || matches!(b, Ty::Param(_)) => {
                 return self.compare_params(op, &a, &b, lhs, rhs);
             }
@@ -203,6 +210,39 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    /// An operator with a side whose type is still open. `==` and `!=` settle it
+    /// from the other side (decision 171), and give both types back. Any other
+    /// operator passes no context, so it is an error (decision 347).
+    #[inline(never)]
+    fn open_operand(
+        &mut self,
+        op: BinaryOp,
+        l: Ty,
+        r: Ty,
+        span: Span,
+        lhs: &Expr<'a>,
+        rhs: &Expr<'a>,
+    ) -> Result<(Ty, Ty), Ty> {
+        match (&l, &r) {
+            (Ty::Error, _) | (_, Ty::Error) => return Err(Ty::Error),
+            // One side never gives a value, so the operator never runs.
+            (Ty::Never, _) | (_, Ty::Never) => return Err(Ty::Unknown),
+            _ => {}
+        }
+        let both = matches!((&l, &r), (Ty::Hole(_), Ty::Hole(_)));
+        if matches!(op, BinaryOp::Eq | BinaryOp::Ne) && !both && self.fits(&l, &r) {
+            return Ok((self.resolve_holes(l), self.resolve_holes(r)));
+        }
+        let (open, of, other) = if matches!(l, Ty::Hole(_)) {
+            (&l, lhs, &r)
+        } else {
+            (&r, rhs, &l)
+        };
+        let what = format!("`{}`", op.as_str());
+        self.unsettled(open, &what, of.span, span, Some(other));
+        Err(Ty::Error)
+    }
+
     /// `& | ^ << >>` (decisions 107 and 117; decision 120, D3): integers
     /// only, elementwise, shapes broadcasting as for `+`. `& | ^` need one
     /// element type on both sides, as arithmetic does. A shift's count may
@@ -240,7 +280,7 @@ impl<'a> Checker<'a, '_> {
         };
         let count = rt.value.as_ref().and_then(|p| self.fold(p));
         if shift {
-            if let Some(n) = count {
+            if let Some(n) = count.map(i128::from).or_else(|| literal_count(rhs)) {
                 self.shifts.push((lhs.span, rhs.span, n));
             }
         }
@@ -1166,6 +1206,34 @@ fn open_broadcast(a: &Shape, b: &Shape) -> Shape {
         prefix: Vec::new(),
         rest: Some(Rest::Unknown),
         suffix,
+    }
+}
+
+/// The value of an integer literal, with any parentheses and minus signs around it, if an
+/// integer type holds it. Values known while checking are `i64`s, so this is how a shift
+/// count from 2^63 on is known.
+fn literal_count(e: &Expr<'_>) -> Option<i128> {
+    let mut e = e;
+    let mut negative = false;
+    loop {
+        match &e.kind {
+            ExprKind::Paren(inner) => e = inner,
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => {
+                negative = !negative;
+                e = operand;
+            }
+            ExprKind::Lit(Lit::Int { digits, .. }) => {
+                let v = i128::try_from(efe_lexer::int_value(digits)?).ok()?;
+                let v = if negative { -v } else { v };
+                return (i128::from(i64::MIN)..=i128::from(u64::MAX))
+                    .contains(&v)
+                    .then_some(v);
+            }
+            _ => return None,
+        }
     }
 }
 

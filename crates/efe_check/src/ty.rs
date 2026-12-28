@@ -366,7 +366,8 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
             out.push(']');
         }
         Ty::Param(def) => out.push_str(&names.def_name(*def)),
-        Ty::Hole(_) => out.push('_'),
+        // Not `_`, which a program can write (decision 347).
+        Ty::Hole(_) => out.push('…'),
         Ty::Layer { def, own } => out.push_str(&names.layer_name(*def, *own)),
         Ty::Str => out.push_str("str"),
         Ty::Unit => out.push_str("()"),

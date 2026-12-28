@@ -1,0 +1,7 @@
+efe-ir 1
+
+fn @f(%x: list[i64]) @1:1..9:2 {
+  local $a: map[i64, i64]
+  local.set $a, %x @2:1..2:2
+  return @1:1..1:9
+}

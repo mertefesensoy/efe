@@ -1,0 +1,1877 @@
+// Reading a file into the tables (specification, sections 3 to 10).
+//
+// 1. The declarations' names, because a type may name a later one.
+// 2. Every declaration without the bodies, because a call may name a later
+//    function.
+// 3. The bodies, line by line. Regions nest, so what is open is on a stack of
+//    our own.
+//
+// Reading resolves every name and number. What the tables can say about
+// types, terminators and coverage is left to `check`.
+
+import ir.source;
+import ir.token;
+import ir.types;
+import ir.words;
+import ir.module as m;
+
+/// A declaration's first line, and the line that closes its body.
+struct Decl { word: str; name: str; at: i64; close: i64; }
+
+/// A place whose regions are being read.
+pub struct Frame {
+    op: i64;
+    /// The region the op is in, and the depth of its line.
+    outer: i64;
+    depth: i64;
+    /// What has been read of it.
+    regions: list[m.RegionId];
+    arms: list[m.Arm];
+}
+
+/// The state of reading.
+pub struct Parser {
+    t: types.Reader;
+    funcs: map[str, i64];
+    layouts: list[m.Layout];
+    /// The positions of variants, `3::Some`, and of fields and members, `3.x`,
+    /// by the number of their layout.
+    parts: map[str, i64];
+    /// What a layer's line says each of its functions is.
+    roles: map[str, m.Role];
+    signatures: list[m.Func];
+
+    // The declaration being read.
+    /// `@`, or `@geo:` in module `geo`.
+    prefix: str;
+    around: m.Loc;
+    params: i64;
+    names: map[str, i64];
+
+    // Its body.
+    body: m.Body;
+    slots: map[str, i64];
+    /// For each value: the region it is defined in, whether its op is finished,
+    /// and whether an op reads it.
+    region_of: list[i64];
+    ready: list[bool];
+    used: list[bool];
+    /// For each region, whether it is being read.
+    is_open: list[bool];
+    frames: list[Frame];
+    region: i64;
+    depth: i64;
+    /// True after a terminator.
+    ended: bool;
+    /// The ops that define a value of type `()`.
+    units: list[i64];
+
+    // What was read last.
+    v: m.ValueId;
+    vs: list[m.ValueId];
+    args: list[m.Arg];
+    maybe: Option[m.ValueId];
+    loc: m.Loc;
+    vars: list[m.Var];
+    fields: list[m.Field];
+    kind: m.Kind;
+    value: m.Const;
+}
+
+/// What was read: `error` is empty if there was none, and `at` is its byte.
+pub struct Parsed { module: m.Module; error: str; at: i64; }
+
+fn no_body() -> m.Body {
+    m.Body(values: [], slots: [], ops: [], regions: [])
+}
+
+fn no_loc() -> m.Loc {
+    m.Loc(line: 1, col: 1, end_line: 1, end_col: 1)
+}
+
+fn fail(p0: Parser, at: i64, why: str) -> Parser {
+    let mut p = p0;
+    p.t.c = source.fail(p.t.c, at, why);
+    p
+}
+
+fn eat(p0: Parser, text: str) -> Parser {
+    let mut p = p0;
+    p.t.c = source.eat(p.t.c, text);
+    p
+}
+
+/// Reads the whole of `src`.
+pub fn parse(src: str) -> Parsed {
+    let mut p = Parser(
+        t: types.start(src),
+        funcs: [:],
+        layouts: [],
+        parts: [:],
+        roles: [:],
+        signatures: [],
+        prefix: "@",
+        around: no_loc(),
+        params: 0,
+        names: [:],
+        body: no_body(),
+        slots: [:],
+        region_of: [],
+        ready: [],
+        used: [],
+        is_open: [],
+        frames: [],
+        region: 0,
+        depth: 1,
+        ended: false,
+        units: [],
+        v: m.ValueId(n: 0),
+        vs: [],
+        args: [],
+        maybe: Option.None,
+        loc: no_loc(),
+        vars: [],
+        fields: [],
+        kind: m.Kind.Unreachable,
+        value: m.Const.Unit,
+    );
+    let mut globals: list[m.Global] = [];
+    p.t.c = header(p.t.c);
+    if p.t.c.ok && p.t.c.pos < p.t.c.size {
+        p = eat(p, "\n");
+        let decls = scan(src);
+        p = heads(p, decls);
+        let mut rank = 0;
+        let mut i = 0;
+        while p.t.c.ok && (p.t.c.pos < p.t.c.size || i == 0) {
+            let at = p.t.c.pos;
+            let here = if i < len(decls) { decls[i].at } else { -1 };
+            // Every global and function has a blank line before it.
+            if i > 0 && source.sees(p.t.c, "\n") {
+                p.t.c.pos = at + 1;
+            }
+            if here != p.t.c.pos {
+                let there = p.t.c.pos;
+                p.t.c = source.wrong(p.t.c, there, "expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name");
+                return failed(p);
+            }
+            let d = decls[i];
+            let next = group(d);
+            if (i > 0 && next >= 4) != (here > at) {
+                p = fail(p, at, if next >= 4 { "a blank line comes before each global and function" } else { "no blank line comes between layouts" });
+            }
+            if next < rank {
+                p = fail(p, here, "out of order: the prelude's enums come first, then structs, enums, layers, globals, the prelude's functions and the other functions");
+            }
+            rank = next;
+            p.t.c.pos = here + len(d.word) + 2 + len(d.name);
+            match d.word {
+                "global" => {
+                    p = global_header(p, d, len(globals));
+                    globals = push(globals, m.Global(name: d.name, ty: p.t.ty, untyped: p.ended, label: m.module_part(d.name), loc: p.around, body: no_body(), at: here));
+                }
+                "fn" => { p = function_header(p, d); }
+                "layer" => { p = layer_lines(p, d); }
+                _ => { p = layout(p, d); }
+            }
+            i = i + 1;
+        }
+        // Now the bodies, in the same order.
+        let mut g = 0;
+        let mut f = 0;
+        for d in decls {
+            if p.t.c.ok && d.word == "global" {
+                let shared = globals[g];
+                p = start_body(p, shared.label, shared.loc, [], [:]);
+                p = body(p, d);
+                globals[g].body = p.body;
+                g = g + 1;
+            } else if p.t.c.ok && d.word == "fn" {
+                let sig = p.signatures[f];
+                p = start_body(p, sig.label, sig.loc, sig.params, scope_of(p, sig.vars, sig.role));
+                p = body(p, d);
+                p.signatures[f].body = p.body;
+                f = f + 1;
+            }
+        }
+    }
+    if !p.t.c.ok {
+        return failed(p);
+    }
+    Parsed(module: m.Module(types: p.t.types, layouts: p.layouts, globals: globals, funcs: p.signatures), error: "", at: 0)
+}
+
+fn failed(p: Parser) -> Parsed {
+    Parsed(module: m.Module(types: [], layouts: [], globals: [], funcs: []), error: p.t.c.err, at: p.t.c.err_at)
+}
+
+/// The first line (section 3).
+fn header(c0: source.Cursor) -> source.Cursor {
+    let mut c = c0;
+    if source.sees(c, "efe-ir 1\n") {
+        c.pos = 9;
+        return c;
+    }
+    if source.byte(c.src, 0) == 0xEF && source.code_point(c.src, 0) == 0xFEFF {
+        return source.wrong(c, 0, "expected `efe-ir 1`");
+    }
+    if source.sees(c, "efe-ir 1") && token.digits_end(c.src, 8) == 8 {
+        return source.wrong(c, 8, "expected the end of the line");
+    }
+    if source.sees(c, "efe-ir ") {
+        return source.fail(c, 7, "this version of the format isn't supported: the first line is `efe-ir 1`");
+    }
+    source.fail(c, 0, "the header is missing: the first line is `efe-ir 1`")
+}
+
+/// Every line that begins a declaration, with the first `}` after it. A line
+/// that isn't one is an error when reading comes to it.
+fn scan(src: str) -> list[Decl] {
+    let mut out: list[Decl] = [];
+    let b = bytes(src);
+    let n = len(src);
+    let mut at = 0;
+    while at < n {
+        let word = match source.byte(src, at) {
+            101 => "enum",
+            115 => "struct",
+            108 => "layer",
+            103 => "global",
+            102 => "fn",
+            _ => "",
+        };
+        if word != "" {
+            let mut c = source.start(src);
+            c.pos = at;
+            c = source.eat(c, word + " @");
+            let from = c.pos;
+            c = token.path(c, "a name");
+            // A member of a layer: `@Lin::forward`, `@Lin::init::b`.
+            let mut parts = 0;
+            while c.ok && word == "fn" && parts < 2 && source.sees(c, "::") {
+                c.pos = c.pos + 2;
+                c = token.ident(c, "a name after `::`");
+                parts = parts + 1;
+            }
+            if c.ok {
+                out = push(out, Decl(word: word, name: src[from..c.pos], at: at, close: -1));
+            }
+        } else if source.byte(src, at) == 125 && len(out) > 0 {
+            let k = len(out) - 1;
+            if out[k].close < 0 {
+                out[k].close = at;
+            }
+        }
+        at = source.line_end(b, at) + 1;
+    }
+    out
+}
+
+/// True if the prelude can have this declaration: it has enums and functions, and
+/// no module of its own.
+fn in_prelude(d: Decl) -> bool {
+    (d.word == "enum" || d.word == "fn") && m.module_part(d.name) == "std"
+}
+
+/// Where a declaration's kind comes in a file.
+fn group(d: Decl) -> i64 {
+    match d.word {
+        "enum" => if m.is_prelude(d.name) { 0 } else { 2 },
+        "struct" => 1,
+        "layer" => 3,
+        "global" => 4,
+        _ => if m.is_prelude(d.name) { 5 } else { 6 },
+    }
+}
+
+/// The number of every declaration by its name, and what each layout's brackets
+/// declare.
+fn heads(p0: Parser, decls: list[Decl]) -> Parser {
+    let mut p = p0;
+    let resume = p.t.c.pos;
+    for d in decls {
+        let twice = f"`@{d.name}` is declared twice";
+        if m.is_prelude(d.name) && !in_prelude(d) {
+            p = fail(p, d.at, "the prelude has only enums and functions, called `@std.` and one name");
+        }
+        match d.word {
+            "global" => {
+                if has(p.t.globals, d.name) { p = fail(p, d.at, twice); }
+                p.t.globals[d.name] = len(p.t.globals);
+            }
+            "fn" => {
+                if has(p.funcs, d.name) { p = fail(p, d.at, twice); }
+                p.funcs[d.name] = len(p.funcs);
+            }
+            _ => {
+                if has(p.t.layouts, d.name) { p = fail(p, d.at, twice); }
+                p.t.layouts[d.name] = len(p.t.layouts);
+                if p.t.c.ok {
+                    p.t.c.pos = d.at + len(d.word) + 2 + len(d.name);
+                    p = brackets(p, d.word);
+                    let mut sizes = 0;
+                    for v in p.vars {
+                        if v.kind == m.VarKind.Size { sizes = sizes + 1; }
+                    }
+                    p.t.heads = push(p.t.heads, types.Head(sizes: sizes, args: len(p.vars) - sizes, is_layer: d.word == "layer"));
+                }
+            }
+        }
+    }
+    if p.t.c.ok {
+        p.t.c.pos = resume;
+    }
+    p
+}
+
+// ----- Declarations (section 7) -----
+
+/// Where a variable's kind comes in brackets.
+fn place(kind: m.VarKind) -> i64 {
+    match kind {
+        m.VarKind.Elem => 0,
+        m.VarKind.Size | m.VarKind.Rank => 1,
+        m.VarKind.Type => 2,
+    }
+}
+
+/// Reads `[dtype E, B, ..S, type T]`, or nothing, into `vars`.
+fn brackets(p0: Parser, owner: str) -> Parser {
+    let mut p = p0;
+    p.vars = [];
+    if !p.t.c.ok || !source.sees(p.t.c, "[") {
+        return p;
+    }
+    p.t.c.pos = p.t.c.pos + 1;
+    let mut seen: map[str, bool] = [:];
+    let mut going = true;
+    while going && p.t.c.ok {
+        let at = p.t.c.pos;
+        let mut kind = m.VarKind.Size;
+        if source.sees(p.t.c, "..") {
+            kind = m.VarKind.Rank;
+            p.t.c.pos = at + 2;
+        } else if source.sees(p.t.c, "dtype ") {
+            kind = m.VarKind.Elem;
+            p.t.c.pos = at + 6;
+        } else if source.sees(p.t.c, "type ") {
+            kind = m.VarKind.Type;
+            p.t.c.pos = at + 5;
+        }
+        p.t.c = token.ident(p.t.c, "a variable's name");
+        let name = p.t.c.text;
+        let allowed = match owner {
+            "fn" => true,
+            "struct" => kind == m.VarKind.Size || kind == m.VarKind.Type,
+            "enum" => kind == m.VarKind.Type,
+            _ => kind == m.VarKind.Size,
+        };
+        if !allowed {
+            p = fail(p, at, f"a variable of this kind can't be declared by `{owner}`");
+        }
+        if has(seen, name) {
+            p = fail(p, at, f"`{name}` is declared twice");
+        }
+        if name == "_" || (kind == m.VarKind.Elem || kind == m.VarKind.Type) && types.is_word(name) {
+            p = fail(p, at, f"a variable of this kind can't be called `{name}`, which has a meaning of its own in a type");
+        }
+        if len(p.vars) > 0 {
+            if place(kind) < place(p.vars[len(p.vars) - 1].kind) {
+                p = fail(p, at, "element-type variables come first and type parameters last");
+            }
+        }
+        seen[name] = true;
+        p.vars = push(p.vars, m.Var(name: name, kind: kind, bound: m.Bound.None));
+        going = source.sees(p.t.c, ", ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 2;
+        }
+    }
+    eat(p, "]")
+}
+
+/// Reads ` where T: eq`, or nothing, into the bounds of `vars`. They are in the
+/// order of the brackets, and those of element types come first.
+fn bounds(p0: Parser) -> Parser {
+    let mut p = p0;
+    if !p.t.c.ok || !source.sees(p.t.c, " where ") {
+        return p;
+    }
+    p.t.c.pos = p.t.c.pos + 7;
+    let mut from = 0;
+    let mut going = true;
+    while going && p.t.c.ok {
+        let at = p.t.c.pos;
+        p.t.c = token.ident(p.t.c, "a variable's name");
+        let name = p.t.c.text;
+        p = eat(p, ": ");
+        let where_at = p.t.c.pos;
+        p.t.c = token.ident(p.t.c, "a bound");
+        if !p.t.c.ok {
+            return p;
+        }
+        let bound = match words.bound(p.t.c.text) {
+            Option.Some(v) => v,
+            Option.None => m.Bound.None,
+        };
+        let on_types = match bound {
+            m.Bound.Eq | m.Bound.Key => true,
+            _ => false,
+        };
+        while from < len(p.vars) && p.vars[from].name != name {
+            from = from + 1;
+        }
+        if bound == m.Bound.None {
+            p.t.c = source.wrong(p.t.c, where_at, "expected `eq`, `key`, `float`, `int` or `number`");
+        } else if from == len(p.vars) {
+            p = fail(p, at, f"`{name}` isn't in the brackets, or its bound is out of their order");
+        } else if p.vars[from].kind != (if on_types { m.VarKind.Type } else { m.VarKind.Elem }) {
+            p = fail(p, where_at, f"`{name}` can't have this bound: `eq` and `key` are for type parameters, the others for element types");
+        } else {
+            p.vars[from].bound = bound;
+            from = from + 1;
+        }
+        going = source.sees(p.t.c, ", ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 2;
+        }
+    }
+    p
+}
+
+/// The variables that a type may name: `vars`, and for a layer's function the
+/// layer's sizes.
+fn scope_of(p: Parser, vars: list[m.Var], role: m.Role) -> map[str, m.VarKind] {
+    let mut out: map[str, m.VarKind] = [:];
+    let owner = match role {
+        m.Role.Item => -1,
+        m.Role.Method(owner: o, ..) => o.n,
+        m.Role.Init(owner: o, ..) => o.n,
+    };
+    if owner >= 0 {
+        for v in p.layouts[owner].vars {
+            out[v.name] = v.kind;
+        }
+    }
+    for v in vars {
+        out[v.name] = v.kind;
+    }
+    out
+}
+
+/// Reads `name: T, …` into `fields`. `prefix` and the name find each in `parts`.
+fn field_list(p0: Parser, prefix: str) -> Parser {
+    let mut p = p0;
+    p.fields = [];
+    let mut seen: map[str, bool] = [:];
+    let mut going = true;
+    while going && p.t.c.ok {
+        let at = p.t.c.pos;
+        p.t.c = token.ident(p.t.c, "a field's name");
+        let name = p.t.c.text;
+        if has(seen, name) {
+            p = fail(p, at, f"the field `{name}` is declared twice");
+        }
+        seen[name] = true;
+        p = eat(p, ": ");
+        p.t = types.read(p.t);
+        if prefix != "" {
+            p.parts[prefix + name] = len(p.fields);
+        }
+        p.fields = push(p.fields, m.Field(name: name, ty: p.t.ty));
+        going = source.sees(p.t.c, ", ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 2;
+        }
+    }
+    p
+}
+
+/// A struct or an enum, after its name.
+fn layout(p0: Parser, d: Decl) -> Parser {
+    let mut p = brackets(p0, d.word);
+    p = bounds(p);
+    let vars = p.vars;
+    p.t = types.enter(p.t, scope_of(p, vars, m.Role.Item));
+    p = eat(p, " { ");
+    let id = len(p.layouts);
+    let mut shape = m.Shape.Struct(fields: []);
+    if d.word == "struct" {
+        if !source.sees(p.t.c, " }") {
+            p = field_list(p, f"{id}.");
+            shape = m.Shape.Struct(fields: p.fields);
+        }
+    } else {
+        let mut variants: list[m.Variant] = [];
+        let mut going = !source.sees(p.t.c, " }");
+        while going && p.t.c.ok {
+            let at = p.t.c.pos;
+            p.t.c = token.ident(p.t.c, "a variant's name");
+            let name = p.t.c.text;
+            let key = f"{id}::{name}";
+            if has(p.parts, key) {
+                p = fail(p, at, f"the variant `{name}` is declared twice");
+            }
+            p.parts[key] = len(variants);
+            let mut fields: list[m.Field] = [];
+            if source.sees(p.t.c, "(") {
+                p.t.c.pos = p.t.c.pos + 1;
+                p = field_list(p, "");
+                fields = p.fields;
+                p = eat(p, ")");
+            }
+            variants = push(variants, m.Variant(name: name, fields: fields));
+            going = source.sees(p.t.c, ", ");
+            if going {
+                p.t.c.pos = p.t.c.pos + 2;
+            }
+        }
+        shape = m.Shape.Enum(variants: variants);
+    }
+    p = eat(p, " }\n");
+    p.layouts = push(p.layouts, m.Layout(name: d.name, vars: vars, shape: shape, at: d.at));
+    p
+}
+
+/// Reads `@name`, which must be the function `want`, into `num`: its number.
+fn own_function(p0: Parser, want: str) -> Parser {
+    let mut p = p0;
+    let at = p.t.c.pos;
+    p = eat(p, "@" + want);
+    if p.t.c.ok {
+        if !has(p.funcs, want) {
+            return fail(p, at, f"no function is called `@{want}`");
+        }
+        p.t.c.num = p.funcs[want];
+    }
+    p
+}
+
+/// A layer, after its name.
+fn layer_lines(p0: Parser, d: Decl) -> Parser {
+    let mut p = brackets(p0, d.word);
+    let vars = p.vars;
+    p.t = types.enter(p.t, scope_of(p, vars, m.Role.Item));
+    p = eat(p, " {\n");
+    let id = m.LayoutId(n: len(p.layouts));
+    let mut members: list[m.Member] = [];
+    let mut methods: list[m.Method] = [];
+    let mut going = true;
+    while going && p.t.c.ok {
+        let trained = source.sees(p.t.c, "  param ");
+        if trained || source.sees(p.t.c, "  buffer ") {
+            let line = p.t.c.pos;
+            p.t.c.pos = line + (if trained { 8 } else { 9 });
+            p.t.c = token.ident(p.t.c, "a member's name");
+            let name = p.t.c.text;
+            let key = f"{id.n}.{name}";
+            if has(p.parts, key) {
+                p = fail(p, line, f"the member `{name}` is declared twice");
+            }
+            if len(methods) > 0 {
+                p = fail(p, line, "a layer's members come before its functions");
+            }
+            p.parts[key] = len(members);
+            p = eat(p, ": ");
+            p.t = types.read(p.t);
+            let ty = p.t.ty;
+            let mut init: Option[m.FuncId] = Option.None;
+            if source.sees(p.t.c, " = ") {
+                p.t.c.pos = p.t.c.pos + 3;
+                let full = f"{d.name}::init::{name}";
+                p = own_function(p, full);
+                init = Option.Some(v: m.FuncId(n: p.t.c.num));
+                p.roles[full] = m.Role.Init(owner: id, index: len(members));
+            }
+            p = eat(p, "\n");
+            members = push(members, m.Member(name: name, ty: ty, trained: trained, init: init));
+        } else if source.sees(p.t.c, "  fn ") {
+            let line = p.t.c.pos;
+            p.t.c.pos = line + 5;
+            p.t.c = token.ident(p.t.c, "a function's name");
+            let name = p.t.c.text;
+            p = eat(p, " = ");
+            let full = f"{d.name}::{name}";
+            p = own_function(p, full);
+            if has(p.roles, full) {
+                p = fail(p, line, f"the function `{name}` is listed twice");
+            }
+            p.roles[full] = m.Role.Method(owner: id, index: len(methods));
+            methods = push(methods, m.Method(name: name, func: m.FuncId(n: p.t.c.num)));
+            p = eat(p, "\n");
+        } else {
+            going = false;
+        }
+    }
+    p = eat(p, "}\n");
+    p.layouts = push(p.layouts, m.Layout(name: d.name, vars: vars, shape: m.Shape.Layer(members: members, methods: methods), at: d.at));
+    p
+}
+
+fn prefix_of(label: str) -> str {
+    if label == "" { "@" } else { f"@{label}:" }
+}
+
+/// The end of a header: its location into `around`, and past the body.
+fn body_later(p0: Parser, d: Decl) -> Parser {
+    let mut p = p0;
+    p.prefix = prefix_of(m.module_part(d.name));
+    p = eat(p, " ");
+    p = location(p);
+    p.around = p.loc;
+    p = eat(p, " {\n");
+    if p.t.c.ok && d.close < 0 {
+        let end = p.t.c.size;
+        return fail(p, end, f"the body of `@{d.name}` has no closing `}}`");
+    }
+    if p.t.c.ok {
+        p.t.c.pos = d.close;
+        p = eat(p, "}\n");
+    }
+    p
+}
+
+/// A global, after its name. `ended` says whether it is untyped.
+fn global_header(p0: Parser, d: Decl, index: i64) -> Parser {
+    let mut p = p0;
+    p.t = types.enter(p.t, [:]);
+    p = eat(p, ": ");
+    p.t = types.read(p.t);
+    let ty = p.t.ty;
+    p.ended = source.sees(p.t.c, " untyped");
+    if p.ended {
+        let at = p.t.c.pos;
+        p.t.c.pos = at + 8;
+        let weak = match p.t.types[ty.n] {
+            m.Type.Tensor(elem, ranked, dims) => ranked && len(dims) == 0 && (elem == m.Elem.WeakInt || elem == m.Elem.WeakFloat),
+            _ => false,
+        };
+        if !weak {
+            p = fail(p, at, "only a global of type `{integer}` or `{float}` is untyped");
+        }
+    }
+    p = body_later(p, d);
+    p.t.ty = ty;
+    p
+}
+
+/// A function, after its name.
+fn function_header(p0: Parser, d: Decl) -> Parser {
+    let mut p = brackets(p0, d.word);
+    let is_member = has(p.roles, d.name);
+    if !is_member && len(d.name) > len(m.module_part(d.name)) {
+        let mut i = 0;
+        while i + 1 < len(d.name) {
+            if d.name[i] == 58 {
+                return fail(p, d.at, f"no layer's line names the function `@{d.name}`");
+            }
+            i = i + 1;
+        }
+    }
+    let role = get_or(p.roles, d.name, m.Role.Item);
+    p.t = types.enter(p.t, scope_of(p, p.vars, role));
+    p = eat(p, "(");
+    let mut params: list[m.Param] = [];
+    let mut seen: map[str, bool] = [:];
+    let mut going = !source.sees(p.t.c, ")");
+    while going && p.t.c.ok {
+        p = eat(p, "%");
+        let at = p.t.c.pos;
+        p.t.c = token.ident(p.t.c, "a parameter's name");
+        let name = p.t.c.text;
+        if has(seen, name) {
+            p = fail(p, at, f"the parameter `{name}` is declared twice");
+        }
+        seen[name] = true;
+        p = eat(p, ": ");
+        p.t = types.read(p.t);
+        let ty = p.t.ty;
+        let mut size = "";
+        if source.sees(p.t.c, " size_of ") {
+            p.t.c.pos = p.t.c.pos + 9;
+            let there = p.t.c.pos;
+            p.t.c = token.ident(p.t.c, "a size of the layer");
+            size = p.t.c.text;
+            if !is_layer_size(p, role, size) {
+                p = fail(p, there, "`size_of` names a size of the layer that this function initializes a member of");
+            }
+        }
+        params = push(params, m.Param(name: name, ty: ty, size_of: size));
+        going = source.sees(p.t.c, ", ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 2;
+        }
+    }
+    p = eat(p, ")");
+    let mut ret = m.TypeId(n: m.UNIT);
+    if source.sees(p.t.c, " -> ") {
+        p.t.c.pos = p.t.c.pos + 4;
+        let at = p.t.c.pos;
+        p.t = types.read(p.t);
+        ret = p.t.ty;
+        if ret.n == m.UNIT {
+            p = fail(p, at, "`-> ()` is left out");
+        }
+    }
+    p = bounds(p);
+    let vars = p.vars;
+    let tape = source.sees(p.t.c, " tape");
+    if tape {
+        p.t.c.pos = p.t.c.pos + 5;
+    }
+    p = body_later(p, d);
+    p.signatures = push(p.signatures, m.Func(name: d.name, role: role, vars: vars, params: params, ret: ret, tape: tape, label: m.module_part(d.name), loc: p.around, body: no_body(), at: d.at));
+    p
+}
+
+fn is_layer_size(p: Parser, role: m.Role, name: str) -> bool {
+    match role {
+        m.Role.Init(owner, ..) => {
+            for v in p.layouts[owner.n].vars {
+                if v.name == name { return true; }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+// ----- Locations (section 5) -----
+
+/// Reads a location of the declaration's file into `loc`.
+fn location(p0: Parser) -> Parser {
+    let mut p = p0;
+    let at = p.t.c.pos;
+    if p.t.c.ok && !source.sees(p.t.c, p.prefix) {
+        return fail(p, at, f"expected a location that starts with `{p.prefix}` and a line, as its function's name says");
+    }
+    p = eat(p, p.prefix);
+    if !p.t.c.ok {
+        return p;
+    }
+    // Every op has one, so what is right is read at once. Anything else is read
+    // again below, piece by piece, which finds the error.
+    let src = p.t.c.src;
+    let a = p.t.c.pos;
+    let a_end = token.digits_end(src, a);
+    let b_end = token.digits_end(src, a_end + 1);
+    let c_end = token.digits_end(src, b_end + 2);
+    let d_end = token.digits_end(src, c_end + 1);
+    if d_end < p.t.c.size && src[a_end] == 58 && src[b_end] == 46 && src[b_end + 1] == 46 && src[c_end] == 58 {
+        let line = token.short_nat(src, a, a_end);
+        let col = token.short_nat(src, a_end + 1, b_end);
+        let end_line = token.short_nat(src, b_end + 2, c_end);
+        let end_col = token.short_nat(src, c_end + 1, d_end);
+        if line > 0 && col > 0 && end_col > 0 && end_line >= line && (end_line > line || end_col >= col) {
+            p.t.c.pos = d_end;
+            p.loc = m.Loc(line: line, col: col, end_line: end_line, end_col: end_col);
+            return p;
+        }
+    }
+    p.t.c = token.nat(p.t.c, "a line");
+    let line = p.t.c.num;
+    p.t.c = source.eat(p.t.c, ":");
+    p.t.c = token.nat(p.t.c, "a column");
+    let col = p.t.c.num;
+    p.t.c = source.eat(p.t.c, "..");
+    p.t.c = token.nat(p.t.c, "a line");
+    let end_line = p.t.c.num;
+    p.t.c = source.eat(p.t.c, ":");
+    p.t.c = token.nat(p.t.c, "a column");
+    let end_col = p.t.c.num;
+    if line < 1 || col < 1 || end_line < 1 || end_col < 1 {
+        p = fail(p, at, "lines and columns count from 1");
+    }
+    if is_before(end_line, end_col, line, col) {
+        p = fail(p, at, "this location ends before it starts");
+    }
+    p.loc = m.Loc(line: line, col: col, end_line: end_line, end_col: end_col);
+    p
+}
+
+fn is_before(line: i64, col: i64, other: i64, other_col: i64) -> bool {
+    line < other || (line == other && col < other_col)
+}
+
+// ----- Bodies (section 8) -----
+
+fn start_body(p0: Parser, label: str, loc: m.Loc, params: list[m.Param], scope: map[str, m.VarKind]) -> Parser {
+    let mut p = p0;
+    p.prefix = prefix_of(label);
+    p.around = loc;
+    p.t = types.enter(p.t, scope);
+    p.params = len(params);
+    p.names = [:];
+    p.body = no_body();
+    p.body.regions = [m.Region(ops: [])];
+    p.slots = [:];
+    p.region_of = [];
+    p.ready = [];
+    p.used = [];
+    p.is_open = [];
+    p.is_open = push(p.is_open, true);
+    p.frames = [];
+    p.region = 0;
+    p.depth = 1;
+    p.ended = false;
+    p.units = [];
+    for x in params {
+        p.names[x.name] = len(p.body.values);
+        p = define(p, x.ty, 0, true);
+    }
+    p
+}
+
+/// A new value of type `ty`, defined in `region`.
+fn define(p0: Parser, ty: m.TypeId, region: i64, ready: bool) -> Parser {
+    let mut p = p0;
+    p.body.values = push(p.body.values, ty);
+    p.region_of = push(p.region_of, region);
+    p.ready = push(p.ready, ready);
+    p.used = push(p.used, false);
+    p
+}
+
+/// The body of `d`, from the line after its header to its closing `}`.
+fn body(p0: Parser, d: Decl) -> Parser {
+    let mut p = p0;
+    // The header was read before, up to here.
+    p.t.c.pos = source.line_end(bytes(p.t.c.src[d.at..d.close]), 0) + d.at + 1;
+    p = locals(p);
+    let mut going = true;
+    while going && p.t.c.ok {
+        if !p.ended {
+            p = op_line(p);
+        } else if len(p.frames) > 0 {
+            p = after_region(p);
+        } else {
+            going = false;
+            if p.t.c.pos != d.close {
+                let at = p.t.c.pos;
+                p = fail(p, at, "a line after the terminator that ends this body");
+            }
+        }
+    }
+    // A value of type `()` is written only where something reads it.
+    for id in p.units {
+        let op = p.body.ops[id];
+        match op.result {
+            Option.Some(v) => {
+                if p.t.c.ok && !p.used[v.n] {
+                    p = fail(p, op.at, "nothing reads this value of type `()`, so its number and type are left out");
+                }
+            }
+            Option.None => {}
+        }
+    }
+    p
+}
+
+/// The slots a body declares.
+fn locals(p0: Parser) -> Parser {
+    let mut p = p0;
+    let mut count: map[str, i64] = [:];
+    while p.t.c.ok && source.sees(p.t.c, "  local $") {
+        p.t.c.pos = p.t.c.pos + 9;
+        let at = p.t.c.pos;
+        p.t.c = token.ident(p.t.c, "a slot's name");
+        let name = p.t.c.text;
+        let k = get_or(count, name, 0);
+        count[name] = k + 1;
+        let full = if k == 0 { name } else { f"{name}.{k}" };
+        p.t.c.pos = at;
+        if !source.sees(p.t.c, full + ": ") {
+            p = fail(p, at, f"slot number {k} called `{name}`, counted from 0, is `${full}`");
+        }
+        p = eat(p, full + ": ");
+        p.t = types.read(p.t);
+        p.slots[full] = len(p.body.slots);
+        p.body.slots = push(p.body.slots, m.Slot(name: name, ty: p.t.ty));
+        p = eat(p, "\n");
+    }
+    p
+}
+
+/// Reads the indentation of `depth`, and no more.
+fn indent(p0: Parser, depth: i64) -> Parser {
+    let mut p = p0;
+    let at = p.t.c.pos;
+    let mut end = at;
+    while end < p.t.c.size && p.t.c.src[end] == 32 {
+        end = end + 1;
+    }
+    if end - at != 2 * depth {
+        if source.byte(p.t.c.src, end) == 125 && end - at == 2 * depth - 2 {
+            return fail(p, end, "this region doesn't end in a terminator");
+        }
+        return fail(p, end, f"expected {2 * depth} spaces at the start of this line, but found {end - at}");
+    }
+    p.t.c.pos = end;
+    p
+}
+
+/// The line after a region: `}`, `} else {`, `} do {`, or in a `match` the
+/// next arm.
+fn after_region(p0: Parser) -> Parser {
+    let mut p = p0;
+    let f = last(p.frames);
+    p.frames = pop(p.frames);
+    let count = len(f.regions);
+    let mut spaces = "";
+    for i in 0..f.depth {
+        spaces = spaces + "  ";
+    }
+    match p.body.ops[f.op].kind {
+        m.Kind.If(cond, ..) => {
+            if count == 1 {
+                p = ends(p, spaces + "} else {\n");
+                return reopen(p, f);
+            }
+            p.kind = m.Kind.If(cond: cond, then: f.regions[0], other: f.regions[1]);
+        }
+        m.Kind.While(..) => {
+            if count == 1 {
+                p = ends(p, spaces + "} do {\n");
+                return reopen(p, f);
+            }
+            p.kind = m.Kind.While(cond: f.regions[0], body: f.regions[1]);
+        }
+        m.Kind.For(item, items, ..) => {
+            p.kind = m.Kind.For(item: item, items: items, body: f.regions[0]);
+        }
+        m.Kind.AndThen(left, ..) => {
+            p.kind = m.Kind.AndThen(left: left, right: f.regions[0]);
+        }
+        m.Kind.OrElse(left, ..) => {
+            p.kind = m.Kind.OrElse(left: left, right: f.regions[0]);
+        }
+        m.Kind.Match(value, ..) => {
+            if len(f.arms) > 0 {
+                p = ends(p, spaces + "  }\n");
+                p = close_region(p);
+            }
+            if !source.sees(p.t.c, spaces + "}\n") {
+                return arm(p, f, value);
+            }
+            if len(f.arms) == 0 {
+                let at = p.t.c.pos;
+                return fail(p, at, "a `match` has at least one arm");
+            }
+            p.kind = m.Kind.Match(value: value, arms: f.arms);
+        }
+        _ => {}
+    }
+    p = ends(p, spaces + "}\n");
+    p = close_region(p);
+    p.body.ops[f.op].kind = p.kind;
+    match p.body.ops[f.op].result {
+        Option.Some(v) => { p.ready[v.n] = true; }
+        Option.None => {}
+    }
+    p.region = f.outer;
+    p.depth = f.depth;
+    p.ended = false;
+    p
+}
+
+/// Reads the line `text` that comes after a terminator.
+fn ends(p0: Parser, text: str) -> Parser {
+    let mut p = p0;
+    if p.t.c.ok && !source.sees(p.t.c, text) {
+        let at = p.t.c.pos;
+        p.t.c = source.fail(p.t.c, at, f"expected the line {source.quoted(text)}, because a terminator ends its region");
+    }
+    eat(p, text)
+}
+
+fn close_region(p0: Parser) -> Parser {
+    let mut p = p0;
+    p.is_open[p.region] = false;
+    p
+}
+
+/// Starts the next region of the op of `f0`, whose lines are at `depth`.
+fn open_region(p0: Parser, f0: Frame, depth: i64) -> Parser {
+    let mut p = p0;
+    let mut f = f0;
+    p.region = len(p.body.regions);
+    f.regions = push(f.regions, m.RegionId(n: p.region));
+    p.body.regions = push(p.body.regions, m.Region(ops: []));
+    p.is_open = push(p.is_open, true);
+    p.frames = push(p.frames, f);
+    p.depth = depth;
+    p.ended = false;
+    p
+}
+
+fn reopen(p0: Parser, f: Frame) -> Parser {
+    let mut p = close_region(p0);
+    open_region(p, f, f.depth + 1)
+}
+
+/// The header of a `match`'s next arm.
+fn arm(p0: Parser, f0: Frame, value: m.ValueId) -> Parser {
+    let mut p = p0;
+    let mut f = f0;
+    p = indent(p, f.depth + 1);
+    let mut patterns: list[m.Pattern] = [];
+    let mut binds: list[m.Bind] = [];
+    let region = len(p.body.regions);
+    let mut going = true;
+    while going && p.t.c.ok {
+        let from = p.t.c.pos;
+        match source.byte(p.t.c.src, from) {
+            64 => {
+                p.t.c.pos = from + 1;
+                p = variant(p);
+                let id = p.v.n;
+                let index = p.t.c.num;
+                patterns = push(patterns, m.Pattern.Variant(layout: m.LayoutId(n: id), variant: index));
+                if p.t.c.ok && source.sees(p.t.c, "(") {
+                    if len(patterns) > 1 {
+                        let at = p.t.c.pos;
+                        p = fail(p, at, "an arm of several patterns binds nothing");
+                    }
+                    p.t.c.pos = p.t.c.pos + 1;
+                    let fields = variant_fields(p, id, index);
+                    let mut next = 0;
+                    let mut more = true;
+                    while more && p.t.c.ok {
+                        let at = p.t.c.pos;
+                        p.t.c = token.ident(p.t.c, "a field's name");
+                        let name = p.t.c.text;
+                        while next < len(fields) && fields[next].name != name {
+                            next = next + 1;
+                        }
+                        if next == len(fields) {
+                            p = fail(p, at, f"the variant has no field `{name}`, or it is out of order");
+                        }
+                        p = eat(p, ": ");
+                        p = new_value(p, region);
+                        let v = p.v;
+                        p = eat(p, " : ");
+                        p.t = types.read(p.t);
+                        if p.t.c.ok {
+                            p.body.values[v.n] = p.t.ty;
+                            p.ready[v.n] = true;
+                        }
+                        binds = push(binds, m.Bind(field: next, value: v));
+                        next = next + 1;
+                        more = source.sees(p.t.c, ", ");
+                        if more {
+                            p.t.c.pos = p.t.c.pos + 2;
+                        }
+                    }
+                    p = eat(p, ")");
+                }
+            }
+            34 => {
+                p.t.c = token.string(p.t.c);
+                patterns = push(patterns, m.Pattern.Str(text: p.t.c.text));
+            }
+            45 | 46 | 48..58 => {
+                let mut start = "";
+                if !source.sees(p.t.c, "..") {
+                    p = integer(p);
+                    start = p.t.c.text;
+                }
+                if source.sees(p.t.c, "..") {
+                    p.t.c.pos = p.t.c.pos + 2;
+                    let mut end = "";
+                    if !source.sees(p.t.c, " ") {
+                        p = integer(p);
+                        end = p.t.c.text;
+                    }
+                    if start == "" && end == "" {
+                        p = fail(p, from, "a range has a start, an end or both");
+                    }
+                    patterns = push(patterns, m.Pattern.Range(start: start, end: end));
+                } else {
+                    patterns = push(patterns, m.Pattern.Int(digits: start));
+                }
+            }
+            _ => {
+                p.t.c = token.ident(p.t.c, "a pattern");
+                match p.t.c.text {
+                    "true" => { patterns = push(patterns, m.Pattern.Bool(value: true)); }
+                    "false" => { patterns = push(patterns, m.Pattern.Bool(value: false)); }
+                    "_" => { patterns = push(patterns, m.Pattern.Any); }
+                    _ => { p.t.c = source.wrong(p.t.c, from, "expected a pattern"); }
+                }
+            }
+        }
+        going = len(binds) == 0 && source.sees(p.t.c, " | ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 3;
+        }
+    }
+    p = eat(p, " => {\n");
+    f.arms = push(f.arms, m.Arm(patterns: patterns, binds: binds, body: m.RegionId(n: region)));
+    open_region(p, f, f.depth + 2)
+}
+
+/// Reads an integer constant into the cursor's `text`.
+fn integer(p0: Parser) -> Parser {
+    let mut p = p0;
+    let at = p.t.c.pos;
+    let from = if source.byte(p.t.c.src, at) == 45 { at + 1 } else { at };
+    p.t.c.pos = from;
+    p.t.c = token.digits(p.t.c, "an integer");
+    if p.t.c.ok && from > at {
+        if p.t.c.text == "0" {
+            return fail(p, at, "zero is written `0`, never `-0`");
+        }
+        p.t.c.text = "-" + p.t.c.text;
+    }
+    p
+}
+
+/// Reads `E::V` after `@`: the enum's number into `v`, the variant's into `num`.
+fn variant(p0: Parser) -> Parser {
+    let mut p = p0;
+    let at = p.t.c.pos;
+    p = layout_name(p, "enum");
+    let id = p.v.n;
+    p = eat(p, "::");
+    p.t.c = token.ident(p.t.c, "a variant's name");
+    if p.t.c.ok {
+        let key = f"{id}::{p.t.c.text}";
+        if !has(p.parts, key) {
+            let why = f"the enum has no variant `{p.t.c.text}`";
+            return fail(p, at, why);
+        }
+        p.t.c.num = p.parts[key];
+    }
+    p
+}
+
+fn variant_fields(p: Parser, id: i64, index: i64) -> list[m.Field] {
+    if !p.t.c.ok {
+        return [];
+    }
+    match p.layouts[id].shape {
+        m.Shape.Enum(variants) => variants[index].fields,
+        _ => [],
+    }
+}
+
+/// Reads the name of a layout of the kind `word` into `v`: its number.
+fn layout_name(p0: Parser, word: str) -> Parser {
+    let mut p = p0;
+    let at = p.t.c.pos;
+    p.t.c = token.path(p.t.c, "a layout's name");
+    p.v = m.ValueId(n: 0);
+    if p.t.c.ok {
+        let id = get_or(p.t.layouts, p.t.c.text, -1);
+        let is_one = id >= 0 && word == (match p.layouts[id].shape {
+            m.Shape.Enum(..) => "enum",
+            m.Shape.Struct(..) => "struct",
+            m.Shape.Layer(..) => "layer",
+        });
+        if !is_one {
+            let why = f"no {word} is called `@{p.t.c.text}`";
+            return fail(p, at, why);
+        }
+        p.v = m.ValueId(n: id);
+    }
+    p
+}
+
+// ----- Values -----
+
+/// Reads the number of a value that is defined here into `v`.
+fn new_value(p0: Parser, region: i64) -> Parser {
+    let mut p = p0;
+    let at = p.t.c.pos;
+    let next = len(p.body.values);
+    p = eat(p, "%");
+    p.t.c = token.nat(p.t.c, "a value's number");
+    if p.t.c.ok && p.t.c.num != next - p.params {
+        p = fail(p, at, f"values are numbered in order, and this one is `%{next - p.params}`");
+    }
+    p.v = m.ValueId(n: next);
+    define(p, m.TypeId(n: m.UNIT), region, false)
+}
+
+/// Reads a value that is used here into `v`.
+fn value(p0: Parser) -> Parser {
+    let mut p = p0;
+    if !p.t.c.ok {
+        return p;
+    }
+    let at = p.t.c.pos;
+    p = eat(p, "%");
+    let digit = source.byte(p.t.c.src, at + 1);
+    let mut id = -1;
+    if digit >= 48 && digit < 58 {
+        p.t.c = token.nat(p.t.c, "a value's number");
+        if p.t.c.num < len(p.body.values) - p.params {
+            id = p.t.c.num + p.params;
+        }
+    } else {
+        p.t.c = token.ident(p.t.c, "a value");
+        id = get_or(p.names, p.t.c.text, -1);
+    }
+    if !p.t.c.ok {
+        return p;
+    }
+    if id < 0 {
+        let why = f"`{p.t.c.src[at..p.t.c.pos]}` isn't defined before this";
+        return fail(p, at, why);
+    }
+    if !p.ready[id] || !p.is_open[p.region_of[id]] {
+        let why = f"`{p.t.c.src[at..p.t.c.pos]}` can't be used here: it belongs to another region, or its op isn't finished";
+        return fail(p, at, why);
+    }
+    p.used[id] = true;
+    p.v = m.ValueId(n: id);
+    p
+}
+
+/// Reads `%a, %b` into `vs`, up to and with `close`.
+fn values(p0: Parser, close: str) -> Parser {
+    let mut p = p0;
+    let mut out: list[m.ValueId] = [];
+    let mut going = !source.sees(p.t.c, close);
+    while going && p.t.c.ok {
+        p = value(p);
+        out = push(out, p.v);
+        going = source.sees(p.t.c, ", ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 2;
+        }
+    }
+    p = eat(p, close);
+    p.vs = out;
+    p
+}
+
+/// Reads operands after an operation's name into `args`: ` %a, %b, label: %c`,
+/// or none.
+fn operands(p0: Parser) -> Parser {
+    let mut p = p0;
+    p.args = [];
+    let next = p.t.c.pos + 1;
+    if source.sees(p.t.c, " ") && (source.byte(p.t.c.src, next) == 37 || token.name_end(p.t.c.src, next) > next) {
+        p.t.c.pos = next;
+        p = labelled(p);
+    }
+    p
+}
+
+/// Reads `%a, label: %b` into `args`: at least one, the positional ones first.
+fn labelled(p0: Parser) -> Parser {
+    let mut p = p0;
+    p.args = [];
+    let mut going = true;
+    let mut label = "";
+    while going && p.t.c.ok {
+        let at = p.t.c.pos;
+        if source.byte(p.t.c.src, at) != 37 {
+            p.t.c = token.ident(p.t.c, "a value or a label");
+            label = p.t.c.text;
+            for a in p.args {
+                if a.label == label { p = fail(p, at, f"the label `{label}` is given twice"); }
+            }
+            p = eat(p, ": ");
+        } else if label != "" {
+            p = fail(p, at, "an operand without a label comes before the ones with one");
+        }
+        p = value(p);
+        p.args = push(p.args, m.Arg(label: label, value: p.v));
+        going = source.sees(p.t.c, ", ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 2;
+        }
+    }
+    p
+}
+
+/// `args` as plain values in `vs`: labels are an error.
+fn unlabelled(p0: Parser, at: i64) -> Parser {
+    let mut p = operands(p0);
+    let mut out: list[m.ValueId] = [];
+    for a in p.args {
+        if a.label != "" {
+            p = fail(p, at, "these operands have no labels");
+        }
+        out = push(out, a.value);
+    }
+    p.vs = out;
+    p
+}
+
+/// Reads a value or nothing into `maybe`.
+fn optional(p0: Parser) -> Parser {
+    let mut p = p0;
+    p.maybe = Option.None;
+    if source.sees(p.t.c, "%") {
+        p = value(p);
+        p.maybe = Option.Some(v: p.v);
+    }
+    p
+}
+
+/// Reads ` %a` into `v`.
+fn operand(p: Parser) -> Parser {
+    value(eat(p, " "))
+}
+
+/// Reads ` $x` into `num`: the slot's number.
+fn slot(p0: Parser) -> Parser {
+    let mut p = eat(p0, " $");
+    let at = p.t.c.pos;
+    p.t.c = token.ident(p.t.c, "a slot's name");
+    if p.t.c.ok && source.sees(p.t.c, ".") {
+        p.t.c.pos = p.t.c.pos + 1;
+        p.t.c = token.nat(p.t.c, "a slot's number");
+    }
+    if p.t.c.ok {
+        let name = p.t.c.src[at..p.t.c.pos];
+        if !has(p.slots, name) {
+            return fail(p, at, f"this body declares no slot `${name}`");
+        }
+        p.t.c.num = p.slots[name];
+    }
+    p
+}
+
+/// Reads `.f` or `.?f` of the value `base`: the position into `num`, which is -1
+/// for a field found by name, and the name into `text`.
+fn member(p0: Parser, base: m.ValueId) -> Parser {
+    let mut p = p0;
+    if source.sees(p.t.c, ".?") {
+        p.t.c.pos = p.t.c.pos + 2;
+        p.t.c = token.ident(p.t.c, "a field's name");
+        p.t.c.num = -1;
+        return p;
+    }
+    p = eat(p, ".");
+    let at = p.t.c.pos;
+    p.t.c = token.ident(p.t.c, "a field's name");
+    if p.t.c.ok {
+        let id = match p.t.types[p.body.values[base.n].n] {
+            m.Type.Named(layout, ..) => layout.n,
+            _ => -1,
+        };
+        let key = f"{id}.{p.t.c.text}";
+        if !has(p.parts, key) {
+            let why = f"the type of this value has no field `{p.t.c.text}`; one that is found by name is `.?{p.t.c.text}`";
+            return fail(p, at, why);
+        }
+        p.t.c.num = p.parts[key];
+    }
+    p
+}
+
+/// Reads ` @f(%a, …)`: the function's number into `num`, the operands into `vs`.
+fn call(p0: Parser) -> Parser {
+    let mut p = eat(p0, " @");
+    let at = p.t.c.pos;
+    p.t.c = token.path(p.t.c, "a function's name");
+    let mut parts = 0;
+    while p.t.c.ok && parts < 2 && source.sees(p.t.c, "::") {
+        p.t.c.pos = p.t.c.pos + 2;
+        p.t.c = token.ident(p.t.c, "a name after `::`");
+        parts = parts + 1;
+    }
+    if !p.t.c.ok {
+        return p;
+    }
+    let name = p.t.c.src[at..p.t.c.pos];
+    if !has(p.funcs, name) {
+        return fail(p, at, f"no function is called `@{name}`");
+    }
+    let id = p.funcs[name];
+    p = eat(p, "(");
+    p = values(p, ")");
+    p = expects(p, at, len(p.signatures[id].params), f"`@{name}` takes", "argument");
+    p.t.c.num = id;
+    p
+}
+
+/// An error at `at` unless `want` operands were read.
+fn expects(p: Parser, at: i64, want: i64, who: str, what: str) -> Parser {
+    let have = len(p.vs);
+    if have == want {
+        return p;
+    }
+    let ending = if want == 1 { "" } else { "s" };
+    let verb = if have == 1 { "is" } else { "are" };
+    fail(p, at, f"{who} {want} {what}{ending}, but {have} {verb} given")
+}
+
+/// Reads a constant into `value`.
+fn constant(p0: Parser) -> Parser {
+    let mut p = eat(p0, " ");
+    if source.sees(p.t.c, "()") {
+        p.t.c.pos = p.t.c.pos + 2;
+        p.value = m.Const.Unit;
+        return p;
+    }
+    let from = p.t.c.pos;
+    match source.byte(p.t.c.src, from) {
+        34 => {
+            p.t.c = token.string(p.t.c);
+            p.value = m.Const.Str(text: p.t.c.text);
+        }
+        45 | 48..58 => {
+            p.t.c = token.number(p.t.c);
+            let text = p.t.c.text;
+            p.value = if p.t.c.num == 1 { m.Const.Float(digits: text) } else { m.Const.Int(digits: text) };
+        }
+        _ => {
+            p.t.c = token.ident(p.t.c, "a constant");
+            match p.t.c.text {
+                "true" => { p.value = m.Const.Bool(value: true); }
+                "false" => { p.value = m.Const.Bool(value: false); }
+                _ => { p.t.c = source.wrong(p.t.c, from, "expected a constant"); }
+            }
+        }
+    }
+    p
+}
+
+// ----- Operations (section 9) -----
+
+/// What the line of an operation looks like after its operands.
+enum Line {
+    /// It may define a value.
+    Any,
+    /// It always defines one.
+    Value,
+    /// It never does.
+    None,
+    /// It never does, and ends its region.
+    End,
+    /// It may define a value, and has regions.
+    Regions,
+    /// It always defines a value, and has a region.
+    ValueRegion,
+    /// It never defines a value, and has regions.
+    NoneRegions,
+}
+
+/// One line at the depth of the current region.
+fn op_line(p0: Parser) -> Parser {
+    let mut p = indent(p0, p0.depth);
+    if !p.t.c.ok {
+        return p;
+    }
+    let at = p.t.c.pos;
+    let mut result: Option[m.ValueId] = Option.None;
+    let assigns = source.byte(p.t.c.src, at) == 37;
+    let mut v = m.ValueId(n: -1);
+    if assigns {
+        p = new_value(p, p.region);
+        v = p.v;
+        result = Option.Some(v: v);
+        p = eat(p, " = ");
+    }
+    p.t.c = token.word(p.t.c);
+    let word = p.t.c.text;
+    let line = shape(word);
+    p = operation(p, word, at);
+    if !p.t.c.ok {
+        return p;
+    }
+    let mut regions = false;
+    match line {
+        Line.Any => {}
+        Line.Value => { p = defines(p, at, assigns, true, word); }
+        Line.None => { p = defines(p, at, assigns, false, word); }
+        Line.End => {
+            p = defines(p, at, assigns, false, word);
+            p.ended = true;
+        }
+        Line.Regions => { regions = true; }
+        Line.ValueRegion => {
+            p = defines(p, at, assigns, true, word);
+            regions = true;
+        }
+        Line.NoneRegions => {
+            p = defines(p, at, assigns, false, word);
+            regions = true;
+        }
+    }
+    let id = len(p.body.ops);
+    let mut ty = m.TypeId(n: m.UNIT);
+    if assigns {
+        p = eat(p, " : ");
+        p.t = types.read(p.t);
+        ty = p.t.ty;
+        if p.t.c.ok {
+            p.body.values[v.n] = ty;
+            p.ready[v.n] = !regions;
+        }
+        if ty.n == m.UNIT {
+            p.units = push(p.units, id);
+            if line == Line.Value || line == Line.ValueRegion {
+                p = fail(p, at, f"`{word}` never has the type `()`");
+            }
+        }
+    } else if word == "const" && p.kind != m.Kind.Const(value: m.Const.Unit) {
+        p = fail(p, at, "only `const ()` can leave its number and type out");
+    }
+    p = eat(p, " ");
+    let there = p.t.c.pos;
+    p = location(p);
+    let a = p.around;
+    let l = p.loc;
+    if is_before(l.line, l.col, a.line, a.col) || is_before(a.end_line, a.end_col, l.end_line, l.end_col) {
+        p = fail(p, there, "this location lies outside its function's");
+    }
+    p = eat(p, if regions { " {\n" } else { "\n" });
+    p.body.ops = push(p.body.ops, m.Op(kind: p.kind, result: result, ty: ty, loc: l, at: at));
+    // Taken out of its region first, so that the append is in place. An append to a
+    // field of a list's item copies the whole list, and so would one per op.
+    let mut ops = p.body.regions[p.region].ops;
+    p.body.regions[p.region].ops = [];
+    ops = push(ops, m.OpId(n: id));
+    p.body.regions[p.region].ops = ops;
+    if regions && p.t.c.ok {
+        let f = Frame(op: id, outer: p.region, depth: p.depth, regions: [], arms: []);
+        match p.kind {
+            // Its first line is an arm.
+            m.Kind.Match(..) => {
+                p.frames = push(p.frames, f);
+                p.ended = true;
+            }
+            _ => { p = open_region(p, f, f.depth + 1); }
+        }
+    }
+    p
+}
+
+fn defines(p: Parser, at: i64, assigns: bool, want: bool, word: str) -> Parser {
+    if assigns == want {
+        return p;
+    }
+    let what = if want { "always defines a value: `%n = ` and a type are missing" } else { "never defines a value" };
+    fail(p, at, f"`{word}` {what}")
+}
+
+fn shape(word: str) -> Line {
+    match word {
+        "const" | "global.get" | "index" | "field" | "call" | "call.method" | "print" | "check" | "local.get" => Line.Any,
+        "if" | "match" => Line.Regions,
+        "for" | "while" => Line.NoneRegions,
+        "and_then" | "or_else" => Line.ValueRegion,
+        "local.set" | "check.call" => Line.None,
+        "yield" | "return" | "condition" | "unreachable" => Line.End,
+        "last" | "print_text" => Line.Any,
+        _ => Line.Value,
+    }
+}
+
+/// Reads the operands of `word` and leaves the operation in `kind`. The regions
+/// of one that has them aren't known yet: `after_region` fills them in.
+fn operation(p0: Parser, word: str, at: i64) -> Parser {
+    let mut p = p0;
+    let later = m.RegionId(n: -1);
+    match word {
+        "const" => {
+            p = constant(p);
+            p.kind = m.Kind.Const(value: p.value);
+        }
+        "global.get" => {
+            p = eat(p, " @");
+            let from = p.t.c.pos;
+            p.t.c = token.path(p.t.c, "a global's name");
+            let id = get_or(p.t.globals, p.t.c.text, -1);
+            if id < 0 {
+                let why = f"no global is called `@{p.t.c.text}`";
+                p = fail(p, from, why);
+            }
+            p.kind = m.Kind.GlobalGet(global: m.GlobalId(n: id));
+        }
+        "dim" => {
+            p = operand(p);
+            p = eat(p, ", ");
+            p.t.c = token.int(p.t.c, "a dimension's number");
+            p.kind = m.Kind.Dim(base: p.v, dim: p.t.c.num);
+        }
+        "dim.unbound" => {
+            p = eat(p, " ");
+            let from = p.t.c.pos;
+            p.t.c = token.ident(p.t.c, "a size");
+            let size = p.t.c.text;
+            p = eat(p, " of ");
+            p = layout_name(p, "layer");
+            if p.t.c.ok {
+                let mut found = false;
+                for v in p.layouts[p.v.n].vars {
+                    found = found || v.name == size;
+                }
+                if !found {
+                    p = fail(p, from, f"the layer has no size `{size}`");
+                }
+            }
+            p.kind = m.Kind.DimUnbound(size: size, owner: m.LayoutId(n: p.v.n));
+        }
+        "neg" => { p = operand(p); p.kind = m.Kind.Neg(a: p.v); }
+        "not" => { p = operand(p); p.kind = m.Kind.Not(a: p.v); }
+        "convert" => { p = operand(p); p.kind = m.Kind.Convert(a: p.v); }
+        "adapt" => { p = operand(p); p.kind = m.Kind.Adapt(a: p.v); }
+        "array" => {
+            p = unlabelled(p, at);
+            if len(p.vs) == 0 {
+                p = fail(p, at, "`array` has at least one operand");
+            }
+            p.kind = m.Kind.Array(items: p.vs);
+        }
+        "list.new" => { p = unlabelled(p, at); p.kind = m.Kind.ListNew(items: p.vs); }
+        "map.new" => { p = entries(p); }
+        "range" => {
+            p = eat(p, " ");
+            p = optional(p);
+            let from = p.maybe;
+            p = eat(p, "..");
+            p = optional(p);
+            p.kind = m.Kind.Range(start: from, end: p.maybe);
+        }
+        "index" => {
+            p = operand(p);
+            let base = p.v;
+            p = indices(p);
+            p.kind = m.Kind.Index(base: base, at: p.vs);
+        }
+        "index_set" => {
+            p = operand(p);
+            let base = p.v;
+            p = indices(p);
+            let where_at = p.vs;
+            p = eat(p, ", ");
+            p = value(p);
+            p.kind = m.Kind.IndexSet(base: base, at: where_at, value: p.v);
+        }
+        "field" => {
+            p = operand(p);
+            let base = p.v;
+            p = member(p, base);
+            let name = p.t.c.text;
+            p.kind = if p.t.c.num < 0 {
+                m.Kind.FieldByName(base: base, name: name)
+            } else {
+                m.Kind.Field(base: base, index: p.t.c.num)
+            };
+        }
+        "field_set" => {
+            p = operand(p);
+            let base = p.v;
+            p = member(p, base);
+            let name = p.t.c.text;
+            let index = p.t.c.num;
+            p = eat(p, ", ");
+            p = value(p);
+            p.kind = if index < 0 {
+                m.Kind.FieldSetByName(base: base, name: name, value: p.v)
+            } else {
+                m.Kind.FieldSet(base: base, index: index, value: p.v)
+            };
+        }
+        "struct.new" => {
+            p = construct(p, "struct");
+            p.kind = m.Kind.StructNew(layout: m.LayoutId(n: p.t.c.num), fields: p.vs);
+        }
+        "layer.new" => {
+            p = construct(p, "layer");
+            p.kind = m.Kind.LayerNew(layout: m.LayoutId(n: p.t.c.num), members: p.vs);
+        }
+        "enum.new" => {
+            p = eat(p, " @");
+            let from = p.t.c.pos;
+            p = variant(p);
+            let id = p.v.n;
+            let index = p.t.c.num;
+            p.vs = [];
+            if source.sees(p.t.c, "(") {
+                p.t.c.pos = p.t.c.pos + 1;
+                if source.sees(p.t.c, ")") {
+                    p = fail(p, from, "a variant without fields has no parentheses");
+                }
+                p = values(p, ")");
+            }
+            if p.t.c.ok {
+                p = expects(p, from, len(variant_fields(p, id, index)), "the variant has", "field");
+            }
+            p.kind = m.Kind.EnumNew(layout: m.LayoutId(n: id), variant: index, fields: p.vs);
+        }
+        "call" => { p = call(p); p.kind = m.Kind.Call(func: m.FuncId(n: p.t.c.num), args: p.vs); }
+        "check.call" => { p = call(p); p.kind = m.Kind.CheckCall(func: m.FuncId(n: p.t.c.num), args: p.vs); }
+        "call.method" => {
+            p = operand(p);
+            let base = p.v;
+            p = eat(p, ".");
+            p.t.c = token.ident(p.t.c, "a method's name");
+            let name = p.t.c.text;
+            p = eat(p, "(");
+            p.args = [];
+            if !source.sees(p.t.c, ")") {
+                p = labelled(p);
+            }
+            p = eat(p, ")");
+            p.kind = m.Kind.CallMethod(base: base, name: name, args: p.args);
+        }
+        "print" => { p = operands(p); p.kind = m.Kind.Print(args: p.args); }
+        "grad" => {
+            p = operand(p);
+            let loss = p.v;
+            p = eat(p, ", wrt: ");
+            p = value(p);
+            p.kind = m.Kind.Grad(loss: loss, wrt: p.v);
+        }
+        "check" => {
+            p = operand(p);
+            p = eat(p, ", ");
+            let from = p.t.c.pos;
+            p.t.c = token.ident(p.t.c, "a reason");
+            match words.reason(p.t.c.text) {
+                Option.Some(v: r) => { p.kind = m.Kind.Check(value: p.v, reason: r); }
+                Option.None => {
+                    let why = f"a check has no reason `{p.t.c.text}`";
+                    p = fail(p, from, why);
+                }
+            }
+        }
+        "local.get" => { p = slot(p); p.kind = m.Kind.LocalGet(slot: m.SlotId(n: p.t.c.num)); }
+        "local.set" => {
+            p = slot(p);
+            let id = p.t.c.num;
+            p = eat(p, ", ");
+            p = value(p);
+            p.kind = m.Kind.LocalSet(slot: m.SlotId(n: id), value: p.v);
+        }
+        "if" => { p = operand(p); p.kind = m.Kind.If(cond: p.v, then: later, other: later); }
+        "match" => { p = operand(p); p.kind = m.Kind.Match(value: p.v, arms: []); }
+        "while" => { p.kind = m.Kind.While(cond: later, body: later); }
+        "and_then" => { p = operand(p); p.kind = m.Kind.AndThen(left: p.v, right: later); }
+        "or_else" => { p = operand(p); p.kind = m.Kind.OrElse(left: p.v, right: later); }
+        "for" => {
+            p = eat(p, " ");
+            p = new_value(p, len(p.body.regions));
+            let item = p.v;
+            p = eat(p, " : ");
+            p.t = types.read(p.t);
+            let ty = p.t.ty;
+            p = eat(p, " in ");
+            p = value(p);
+            if p.t.c.ok {
+                p.body.values[item.n] = ty;
+                p.ready[item.n] = true;
+            }
+            p.kind = m.Kind.For(item: item, items: p.v, body: later);
+        }
+        "yield" => { p = result_of(p); p.kind = m.Kind.Yield(value: p.maybe); }
+        "return" => { p = result_of(p); p.kind = m.Kind.Return(value: p.maybe); }
+        "condition" => { p = operand(p); p.kind = m.Kind.Condition(value: p.v); }
+        "unreachable" => { p.kind = m.Kind.Unreachable; }
+        _ => { p = named_operation(p, word, at); }
+    }
+    p
+}
+
+/// Reads ` %v` or nothing into `maybe`.
+fn result_of(p0: Parser) -> Parser {
+    let mut p = p0;
+    p.maybe = Option.None;
+    if source.sees(p.t.c, " %") {
+        p.t.c.pos = p.t.c.pos + 1;
+        p = optional(p);
+    }
+    p
+}
+
+/// Reads `[%i, …]` into `vs`: at least one.
+fn indices(p0: Parser) -> Parser {
+    let mut p = eat(p0, "[");
+    let at = p.t.c.pos;
+    if source.sees(p.t.c, "]") {
+        p = fail(p, at, "an index has at least one operand");
+    }
+    values(p, "]")
+}
+
+/// Reads ` %k: %v, …` or nothing: a `map.new`.
+fn entries(p0: Parser) -> Parser {
+    let mut p = p0;
+    let mut out: list[m.Entry] = [];
+    let mut going = source.sees(p.t.c, " %");
+    if going {
+        p.t.c.pos = p.t.c.pos + 1;
+    }
+    while going && p.t.c.ok {
+        p = value(p);
+        let key = p.v;
+        p = eat(p, ": ");
+        p = value(p);
+        out = push(out, m.Entry(key: key, value: p.v));
+        going = source.sees(p.t.c, ", ");
+        if going {
+            p.t.c.pos = p.t.c.pos + 2;
+        }
+    }
+    p.kind = m.Kind.MapNew(entries: out);
+    p
+}
+
+/// Reads ` @S(%a, …)`: the layout's number into `num`, the operands into `vs`.
+fn construct(p0: Parser, word: str) -> Parser {
+    let mut p = eat(p0, " @");
+    let at = p.t.c.pos;
+    p = layout_name(p, word);
+    let id = p.v.n;
+    p = eat(p, "(");
+    p = values(p, ")");
+    if p.t.c.ok {
+        let want = match p.layouts[id].shape {
+            m.Shape.Struct(fields) => len(fields),
+            m.Shape.Layer(members, ..) => len(members),
+            m.Shape.Enum(..) => 0,
+        };
+        p = expects(p, at, want, f"the {word} has", if word == "struct" { "field" } else { "member" });
+    }
+    p.t.c.num = id;
+    p
+}
+
+/// A binary operation or a built-in.
+fn named_operation(p0: Parser, word: str, at: i64) -> Parser {
+    let mut p = p0;
+    match words.binary(word) {
+        Option.Some(v: op) => {
+            p = operand(p);
+            let a = p.v;
+            p = eat(p, ", ");
+            p = value(p);
+            p.kind = m.Kind.Binary(op: op, a: a, b: p.v);
+            return p;
+        }
+        Option.None => {}
+    }
+    match words.builtin(word) {
+        Option.Some(v: name) => {
+            p = operands(p);
+            let mut args: list[m.ValueId] = [];
+            let mut options: list[m.Setting] = [];
+            let mut seen: map[str, bool] = [:];
+            for a in p.args {
+                if a.label == "" {
+                    args = push(args, a.value);
+                } else {
+                    match words.setter(a.label) {
+                        Option.Some(v: s) => { options = push(options, m.Setting(option: s, value: a.value)); }
+                        Option.None => { p = fail(p, at, f"no built-in has an option `{a.label}`"); }
+                    }
+                    if has(seen, a.label) {
+                        p = fail(p, at, f"the option `{a.label}` is given twice");
+                    }
+                    seen[a.label] = true;
+                }
+            }
+            p.kind = m.Kind.Builtin(name: name, args: args, options: options);
+        }
+        Option.None => { p = fail(p, at, f"no operation is called `{word}`"); }
+    }
+    p
+}

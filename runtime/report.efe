@@ -1,0 +1,180 @@
+// The report of an error, in the shape that the interpreter has
+// (`crates/efe_lexer/src/render.rs`):
+//
+//     runtime error: MESSAGE
+//      --> PATH:LINE:COLUMN
+//       |
+//     2 |     a + b
+//       |     ^^^^^
+//       = help: HINT
+//       = note: called from PATH:LINE:COLUMN
+//
+// `begin` starts it, then `fail` writes the message, and `finish` does the rest.
+//
+// **Which place?** Each open function has a frame, with the number of the running place in the
+// 4 bytes before it, and the address of the next frame outwards at its start. The runtime's
+// own frames have place 0 and aren't shown. The chain ends at the frame of `_start`, whose
+// address is the first of the runtime's variables.
+//
+// The tables are those of `compiler/backend/data.efe`. This file reads frames and tables,
+// which have no counts, so it may use `raw.plain`.
+
+import output;
+import raw;
+
+/// Starts a report. What the program has printed goes out first.
+pub fn begin() {
+    output.to_stderr();
+    output.text(raw.text("runtime error: "));
+}
+
+/// Writes what follows the message, and ends the program with status 3. `hint` is a text,
+/// or 0 for none.
+pub fn finish(hint: u64) {
+    output.byte(10);
+    let frame = shown(raw.frame());
+    // Without a place, nothing of the program runs: the runtime failed as it starts or ends.
+    if frame != 0 {
+        let p = place(frame);
+        let gutter = digits(line_number(p));
+        source(p, gutter);
+        if hint != 0 {
+            output.repeat(32, gutter);
+            output.text(raw.text(" = help: "));
+            output.text(hint);
+            output.byte(10);
+        }
+        callers(outer(frame), gutter);
+    }
+    output.flush();
+    raw.exit(3);
+}
+
+/// `PATH:LINE` of the place `p`.
+pub fn line_of(p: u64) {
+    output.text(path(p));
+    output.byte(58);
+    output.number(line_number(p));
+}
+
+fn position(p: u64) {
+    line_of(p);
+    output.byte(58);
+    output.number(column(p));
+}
+
+/// The four lines that show the place in the source. `gutter` is how many digits the
+/// line's number has.
+fn source(p: u64, gutter: u64) {
+    output.repeat(32, gutter);
+    output.text(raw.text("--> "));
+    position(p);
+    output.byte(10);
+
+    output.repeat(32, gutter);
+    output.text(raw.text(" |\n"));
+
+    let at = raw.plain(raw.source()) + text_offset(p);
+    output.number(line_number(p));
+    output.text(raw.text(" | "));
+    output.bytes(at, text_size(p));
+    output.byte(10);
+
+    output.repeat(32, gutter);
+    output.text(raw.text(" | "));
+    padding(at, column(p) - 1);
+    output.repeat(94, carets(p));
+    output.byte(10);
+}
+
+/// What stands under the first `n` characters at `at`: a tab under a tab, so that the
+/// carets stay in line, and a space under any other.
+fn padding(at: u64, n: u64) {
+    let mut left = n;
+    let mut i: u64 = 0;
+    while left > 0 {
+        let b = raw.load8(raw.plain(at) + i);
+        // From 128 to 191, a byte continues the character before it.
+        if b < 128 || b >= 192 {
+            output.byte(if b == 9 { 9 } else { 32 });
+            left = left - 1;
+        }
+        i = i + 1;
+    }
+}
+
+/// The calls that led here, from the frame `from` outwards: ten of them, and how many more
+/// there are.
+fn callers(from: u64, gutter: u64) {
+    let mut frame = shown(from);
+    let mut n: u64 = 0;
+    while frame != 0 {
+        n = n + 1;
+        if n <= 10 {
+            output.repeat(32, gutter);
+            output.text(raw.text(" = note: called from "));
+            position(place(frame));
+            output.byte(10);
+        }
+        frame = shown(outer(frame));
+    }
+    if n > 10 {
+        output.repeat(32, gutter);
+        output.text(raw.text(" = note: and "));
+        output.number(n - 10);
+        output.text(if n == 11 { raw.text(" more call\n") } else { raw.text(" more calls\n") });
+    }
+}
+
+/// How many digits `n` has.
+fn digits(n: u64) -> u64 {
+    let mut count: u64 = 1;
+    let mut left = n / 10;
+    while left > 0 {
+        count = count + 1;
+        left = left / 10;
+    }
+    count
+}
+
+// ----- Frames -----
+
+/// The first frame from `at` outwards that has a place, or 0.
+fn shown(at: u64) -> u64 {
+    let last = raw.load64(raw.state());
+    let mut frame = at;
+    while frame != last && place(frame) == 0 {
+        frame = outer(frame);
+    }
+    if frame == last { 0 } else { frame }
+}
+
+/// The number of the place that runs in this frame.
+fn place(frame: u64) -> u64 {
+    raw.load32(raw.plain(frame - 4))
+}
+
+/// The frame of the function that called this one.
+fn outer(frame: u64) -> u64 {
+    raw.load64(raw.plain(frame))
+}
+
+// ----- Tables -----
+
+// `places.0` has 12 bytes for each place, and the first one is number 1.
+
+fn place_entry(p: u64) -> u64 { raw.places() + (p - 1) * 12 }
+fn column(p: u64) -> u64 { raw.load32(raw.plain(place_entry(p)) + 4) }
+fn carets(p: u64) -> u64 { raw.load32(raw.plain(place_entry(p)) + 8) }
+
+// `lines.0` has 16 bytes for each line. A place starts with the number of its line, from 0.
+
+fn line_entry(p: u64) -> u64 { raw.lines() + raw.load32(raw.plain(place_entry(p))) * 16 }
+fn text_offset(p: u64) -> u64 { raw.load32(raw.plain(line_entry(p))) }
+fn text_size(p: u64) -> u64 { raw.load32(raw.plain(line_entry(p)) + 4) }
+fn line_number(p: u64) -> u64 { raw.load32(raw.plain(line_entry(p)) + 8) }
+
+/// The text with the path of the file. `files.0` has 8 bytes for each file.
+fn path(p: u64) -> u64 {
+    raw.load64(raw.plain(raw.files()) + raw.load32(raw.plain(line_entry(p)) + 12) * 8)
+}

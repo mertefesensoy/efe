@@ -1,0 +1,9 @@
+// For the tests: the path of the module `geo.shapes` for each entry file in the arguments.
+
+import backend.data as data;
+
+fn main(args: list[str]) {
+    for entry in args {
+        print(data.path(entry, "geo.shapes"));
+    }
+}

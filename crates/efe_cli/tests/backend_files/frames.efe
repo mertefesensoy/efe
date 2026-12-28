@@ -1,0 +1,34 @@
+// Recursions whose frames get a size from the test, each with 1,000 calls open at the end and
+// one more in its own case. The number in a name is the `N` that the test gives it.
+
+fn which() -> i64 { 0 }
+
+fn f4080(n: i64) -> i64 {
+    if n == 0 { 1 } else { f4080(n - 1) + 1 }
+}
+
+fn f4096(n: i64) -> i64 {
+    if n == 0 { 2 } else { f4096(n - 1) + 1 }
+}
+
+fn f36848(n: i64) -> i64 {
+    if n == 0 { 3 } else { f36848(n - 1) + 1 }
+}
+
+fn f36864(n: i64) -> i64 {
+    if n == 0 { 4 } else { f36864(n - 1) + 1 }
+}
+
+fn f65968(n: i64) -> i64 {
+    if n == 0 { 5 } else { f65968(n - 1) + 1 }
+}
+
+fn main() {
+    let n = which();
+    if n == 0 { print(f4080(999), f4096(999), f36848(999), f36864(999), f65968(999)); }
+    if n == 1 { print(f4080(1000)); }
+    if n == 2 { print(f4096(1000)); }
+    if n == 3 { print(f36848(1000)); }
+    if n == 4 { print(f36864(1000)); }
+    if n == 5 { print(f65968(1000)); }
+}

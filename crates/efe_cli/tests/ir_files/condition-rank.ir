@@ -1,0 +1,10 @@
+efe-ir 1
+
+fn @f(%x: tensor[bool; 2]) @1:1..9:2 {
+  if %x @2:1..2:2 {
+    yield @2:1..2:2
+  } else {
+    yield @2:1..2:2
+  }
+  return @1:1..1:9
+}

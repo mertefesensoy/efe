@@ -1,0 +1,48 @@
+// Every function of `raw` that the design has, for the tests of the third net. Nothing here
+// runs. `load_new` has no row in the net's table, so the net has to refuse it.
+pub fn load8(at: u64) -> u64 { 0 }
+pub fn load16(at: u64) -> u64 { 0 }
+pub fn load32(at: u64) -> u64 { 0 }
+pub fn load64(at: u64) -> u64 { 0 }
+pub fn store8(at: u64, v: u64) { }
+pub fn store16(at: u64, v: u64) { }
+pub fn store32(at: u64, v: u64) { }
+pub fn store64(at: u64, v: u64) { }
+pub fn copy(to: u64, from: u64, n: u64) { }
+pub fn copy_up(to: u64, from: u64, n: u64) { }
+pub fn fill(at: u64, b: u64, n: u64) { }
+pub fn dot_f32(a: u64, b: u64, n: u64) -> u64 { 0 }
+pub fn dot_i64(a: u64, b: u64, n: u64) -> u64 { 0 }
+pub fn matmul_f32_16(a: u64, b: u64, rows: u64, step: u64, to: u64) { }
+pub fn bf16_8(from: u64, to: u64) { }
+pub fn write_file(h: u64, at: u64, n: u64) -> i64 { 0 }
+pub fn read_file(h: u64, at: u64, n: u64) -> i64 { 0 }
+pub fn write_console(h: u64, at: u64, n: u64) -> i64 { 0 }
+pub fn create_file(name: u64, how: u64) -> i64 { 0 }
+pub fn file_attributes(name: u64) -> i64 { 0 }
+pub fn delete_file(name: u64) -> i64 { 0 }
+pub fn move_file(from: u64, to: u64) -> i64 { 0 }
+pub fn format_message(code: u64, at: u64, n: u64) -> u64 { 0 }
+pub fn virtual_free(at: u64) { }
+pub fn keep(at: u64) { }
+pub fn drop(at: u64) { }
+pub fn sole(at: u64) -> bool { true }
+pub fn numbers(t: u64) -> u64 { 0 }
+pub fn fresh(at: u64, tag: u64, node: u64) { }
+pub fn link(at: u64, next: u64) { }
+pub fn linked(at: u64) -> u64 { 0 }
+pub fn drop_later(at: u64) { }
+pub fn plain(at: u64) -> u64 { at }
+pub fn frame() -> u64 { 0 }
+pub fn state() -> u64 { 0 }
+pub fn buffer() -> u64 { 0 }
+pub fn places() -> u64 { 0 }
+pub fn lines() -> u64 { 0 }
+pub fn files() -> u64 { 0 }
+pub fn source() -> u64 { 0 }
+pub fn text(s: str) -> u64 { 0 }
+pub fn node(s: str) -> u64 { 0 }
+pub fn std_handle(which: i64) -> u64 { 0 }
+pub fn exit(status: u64) { }
+pub fn virtual_alloc(n: u64) -> u64 { 0 }
+pub fn load_new(at: u64) -> u64 { 0 }

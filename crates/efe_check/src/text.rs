@@ -13,7 +13,7 @@
 
 /// What is wrong with reading byte `i` of `text`, if anything.
 #[must_use]
-pub fn byte_error(text: &str, i: i64) -> Option<String> {
+pub fn byte_error(text: &str, i: i128) -> Option<String> {
     let len = text.len();
     if i < 0 {
         return Some(format!("a byte offset can't be negative: {i}"));
@@ -30,8 +30,8 @@ pub fn byte_error(text: &str, i: i64) -> Option<String> {
 #[must_use]
 pub fn slice_error(
     text: &str,
-    lo: Option<i64>,
-    hi: Option<i64>,
+    lo: Option<i128>,
+    hi: Option<i128>,
 ) -> Option<(String, Option<String>)> {
     let len = text.len();
     for x in [lo, hi].into_iter().flatten() {
@@ -69,7 +69,7 @@ pub fn slice_error(
     None
 }
 
-fn out_of_range(x: i64, len: usize) -> String {
+fn out_of_range(x: i128, len: usize) -> String {
     let s = if len == 1 { "" } else { "s" };
     format!("byte offset {x} is out of range: the `str` has {len} byte{s}")
 }

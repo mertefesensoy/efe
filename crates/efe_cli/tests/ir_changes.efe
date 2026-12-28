@@ -1,0 +1,332 @@
+// For `ir_reader.rs`: reads a file, makes one change to the tables, and prints
+// them. If the printer kept text instead of using the tables, a change would be
+// lost. It is run as an entry beside `compiler/ir/`.
+
+import ir.module as m;
+import ir.parse;
+import ir.print as printer;
+
+fn main(args: list[str]) -> Result[i64, str] {
+    match read_text(args[0]) {
+        Result.Ok(v: src) => {
+            let read = parse.parse(src);
+            if read.error != "" {
+                return Result.Err(e: read.error);
+            }
+            let mut d = read.module;
+            for change in CHANGES() {
+                print(change + "\0" + printer.text(changed(d, change)) + "\0");
+            }
+            print("places\0" + places(d) + "\0");
+            Result.Ok(v: 0)
+        }
+        Result.Err(e) => Result.Err(e: str(e)),
+    }
+}
+
+/// Where each op of the file is, in order.
+fn places(d: m.Module) -> str {
+    let mut out = "";
+    for g in d.globals {
+        for op in g.body.ops { out = out + f"{op.at} "; }
+    }
+    for f in d.funcs {
+        for op in f.body.ops { out = out + f"{op.at} "; }
+    }
+    out
+}
+
+fn CHANGES() -> list[str] {
+    [
+        "nothing",
+        "layout name", "variable name", "variable kind", "variable bound", "field name", "field type",
+        "variant name", "variant field", "member name", "member type", "member trained", "member initializer",
+        "method name", "method function",
+        "global name", "global type", "global untyped", "global label", "global line",
+        "function name", "parameter name", "parameter type", "parameter size", "return type", "tape",
+        "function column", "function label",
+        "slot name", "slot type", "op type", "op line", "op column", "op end line", "op end column",
+        "op result", "op order", "value count", "value type",
+        "size coefficient", "size name", "size terms", "element type", "rank", "type argument", "own",
+        "constant digits", "constant text", "global used", "operand", "operation", "slot used",
+        "arm order", "pattern digits", "pattern bound", "bound field", "bound type", "label",
+        "region order", "condition region", "field index", "reason", "callee", "index", "entry",
+        "variant used", "layout used", "option", "dimension", "built-in", "looped value",
+    ]
+}
+
+/// The function called `name`.
+fn find(d: m.Module, name: str) -> i64 {
+    let mut at = 0;
+    while d.funcs[at].name != name { at = at + 1; }
+    at
+}
+
+/// The first type of the table that `f32` and its like are not: see each use.
+fn type_number(d: m.Module, wanted: m.Type) -> m.TypeId {
+    let mut at = 0;
+    while d.types[at] != wanted { at = at + 1; }
+    m.TypeId(n: at)
+}
+
+fn changed(d0: m.Module, change: str) -> m.Module {
+    let mut d = d0;
+    let area = find(d, "area");
+    let same = find(d, "same");
+    let first = m.ValueId(n: 0);
+    // A type that none of the changed places has.
+    let other = type_number(d, m.Type.Str);
+    match change {
+        "layout name" => { d.layouts[1].name = "Q"; }
+        "variable name" => { d.layouts[1].vars[0].name = "Q"; }
+        "variable kind" => { d.layouts[1].vars[0].kind = m.VarKind.Rank; }
+        "variable bound" => { d.layouts[1].vars[1].bound = m.Bound.Key; }
+        "field name" => { d.layouts[1].shape = m.Shape.Struct(fields: fields(d.layouts[1], "q", -1)); }
+        "field type" => { d.layouts[1].shape = m.Shape.Struct(fields: fields(d.layouts[1], "", other.n)); }
+        "variant name" => {
+            match d.layouts[3].shape {
+                m.Shape.Enum(variants) => {
+                    let mut v = variants;
+                    v[2].name = "Point";
+                    d.layouts[3].shape = m.Shape.Enum(variants: v);
+                }
+                _ => {}
+            }
+        }
+        "variant field" => {
+            match d.layouts[3].shape {
+                m.Shape.Enum(variants) => {
+                    let mut v = variants;
+                    v[1].fields = push(v[1].fields, m.Field(name: "q", ty: other));
+                    d.layouts[3].shape = m.Shape.Enum(variants: v);
+                }
+                _ => {}
+            }
+        }
+        "member name" | "member type" | "member trained" | "member initializer" | "method name" | "method function" => {
+            match d.layouts[5].shape {
+                m.Shape.Layer(members, methods) => {
+                    let mut x = members;
+                    let mut y = methods;
+                    match change {
+                        "member name" => { x[1].name = "q"; }
+                        "member type" => { x[1].ty = other; }
+                        "member trained" => { x[1].trained = false; }
+                        "member initializer" => { x[1].init = Option.Some(v: m.FuncId(n: 0)); }
+                        "method name" => { y[0].name = "q"; }
+                        _ => { y[0].func = m.FuncId(n: 0); }
+                    }
+                    d.layouts[5].shape = m.Shape.Layer(members: x, methods: y);
+                }
+                _ => {}
+            }
+        }
+        "global name" => { d.globals[0].name = "Q"; }
+        "global type" => { d.globals[0].ty = other; }
+        "global untyped" => { d.globals[0].untyped = true; }
+        "global label" => { d.globals[0].label = "geo"; }
+        "global line" => { d.globals[0].loc.line = 7; }
+        "function name" => { d.funcs[same].name = "q"; }
+        "parameter name" => { d.funcs[same].params[0].name = "q"; }
+        "parameter type" => { d.funcs[same].params[0].ty = other; }
+        "parameter size" => { d.funcs[same].params[0].size_of = "Q"; }
+        "return type" => { d.funcs[same].ret = other; }
+        "tape" => { d.funcs[same].tape = true; }
+        "function column" => { d.funcs[same].loc.end_col = 77; }
+        "function label" => { d.funcs[same].label = "geo"; }
+        "slot name" => { d.funcs[area].body.slots[0].name = "q"; }
+        "slot type" => { d.funcs[area].body.slots[0].ty = other; }
+        "op type" => { d.funcs[same].body.ops[0].ty = other; }
+        "op line" => { d.funcs[same].body.ops[0].loc.line = 1; }
+        "op column" => { d.funcs[same].body.ops[0].loc.col = 1; }
+        "op end line" => { d.funcs[same].body.ops[0].loc.end_line = 99; }
+        "op end column" => { d.funcs[same].body.ops[0].loc.end_col = 99; }
+        "op result" => { d.funcs[same].body.ops[0].result = Option.None; }
+        "op order" => {
+            d.funcs[area].body.regions[0].ops[0] = m.OpId(n: 1);
+            d.funcs[area].body.regions[0].ops[1] = m.OpId(n: 0);
+        }
+        // One parameter less moves every number.
+        "value count" => { d.funcs[same].params = pop(d.funcs[same].params); }
+        "value type" | "bound type" => {
+            let op = if change == "value type" { op_of(d, area, "for") } else { op_of(d, area, "match") };
+            match d.funcs[area].body.ops[op].kind {
+                m.Kind.For(item, ..) => { d.funcs[area].body.values[item.n] = other; }
+                m.Kind.Match(arms, ..) => { d.funcs[area].body.values[arms[0].binds[0].value.n] = other; }
+                _ => {}
+            }
+        }
+        "size coefficient" | "size name" | "size terms" | "element type" | "rank" => {
+            let t = d.funcs[same].params[1].ty.n;
+            match d.types[t] {
+                m.Type.Tensor(elem, ranked, dims) => {
+                    let mut e = elem;
+                    let mut r = ranked;
+                    let mut ds = dims;
+                    match dims[0] {
+                        m.Dim.Size(size) => {
+                            let mut s = size;
+                            match change {
+                                "size coefficient" => { s.terms[0].times = -2; }
+                                "size name" => { s.terms[0].atoms[1] = m.Atom.Var(name: "Q"); }
+                                "size terms" => { s.terms = pop(s.terms); }
+                                "element type" => { e = m.Elem.Bf16; }
+                                _ => { r = false; }
+                            }
+                            ds[0] = m.Dim.Size(size: s);
+                        }
+                        _ => {}
+                    }
+                    d.types[t] = m.Type.Tensor(elem: e, ranked: r, dims: ds);
+                }
+                _ => {}
+            }
+        }
+        "type argument" | "own" => {
+            let t = if change == "own" { d.funcs[find(d, "Lin::go")].params[0].ty.n } else { d.funcs[area].body.ops[op_of(d, area, "struct.new")].ty.n };
+            match d.types[t] {
+                m.Type.Named(layout, own, sizes, args) => {
+                    let mut a = args;
+                    if change != "own" { a[0] = m.TypeId(n: m.UNKNOWN); }
+                    d.types[t] = m.Type.Named(layout: layout, own: false, sizes: sizes, args: a);
+                }
+                _ => {}
+            }
+        }
+        "arm order" => { d = in_match(d, area, change); }
+        "bound field" => { d = in_match(d, area, change); }
+        "pattern digits" | "pattern bound" => { d = in_match(d, area, change); }
+        "nothing" => {}
+        _ => {
+            let word = match change {
+                "constant digits" => "const",
+                "constant text" => "text",
+                "global used" => "global.get",
+                "operand" | "operation" | "looped value" => if change == "looped value" { "for" } else { "add" },
+                "slot used" => "local.get",
+                "label" => "print",
+                "region order" => "if",
+                "condition region" => "while",
+                "field index" => "field",
+                "reason" => "check",
+                "callee" => "call",
+                "index" => "index",
+                "entry" => "map.new",
+                "variant used" => "enum.new",
+                "layout used" => "struct.new",
+                "option" | "built-in" => "sum",
+                "dimension" => "dim",
+                _ => "",
+            };
+            let i = op_of(d, area, word);
+            d.funcs[area].body.ops[i].kind = altered(d.funcs[area].body.ops[i].kind, change);
+        }
+    }
+    d
+}
+
+fn fields(l: m.Layout, name: str, ty: i64) -> list[m.Field] {
+    match l.shape {
+        m.Shape.Struct(fields: fs) => {
+            let mut out = fs;
+            if name != "" { out[0].name = name; }
+            if ty >= 0 { out[0].ty = m.TypeId(n: ty); }
+            out
+        }
+        _ => [],
+    }
+}
+
+/// The first op of function `f` that is a `word`.
+fn op_of(d: m.Module, f: i64, word: str) -> i64 {
+    let ops = d.funcs[f].body.ops;
+    let mut at = 0;
+    while name_of(ops[at].kind) != word { at = at + 1; }
+    at
+}
+
+fn name_of(k: m.Kind) -> str {
+    match k {
+        m.Kind.Const(value: c) => match c { m.Const.Str(..) => "text", _ => "const" },
+        m.Kind.GlobalGet(..) => "global.get",
+        m.Kind.Dim(..) => "dim",
+        m.Kind.Binary(..) => "add",
+        m.Kind.MapNew(..) => "map.new",
+        m.Kind.Index(..) => "index",
+        m.Kind.Field(..) => "field",
+        m.Kind.StructNew(..) => "struct.new",
+        m.Kind.EnumNew(..) => "enum.new",
+        m.Kind.Call(..) => "call",
+        m.Kind.Builtin(..) => "sum",
+        m.Kind.Print(..) => "print",
+        m.Kind.Check(..) => "check",
+        m.Kind.LocalGet(..) => "local.get",
+        m.Kind.If(..) => "if",
+        m.Kind.Match(..) => "match",
+        m.Kind.For(..) => "for",
+        m.Kind.While(..) => "while",
+        _ => "",
+    }
+}
+
+fn altered(k: m.Kind, change: str) -> m.Kind {
+    let v = m.ValueId(n: 1);
+    match k {
+        m.Kind.Const(value: c) => match c {
+            m.Const.Str(..) => m.Kind.Const(value: m.Const.Str(text: "q")),
+            _ => m.Kind.Const(value: m.Const.Int(digits: "77")),
+        },
+        m.Kind.GlobalGet(..) => m.Kind.GlobalGet(global: m.GlobalId(n: 1)),
+        m.Kind.Dim(base, ..) => m.Kind.Dim(base: base, dim: 7),
+        m.Kind.Binary(op, a, b) => if change == "operand" { m.Kind.Binary(op: op, a: v, b: b) } else { m.Kind.Binary(op: m.BinOp.Shl, a: a, b: b) },
+        m.Kind.MapNew(entries) => m.Kind.MapNew(entries: push(entries, entries[0])),
+        m.Kind.Index(base, ..) => m.Kind.Index(base: base, at: [v]),
+        m.Kind.Field(base, ..) => m.Kind.Field(base: base, index: 0),
+        m.Kind.StructNew(fields: fs, ..) => m.Kind.StructNew(layout: m.LayoutId(n: 2), fields: fs),
+        m.Kind.EnumNew(layout, fields: fs, ..) => m.Kind.EnumNew(layout: layout, variant: 0, fields: fs),
+        m.Kind.Call(args, ..) => m.Kind.Call(func: m.FuncId(n: 0), args: args),
+        m.Kind.Builtin(args, options, ..) => if change == "option" {
+            m.Kind.Builtin(name: m.Builtin.Sum, args: args, options: [])
+        } else {
+            m.Kind.Builtin(name: m.Builtin.Max, args: args, options: options)
+        },
+        m.Kind.Print(args) => {
+            let mut a = args;
+            a[1].label = "q";
+            m.Kind.Print(args: a)
+        }
+        m.Kind.Check(value: x, ..) => m.Kind.Check(value: x, reason: m.Reason.Item),
+        m.Kind.LocalGet(..) => m.Kind.LocalGet(slot: m.SlotId(n: 1)),
+        m.Kind.If(cond, then, other) => m.Kind.If(cond: cond, then: other, other: then),
+        m.Kind.For(item, body, ..) => m.Kind.For(item: item, items: v, body: body),
+        m.Kind.While(cond, body) => m.Kind.While(cond: body, body: cond),
+        _ => k,
+    }
+}
+
+/// A change to the first `match` of function `f`, or for a number to the second.
+fn in_match(d0: m.Module, f: i64, change: str) -> m.Module {
+    let mut d = d0;
+    let mut at = op_of(d, f, "match");
+    if change == "pattern digits" || change == "pattern bound" {
+        at = at + 1;
+        while name_of(d.funcs[f].body.ops[at].kind) != "match" { at = at + 1; }
+    }
+    match d.funcs[f].body.ops[at].kind {
+        m.Kind.Match(value, arms) => {
+            let mut a = arms;
+            match change {
+                "arm order" => {
+                    a[0] = arms[1];
+                    a[1] = arms[0];
+                }
+                "bound field" => { a[1].binds[0].field = 1; }
+                "pattern digits" => { a[0].patterns[1] = m.Pattern.Int(digits: "77"); }
+                _ => { a[0].patterns[0] = m.Pattern.Range(start: "0", end: "9"); }
+            }
+            d.funcs[f].body.ops[at].kind = m.Kind.Match(value: value, arms: a);
+        }
+        _ => {}
+    }
+    d
+}

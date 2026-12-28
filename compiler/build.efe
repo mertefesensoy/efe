@@ -1,0 +1,236 @@
+// Makes a Windows program from the IR of an Efe program: the backend, the assembler and the
+// executable writer in one go. `efe build` has this program inside, and runs it.
+//
+// The arguments are texts, except for the paths of what it writes:
+//
+//     0  the entry file's path, as the user typed it
+//     1  the program's IR
+//     2  the runtime's IR
+//     3  the text of `runtime/raw.s`
+//     4  where the program goes
+//     5  where the IR goes, or ""
+//     6  where the assembly text goes, or ""
+//     7  the label and the text of each source file, the entry's first, with the label ""
+//
+// It prints how it ended. The first line is a word, and the others belong to it:
+//
+//     built
+//     refused    the label of a source file, a place in it (`4:33:4:34`), the library
+//                function that the place calls or an empty line, `simple` or an empty
+//                line, and why. `simple` says that nothing else is missing in the program
+//                but types of numbers and `for` loops over a range.
+//     unwritten  a path, and why it can't be written
+//     stopped    why. That is a fault in Efe, not in the program.
+//
+// Nothing is written unless the whole program could be made.
+
+import asm.assemble;
+import backend.data as data;
+import backend.facts;
+import backend.graph;
+import backend.names;
+import backend.program;
+import backend.read;
+import ir.module as m;
+import object;
+import pe.write as writer;
+
+fn main(args: list[str]) {
+    let app = match read.module("main.ir", args[1], names.Role.Program, args[0]) {
+        Result.Ok(v) => v,
+        Result.Err(e) => { print(f"stopped\n{e}"); return; }
+    };
+    let runtime = match read.module("runtime.ir", args[2], names.Role.Runtime, "") {
+        Result.Ok(v) => v,
+        Result.Err(e) => { print(f"stopped\n{e}"); return; }
+    };
+    let mut files: list[data.File] = [];
+    let mut i = 7;
+    while i < len(args) {
+        files = push(files, data.File(label: args[i], path: data.path(args[0], args[i]), text: args[i + 1]));
+        i = i + 2;
+    }
+    let input = program.Input(program: app, runtime: runtime, raw: args[3], files: files, options: program.no_options());
+    let text = match program.compile(input) {
+        Result.Ok(v) => v.text,
+        Result.Err(e) => { print(ending(app, files, e)); return; }
+    };
+    let o = match assemble.assemble(text) {
+        Result.Ok(v) => v,
+        Result.Err(e) => { print(f"stopped\nthe assembly text, {e.line}:{e.col}: {e.why}"); return; }
+    };
+    // As `pe_check.efe` has it: 64 MiB of stack reserved, one page committed.
+    let target = object.Target(entry: "_start", stack_reserve: 64 * 1024 * 1024, stack_commit: 4096);
+    let exe = match writer.write(o, target) {
+        Result.Ok(v) => v,
+        Result.Err(e) => { print(f"stopped\nline {e.line} of the assembly text: {e.why}"); return; }
+    };
+    // The program goes first. If an older one is still running, nothing changes.
+    if !wrote(args[4], write_bytes(args[4], exe)) {
+        return;
+    }
+    if args[5] != "" && !wrote(args[5], write_text(args[5], args[1])) {
+        return;
+    }
+    if args[6] != "" && !wrote(args[6], write_text(args[6], text)) {
+        return;
+    }
+    print("built");
+}
+
+/// Whether a file was written. If not, it prints why.
+fn wrote(path: str, got: Result[u64, FileIoError]) -> bool {
+    match got {
+        Result.Ok(..) => true,
+        Result.Err(e) => {
+            let why = match e {
+                FileIoError.Read(message, ..) => message,
+                FileIoError.Write(message, ..) => message,
+                FileIoError.InvalidUtf8(..) => "it isn't valid UTF-8",
+            };
+            print(f"unwritten\n{path}\n{why}");
+            false
+        }
+    }
+}
+
+// ----- A program that can't be compiled -----
+
+/// What to print for the backend's error `e`: `refused` if it names a place in the program or
+/// in the library, and `stopped` for any other.
+fn ending(app: m.Module, files: list[data.File], e: str) -> str {
+    for f in push(files, data.File(label: "std", path: "std/prelude.efe", text: "")) {
+        let n = len(f.path) + 1;
+        if len(e) > n && e[..n] == f.path + ":" {
+            match place(e[n..]) {
+                Option.Some(v: p) => { return refused(app, f.label, p); }
+                Option.None => {}
+            }
+        }
+    }
+    f"stopped\n{e}"
+}
+
+/// `4:33: why`, taken apart.
+struct Told { line: i64; col: i64; why: str; }
+
+fn place(s: str) -> Option[Told] {
+    let first = digits(s, 0);
+    if first == 0 || s[first] != 58 {
+        return Option.None;
+    }
+    let second = digits(s, first + 1);
+    if second == first + 1 || second + 2 > len(s) || s[second..second + 2] != ": " {
+        return Option.None;
+    }
+    Option.Some(v: Told(line: parse_i64(s[..first]), col: parse_i64(s[first + 1..second]), why: s[second + 2..]))
+}
+
+/// The end of the digits that start at byte `from`. There is always a byte after them, or it
+/// gives `from`.
+fn digits(s: str, from: i64) -> i64 {
+    let mut i = from;
+    while i < len(s) && s[i] >= 48 && s[i] <= 57 {
+        i = i + 1;
+    }
+    if i < len(s) { i } else { from }
+}
+
+fn refused(app: m.Module, label: str, t: Told) -> str {
+    let nodes = graph.nodes(app);
+    let used = graph.graph(nodes, main_of(app));
+    let mut wanted: list[bool] = [];
+    for i in 0..len(app.funcs) {
+        wanted = push(wanted, graph.reaches(used, i));
+    }
+    let all = facts.uncovered(app, facts.type_texts(app), names.Role.Program, wanted);
+    let at = whole(all, label, t);
+    if label != "std" {
+        return shown(label, at, "", simple(all), t.why);
+    }
+    match caller(app, nodes, used, at) {
+        Option.Some(v: c) => shown(c.label, c.loc, c.name, false, t.why),
+        Option.None => f"stopped\nstd/prelude.efe:{t.line}:{t.col}: {t.why}",
+    }
+}
+
+fn shown(label: str, at: m.Loc, name: str, simple: bool, why: str) -> str {
+    let word = if simple { "simple" } else { "" };
+    f"refused\n{label}\n{at.line}:{at.col}:{at.end_line}:{at.end_col}\n{name}\n{word}\n{why}"
+}
+
+/// The number of `main`. The command has checked that there is one.
+fn main_of(app: m.Module) -> i64 {
+    for i in 0..len(app.funcs) {
+        if app.funcs[i].label == "" && app.funcs[i].name == "main" {
+            return i;
+        }
+    }
+    0
+}
+
+/// Whether every refused place goes away if each number gets a type and each `for` over a
+/// range becomes a `while`. `adapt` gives a number its type where it is used.
+fn simple(all: list[facts.Refusal]) -> bool {
+    for r in all {
+        let known = ends(r.why, "on `{integer}` yet") || ends(r.why, "compile `adapt` yet")
+            || ends(r.why, "compile `range` yet") || ends(r.why, "compile `for` yet");
+        if !known {
+            return false;
+        }
+    }
+    true
+}
+
+fn ends(s: str, end: str) -> bool {
+    len(s) >= len(end) && s[len(s) - len(end)..] == end
+}
+
+/// The place of an error with its end. The backend's text only has the start.
+fn whole(all: list[facts.Refusal], label: str, t: Told) -> m.Loc {
+    for r in all {
+        if r.label == label && r.loc.line == t.line && r.loc.col == t.col && r.why == t.why {
+            return r.loc;
+        }
+    }
+    m.Loc(line: t.line, col: t.col, end_line: t.line, end_col: t.col + 1)
+}
+
+/// A place in the program that calls the library function `name`.
+struct Caller { label: str; loc: m.Loc; name: str; }
+
+/// The first call in the program that leads to the library's function around `at`. The user
+/// knows that call, and not the lines of the library.
+fn caller(app: m.Module, nodes: list[graph.Node], used: graph.Graph, at: m.Loc) -> Option[Caller] {
+    let mut inside = -1;
+    for i in 0..len(app.funcs) {
+        let f = app.funcs[i];
+        if f.label == "std" && f.loc.line <= at.line && at.line <= f.loc.end_line {
+            inside = i;
+        }
+    }
+    if inside < 0 {
+        return Option.None;
+    }
+    for i in 0..len(app.funcs) {
+        let f = app.funcs[i];
+        if f.label != "std" && graph.reaches(used, i) {
+            for c in nodes[i].calls {
+                let to = app.funcs[c.to];
+                if to.label == "std" && graph.reaches(graph.graph(nodes, c.to), inside) {
+                    return Option.Some(v: Caller(label: f.label, loc: f.body.ops[c.op].loc, name: last(to.name)));
+                }
+            }
+        }
+    }
+    Option.None
+}
+
+/// `get_or` of `std.get_or`.
+fn last(name: str) -> str {
+    let mut from = len(name);
+    while from > 0 && name[from - 1] != 46 {
+        from = from - 1;
+    }
+    name[from..]
+}

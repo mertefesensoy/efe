@@ -1,0 +1,48 @@
+// Writes a Windows program from an object in its text form:
+//
+//     efe run compiler/pe_check.efe -- app.obj.txt app.exe
+//
+// The first error stops it with exit status 4 and one line on stderr, and `app.exe`
+// stays as it was. The same object gives the same bytes on every system.
+
+import object;
+import pe.read as reader;
+import pe.write as writer;
+
+/// Where a program starts, and its stack: 64 MiB reserved, one page committed.
+fn target() -> object.Target {
+    object.Target(entry: "_start", stack_reserve: 64 * 1024 * 1024, stack_commit: 4096)
+}
+
+fn main(args: list[str]) -> Result[i64, str] {
+    if len(args) != 2 {
+        return Result.Err(e: "usage: efe run compiler/pe_check.efe -- <object.txt> <program.exe>");
+    }
+    let src = match read_text(args[0]) {
+        Result.Ok(v: text) => text,
+        Result.Err(e) => { return Result.Err(e: failed(e)); }
+    };
+    let o = match reader.read(src) {
+        Result.Ok(v: o) => o,
+        Result.Err(e) => { return Result.Err(e: f"{args[0]}:{e.line}:{e.col}: {e.why}"); }
+    };
+    let program = match writer.write(o, target()) {
+        Result.Ok(v: b) => b,
+        Result.Err(e) => {
+            let from = if e.line > 0 { f" (line {e.line} of the assembly text)" } else { "" };
+            return Result.Err(e: f"{args[0]}: {e.why}{from}");
+        }
+    };
+    match write_bytes(args[1], program) {
+        Result.Ok(..) => Result.Ok(v: 0),
+        Result.Err(e) => Result.Err(e: failed(e)),
+    }
+}
+
+fn failed(e: FileIoError) -> str {
+    match e {
+        FileIoError.Read(path, message, ..) => f"{path}: {message}",
+        FileIoError.Write(path, message, ..) => f"{path}: {message}",
+        FileIoError.InvalidUtf8(path, offset) => f"{path}: byte {offset} isn't valid UTF-8",
+    }
+}

@@ -661,16 +661,20 @@ pub(crate) fn mentions_param(ty: &Ty) -> bool {
 
 /// The strongly connected component of each of `nodes` in the graph
 /// `edges` (Kosaraju's two passes, with explicit stacks): two nodes share a
-/// number exactly when each reaches the other. Linear in nodes and edges.
-fn components(nodes: &[DefId], edges: &HashMap<DefId, Vec<DefId>>) -> HashMap<DefId, usize> {
+/// number exactly when each reaches the other, and an edge to another component
+/// leads to a higher number. Linear in nodes and edges.
+pub(crate) fn components<N: Copy + Eq + std::hash::Hash>(
+    nodes: &[N],
+    edges: &HashMap<N, Vec<N>>,
+) -> HashMap<N, usize> {
     // Pass one: the order in which depth-first searches finish.
-    let mut done: std::collections::HashSet<DefId> = std::collections::HashSet::new();
-    let mut order: Vec<DefId> = Vec::with_capacity(nodes.len());
+    let mut done: std::collections::HashSet<N> = std::collections::HashSet::new();
+    let mut order: Vec<N> = Vec::with_capacity(nodes.len());
     for &start in nodes {
         if !done.insert(start) {
             continue;
         }
-        let mut stack: Vec<(DefId, usize)> = vec![(start, 0)];
+        let mut stack: Vec<(N, usize)> = vec![(start, 0)];
         while let Some((n, i)) = stack.pop() {
             match edges.get(&n).and_then(|e| e.get(i)) {
                 Some(&next) => {
@@ -684,13 +688,13 @@ fn components(nodes: &[DefId], edges: &HashMap<DefId, Vec<DefId>>) -> HashMap<De
         }
     }
     // Pass two: on the reversed graph, latest finished first.
-    let mut reverse: HashMap<DefId, Vec<DefId>> = HashMap::new();
+    let mut reverse: HashMap<N, Vec<N>> = HashMap::new();
     for (&from, outs) in edges {
         for &to in outs {
             reverse.entry(to).or_default().push(from);
         }
     }
-    let mut comp: HashMap<DefId, usize> = HashMap::new();
+    let mut comp: HashMap<N, usize> = HashMap::new();
     let mut next_id = 0;
     for &start in order.iter().rev() {
         if comp.contains_key(&start) {

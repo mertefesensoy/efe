@@ -1,0 +1,96 @@
+// Every way to go through a function, and values that aren't numbers.
+
+/// Both arms return, so nothing comes behind the `if`.
+fn both(a: i64) -> i64 {
+    if a > 1 { return 1; } else { return 2; }
+}
+
+/// One arm returns, and the other one has the value.
+fn one(a: i64) -> i64 {
+    let x = if a > 1 { return 1; } else { 7_i64 };
+    x + 1
+}
+
+/// Inside another `if`, which has a value.
+fn inside(a: i64) -> i64 {
+    if a > 1 {
+        if a > 2 { return 5; } else { return 6; }
+    } else {
+        3
+    }
+}
+
+/// At the end of a loop.
+fn at_the_end(a: i64) -> i64 {
+    let mut i = a;
+    while i > 0 {
+        i = i - 1;
+        if i == 3 { return 33; } else { return 44; }
+    }
+    i
+}
+
+/// In the condition of a loop.
+fn in_a_condition(a: i64) -> i64 {
+    while if a > 0 { return 1; } else { return 2; } {
+        print("never");
+    }
+    5
+}
+
+/// Code behind it is left out.
+fn behind(a: i64) -> i64 {
+    if a > 1 { return 1; } else { return 2; }
+    print("never");
+    3
+}
+
+/// A loop in a loop, and a condition with two parts.
+fn loops(n: u64) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n && sum < 1000 {
+        let mut j: u8 = 0;
+        while j < 3 {
+            sum = sum + i * u64(j);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    sum
+}
+
+/// A text as a parameter, a variable, a result, and the value of an `if`.
+fn text(s: str, long: bool) -> str {
+    let mut t = if long { "a longer text" } else { s };
+    if t_is_wanted(!long) {
+        t = s;
+    }
+    t
+}
+
+fn t_is_wanted(b: bool) -> bool {
+    b && true || false
+}
+
+/// A variable of each type.
+fn variables(a: u8, b: bool) -> u8 {
+    let mut x = a;
+    let mut y = b;
+    x = x + 1;
+    y = !y;
+    if y { x } else { a }
+}
+
+fn nothing() { }
+
+pub fn show() {
+    print(both(1), both(2), one(1), one(2), inside(1), inside(2), inside(3));
+    print(at_the_end(0), at_the_end(3), at_the_end(4), in_a_condition(0), in_a_condition(1), behind(1), behind(2));
+    print(loops(0), loops(5), loops(1000));
+    print(text("short", true), text("short", false), text("", false));
+    print(variables(7, true), variables(7, false));
+    let n = nothing();
+    print();
+    print(n, n: n, yes: true, no: false, t: text("a \"text\"\t\0é漢🙂", false));
+}

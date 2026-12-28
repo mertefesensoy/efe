@@ -1,0 +1,61 @@
+// The base relocations: the places of the program's absolute addresses. They are right
+// only where the program asks to be loaded, and Windows loads it elsewhere. It then adds
+// the difference to each field that this table names.
+//
+// The table is a list of blocks, one for each page in which a field starts:
+//
+// | Part | Contents |
+// |---|---|
+// | Head | The page's address and the block's size, 4 bytes each |
+// | Fields | 2 bytes each: the kind, 10 for an address of 8 bytes, in the top 4 bits, and the field's place in the page |
+// | Filler | 2 bytes of 0 after an odd number of fields, since a block's size is a multiple of 4 |
+
+import pe.buffer;
+
+/// Windows applies the table page by page, whatever a section's alignment is.
+let PAGE = 4096;
+
+/// A page with fields: the first one's index in `places`, and how many there are.
+pub struct Block { page: i64; first: i64; count: i64; }
+
+/// The blocks for fields at `places`, which are RVAs in ascending order.
+pub fn plan(places: list[i64]) -> list[Block] {
+    let mut blocks: list[Block] = [];
+    let mut first = 0;
+    for i in 0..len(places) {
+        let page = places[i] / PAGE;
+        if i + 1 == len(places) || places[i + 1] / PAGE != page {
+            blocks = push(blocks, Block(page: page * PAGE, first: first, count: i + 1 - first));
+            first = i + 1;
+        }
+    }
+    blocks
+}
+
+fn size_of(b: Block) -> i64 {
+    8 + 2 * (b.count + b.count % 2)
+}
+
+/// The size of the whole table.
+pub fn size(blocks: list[Block]) -> i64 {
+    let mut n = 0;
+    for b in blocks {
+        n = n + size_of(b);
+    }
+    n
+}
+
+/// `b` with the table at `at`. The bytes there are 0 before.
+pub fn fill(b0: tensor[u8; _], at0: i64, blocks: list[Block], places: list[i64]) -> tensor[u8; _] {
+    let mut b = b0;
+    let mut at = at0;
+    for block in blocks {
+        b = buffer.put(b, at, 4, block.page);
+        b = buffer.put(b, at + 4, 4, size_of(block));
+        for i in 0..block.count {
+            b = buffer.put(b, at + 8 + 2 * i, 2, 0xA000 | (places[block.first + i] - block.page));
+        }
+        at = at + size_of(block);
+    }
+    b
+}

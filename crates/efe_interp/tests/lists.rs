@@ -84,6 +84,38 @@ fn lists_compare_by_items() {
     assert_eq!(run(src), "true false false\n");
 }
 
+/// How the interpreter stores a list never shows: `==` with a list of tensors
+/// names what the program compared, whatever the items' type and on either
+/// side. A `list[i64]`, stored as plain integers, used to name `i64` instead.
+#[test]
+fn an_error_of_equality_names_what_was_compared() {
+    let shapes = [
+        ("X", "`list`: the field of `` ``"),
+        ("P(l: X, k: 1)", "`P`: its field `l`"),
+        ("E.L(l: X)", "`E`: the field of `E.L` `l`"),
+        ("two(X, X)", "`list`: the field of `` ``"),
+        ("[\"k\": X]", "`map`: the field of `` ``"),
+    ];
+    for ty in ["i64", "i32", "u8", "u64", "bool", "f32"] {
+        for (shape, named) in shapes {
+            for op in ["==", "!="] {
+                let numbers = shape.replace('X', "xs");
+                let tensors = shape.replace('X', "two(ones(2), ones(2))");
+                for (l, r) in [(&numbers, &tensors), (&tensors, &numbers)] {
+                    let one = if ty == "bool" { "true" } else { "1" };
+                    let src = format!(
+                        "struct P[type T] {{ l: list[T]; k: i64; }}\nenum E[type T] {{ L(l: list[T]), N }}\nfn u(x) -> _ {{ x }}\nfn two(a, b) -> _ {{ push(push([], a), b) }}\nfn main() {{\n    let xs: list[{ty}] = [{one}, {one}];\n    print(u({l}) {op} u({r}));\n}}\n"
+                    );
+                    let e = outcome(&src, &Options::default()).expect_err(&src);
+                    let want =
+                        format!("runtime error: `==` doesn't apply to {named} is a tensor\n");
+                    assert!(e.starts_with(&want), "{src}\n{e}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_loop_walks_the_list_as_it_was_when_it_started() {
     // Decision 168's acceptance: pushing onto the list a loop walks stops

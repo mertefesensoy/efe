@@ -1,0 +1,48 @@
+import raw;
+
+/// A block of at least `n` bytes, from the free list of its size or fresh.
+pub fn alloc(n: u64) -> u64 {
+    if n > 512 { return raw.virtual_alloc(n); }
+    let class = (n + 15) >> 4;
+    let slot = raw.state() + class * 8;
+    let head = raw.load64(slot);
+    if head != 0 {
+        raw.store64(slot, raw.load64(raw.plain(head)));
+        return head;
+    }
+    raw.virtual_alloc(class << 4)
+}
+
+pub fn free(at: u64, n: u64) {
+    let slot = raw.state() + ((n + 15) >> 4) * 8;
+    raw.store64(raw.plain(at), raw.load64(slot));
+    raw.store64(slot, at);
+}
+
+/// FNV-1a over `n` bytes at `at`.
+pub fn fnv(h0: u64, at: u64, n: u64) -> u64 {
+    let mut h = h0;
+    let mut i: u64 = 0;
+    while i < n {
+        h = wrapping_mul(h ^ u64(raw.load8(at + i)), 0x100000001b3);
+        i = i + 1;
+    }
+    h
+}
+/// The hash of a `str`, whose bytes start at 16, and the start of an output buffer and of a new map block.
+pub fn hash_str(s: u64) -> u64 { fnv(0xcbf29ce484222325, s + 16, raw.load64(s + 8)) }
+pub fn put_out(buffer: u64, used: u64, s: u64) { raw.copy(raw.plain(buffer) + used, s + 16, raw.load64(s + 8)); }
+/// A new object with a count of 1.
+pub fn new(n: u64, tag: u64, node: u64) -> u64 { let at = alloc(n); raw.fresh(at, tag, node); at }
+/// The same, with a block from the free list or a new one: a `let mut`, since the net follows a `let` to its `if`.
+pub fn reused(n: u64, tag: u64, node: u64) -> u64 {
+    let head = raw.load64(raw.state() + 8);
+    let mut p = head;
+    if head == 0 { p = raw.virtual_alloc(n); }
+    raw.fresh(p, tag, node);
+    p
+}
+/// The next `n` bytes of a chunk.
+pub fn cut(chunk: u64, used: u64, tag: u64, node: u64) -> u64 { let mut p = chunk + used; raw.fresh(p, tag, node); p }
+fn next(chunk: u64, used: u64) -> u64 { chunk + used }
+pub fn cut2(chunk: u64, used: u64, tag: u64, node: u64) -> u64 { let p = next(chunk, used); raw.fresh(p, tag, node); p }

@@ -1,0 +1,5 @@
+efe-ir 1
+
+fn @geo.() @geo:1:1..1:9 {
+  return @geo:1:1..1:9
+}

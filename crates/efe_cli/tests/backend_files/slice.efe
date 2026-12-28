@@ -1,0 +1,10 @@
+fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+fn which() -> i64 { 0 }
+
+fn main() {
+    print("sum:", add(2, 3));
+    if which() == 1 { print("last", x: add(9223372036854775807, 1)); }
+}

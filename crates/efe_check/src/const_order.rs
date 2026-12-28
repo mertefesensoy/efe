@@ -11,14 +11,19 @@
 //! call leads to the method that the receiver's type
 //! says. Where the type is unknown it leads to every method of that name whose layer
 //! something needed by a constant builds: before `main` no other layer exists.
+//!
+//! The order the constants are *typed* in is another one, found first and from less:
+//! see [`Checker::typing_order`].
 
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use efe_parser::{File, ItemKind, MemberKind, Span};
+use efe_parser::{ConstDecl, File, FnDecl, ItemKind, MemberKind, Span};
 use efe_resolve::{DefId, Role};
 
-use crate::checker::Checker;
+use crate::checker::{Checker, members_in};
 use crate::error::CheckErrorKind;
+use crate::generics::components;
 
 /// What a method call may run.
 #[derive(Debug, Clone, Copy)]
@@ -207,7 +212,194 @@ impl Graph {
     }
 }
 
+/// What the span holding `at` stands for, in a list that is in order and disjoint.
+fn within<T: Copy>(list: &[(Span, T)], at: Span) -> Option<T> {
+    let i = list.partition_point(|(s, _)| s.start <= at.start);
+    let (s, of) = list.get(i.checked_sub(1)?)?;
+    (at.end <= s.end).then_some(*of)
+}
+
+/// What the types of a file name, for [`Checker::typing_order`].
+#[derive(Default)]
+struct Named<'a> {
+    /// What each item and method names: a constant in all of it, anything else only
+    /// in its types, so not in a body or an initializer.
+    by: HashMap<DefId, Vec<DefId>>,
+    /// The methods of each name, of any layer.
+    methods: HashMap<&'a str, Vec<DefId>>,
+}
+
+/// Puts constants in order, each after all in `needs`. Each also comes after those in
+/// `wants`, unless both are in a circle of needs and wants: only then, the first in source
+/// order goes first.
+/// Also returns those that need themselves, or one that does: they have no place.
+fn placed(needs: &[Vec<usize>], wants: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>) {
+    let count = needs.len();
+    let mut open: Vec<(usize, usize)> = (needs.iter().zip(wants))
+        .map(|(n, w)| (n.len(), w.len()))
+        .collect();
+    let mut users: Vec<Vec<(usize, bool)>> = vec![Vec::new(); count];
+    for i in 0..count {
+        for &j in &needs[i] {
+            users[j].push((i, true));
+        }
+        for &j in &wants[i] {
+            users[j].push((i, false));
+        }
+    }
+    // The circles. What one leads to outside itself has a higher number, so the constant
+    // to take when only wants are left is one with the highest: all that its circle wants
+    // from others is there. One that merely waits behind a circle has a lower number.
+    let circle: HashMap<usize, usize> = if wants.iter().all(Vec::is_empty) {
+        HashMap::new()
+    } else {
+        let all: Vec<usize> = (0..count).collect();
+        let edges = (all.iter())
+            .map(|&i| (i, [&needs[i][..], &wants[i][..]].concat()))
+            .collect();
+        components(&all, &edges)
+    };
+    let turn = |i: usize| (Reverse(circle.get(&i).copied()), i);
+    // Those that wait for nothing, the next one last; and those that only want some.
+    let mut ready: Vec<usize> = (0..count).rev().filter(|&i| open[i] == (0, 0)).collect();
+    let mut able: BTreeSet<_> = (0..count)
+        .filter(|&i| open[i].0 == 0 && open[i].1 > 0)
+        .map(turn)
+        .collect();
+    let mut done = vec![false; count];
+    let mut order = Vec::with_capacity(count);
+    while let Some(i) = ready.pop().or_else(|| Some(able.pop_first()?.1)) {
+        done[i] = true;
+        order.push(i);
+        for &(u, needed) in &users[i] {
+            if needed {
+                open[u].0 -= 1;
+            } else {
+                open[u].1 -= 1;
+            }
+            if done[u] || open[u].0 > 0 {
+                continue;
+            }
+            if open[u].1 > 0 {
+                able.insert(turn(u));
+            } else {
+                able.remove(&turn(u));
+                ready.push(u);
+            }
+        }
+    }
+    let cyclic = (0..count).filter(|&i| !done[i]).collect();
+    (order, cyclic)
+}
+
 impl<'a> Checker<'a, '_> {
+    /// The order to type the constants in, as indices into `consts`, and those on a
+    /// cycle or waiting on one. Independent of where the file declares them.
+    ///
+    /// Typing a constant needs the type of each constant that its declaration names. It
+    /// also needs the value of each size in the types it meets: in `f([1.0, 2.0])` with
+    /// `fn f(x: tensor[f32; K])`, whether 2 is `K`. So it needs the constants in the
+    /// signature of a function that it names, in the fields of a struct, an enum or a
+    /// layer, and in the types that those name in turn. Bodies and initializers don't
+    /// matter here, though they do for the order in which constants are computed
+    /// ([`Checker::order_constants`]). Each such need is an edge there too, so a cycle
+    /// here is always reported there.
+    ///
+    /// Which method `x.m(…)` calls isn't known yet. The signatures of all methods of that
+    /// name count, but only as a wish, since the call may need none of them.
+    pub(crate) fn typing_order(
+        &self,
+        file: &File<'a>,
+        consts: &[(DefId, &ConstDecl<'a>)],
+    ) -> (Vec<usize>, Vec<usize>) {
+        let index: HashMap<DefId, usize> = (consts.iter().enumerate())
+            .map(|(i, &(def, _))| (def, i))
+            .collect();
+        let named = self.named_in_types(file);
+        let (mut needs, mut wants) = (Vec::new(), Vec::new());
+        for (i, (def, decl)) in consts.iter().enumerate() {
+            let mut met: HashSet<DefId> = HashSet::new();
+            // What the types in `work` lead to, down to the constants.
+            let mut reach = |mut work: Vec<DefId>| {
+                let mut found = Vec::new();
+                while let Some(d) = work.pop() {
+                    if !met.insert(d) {
+                        continue;
+                    }
+                    match index.get(&d) {
+                        Some(&c) => found.push(c),
+                        None => work.extend(named.by.get(&d).into_iter().flatten()),
+                    }
+                }
+                found
+            };
+            needs.push(reach(named.by.get(def).cloned().unwrap_or_default()));
+            let mut members = Vec::new();
+            if !named.methods.is_empty() {
+                members_in(&decl.value, &mut members);
+            }
+            let called = (members.iter().filter_map(|m| named.methods.get(m)))
+                .flatten()
+                .copied()
+                .collect();
+            let mut wanted = reach(called);
+            wanted.retain(|&c| c != i);
+            wants.push(wanted);
+        }
+        placed(&needs, &wants)
+    }
+
+    fn named_in_types(&self, file: &File<'a>) -> Named<'a> {
+        let mut named = Named::default();
+        // The items, the methods inside them, and the code inside both, which has no
+        // part in a type.
+        let mut items: Vec<(Span, DefId)> = Vec::new();
+        let mut methods: Vec<(Span, DefId)> = Vec::new();
+        let mut code: Vec<(Span, ())> = Vec::new();
+        let body = |d: &FnDecl<'a>| d.body.as_ref().map(|b| (b.span, ()));
+        for item in &file.items {
+            let name = match &item.kind {
+                ItemKind::Fn(d) => {
+                    code.extend(body(d));
+                    d.name
+                }
+                ItemKind::Const(d) => d.name,
+                ItemKind::Struct(d) => d.name,
+                ItemKind::Enum(d) => d.name,
+                ItemKind::Layer(d) => {
+                    for member in &d.members {
+                        match &member.kind {
+                            MemberKind::Fn(m) => {
+                                code.extend(body(m));
+                                if let Some(def) = self.def_of(m.name) {
+                                    methods.push((member.span, def));
+                                    named.methods.entry(m.name.name).or_default().push(def);
+                                }
+                            }
+                            MemberKind::Param { init, .. } | MemberKind::Buffer { init, .. } => {
+                                code.extend(init.iter().map(|e| (e.span, ())));
+                            }
+                        }
+                    }
+                    d.name
+                }
+                ItemKind::Error => continue,
+            };
+            if let Some(def) = self.def_of(name) {
+                items.push((item.span, def));
+            }
+        }
+        for u in &self.res.uses {
+            if u.role == Role::Member || within(&code, u.span).is_some() {
+                continue;
+            }
+            if let Some(by) = within(&methods, u.span).or_else(|| within(&items, u.span)) {
+                named.by.entry(by).or_default().push(u.def);
+            }
+        }
+        named
+    }
+
     /// Every constant in the order it is computed. Reports each cycle once.
     /// Runs when every body is checked, since only a receiver's type says which
     /// method a call runs.
@@ -355,11 +547,6 @@ impl<'a> Checker<'a, '_> {
                 graph.nodes[n].to.extend(made.get(&inner));
             }
         }
-        let within = |list: &[(Span, usize)], at: Span| {
-            let i = list.partition_point(|(s, _)| s.start <= at.start);
-            let (s, n) = list.get(i.checked_sub(1)?)?;
-            (at.end <= s.end).then_some(*n)
-        };
         let owner = |at: Span| within(&parts, at).or_else(|| within(&items, at));
         for u in &self.res.uses {
             let target = match u.role {

@@ -1,0 +1,67 @@
+// Reads one file of `efe-ir 1`, checks it, and prints it again:
+//
+//     efe run compiler/ir_check.efe -- app.ir
+//
+// The text is written from the tables that the reader filled, and it is the
+// file's own, byte for byte. The first error stops it, with exit status 4 and,
+// on stderr, the place in the file and in the program that the line comes from.
+
+import ir.check as rules;
+import ir.parse;
+import ir.print as printer;
+import ir.source;
+
+fn main(args: list[str]) -> Result[i64, str] {
+    if len(args) != 1 {
+        return Result.Err(e: "usage: efe run compiler/ir_check.efe -- <file.ir>");
+    }
+    let path = args[0];
+    match read_text(path) {
+        Result.Ok(v: src) => check_text(path, src),
+        Result.Err(e) => Result.Err(e: unreadable(path, e)),
+    }
+}
+
+fn check_text(path: str, src: str) -> Result[i64, str] {
+    let read = parse.parse(src);
+    if read.error != "" {
+        return Result.Err(e: place(path, src, read.at, read.error));
+    }
+    let broken = rules.check(read.module);
+    if broken.why != "" {
+        let from = if broken.place == "" { "" } else { f"\n  the op comes from {broken.place}" };
+        return Result.Err(e: place(path, src, broken.at, broken.why) + from);
+    }
+    let text = printer.text(read.module);
+    if text != src {
+        // Not the file's fault: a rule of the format is missing here.
+        let mut at = 0;
+        while at < len(src) && source.byte(text, at) == source.byte(src, at) {
+            at = at + 1;
+        }
+        return Result.Err(e: place(path, src, at, "bug in the reader: it accepts this file, but prints it differently from here on"));
+    }
+    // `print` ends the last line.
+    print(text[..len(text) - 1]);
+    Result.Ok(v: 0)
+}
+
+fn place(path: str, src: str, at: i64, why: str) -> str {
+    f"{path}:{source.position(src, at)} (byte {at}): {why}"
+}
+
+/// Why `path` can't be read.
+fn unreadable(path: str, e: FileIoError) -> str {
+    match e {
+        FileIoError.Read(message, ..) => f"{path}: {message}",
+        FileIoError.Write(message, ..) => f"{path}: {message}",
+        FileIoError.InvalidUtf8(offset, ..) => {
+            let utf16 = match read_bytes(path) {
+                Result.Ok(v: b) => len(b) >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)),
+                Result.Err(..) => false,
+            };
+            let what = if utf16 { "this file is UTF-16, and IR is UTF-8 without a byte-order mark" } else { "this isn't valid UTF-8" };
+            f"{path} (byte {offset}): {what}. {source.MAKE}"
+        }
+    }
+}

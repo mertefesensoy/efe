@@ -1,0 +1,87 @@
+efe-ir 1
+
+layer @Gate {
+  buffer field: tensor[f32; 4] = @Gate::init::field
+  fn go = @Gate::go
+}
+
+fn @Gate::init::field() -> tensor[f32; 4] @4:5..4:44 {
+  %0 = const 4 : {integer} @4:41..4:42
+  %1 = ones %0 : tensor[f32; 4] @4:36..4:43
+  return %1 @4:36..4:43
+}
+
+fn @Gate::go(%self: own @Gate, %x: tensor[f32; 4], %k: f32) -> tensor[f32; 4] @5:5..5:71 {
+  %0 = mul %x, %k : tensor[f32; 4] @5:64..5:69
+  return %0 @5:64..5:69
+}
+
+fn @gradual(%u: unknown, %w: unknown, %v: tensor[f32; 4]) -> tensor[f32; 4] @8:1..12:2 {
+  %0 = check %w, annotation : tensor[f32; 4] @9:5..9:31
+  %1 = field %u.?field : unknown @10:13..10:20
+  %2 = const 2.0 : {float} @10:34..10:37
+  %3 = call.method %u.go(%v, k: %2) : unknown @10:23..10:38
+  %4 = add %1, %3 : unknown @10:13..10:38
+  %5 = add %0, %v : tensor[f32; 4] @11:5..11:10
+  %6 = add %5, %4 : unknown @11:5..11:14
+  return %6 @11:5..11:14
+}
+
+fn @assigned(%u: unknown) -> i64 @16:1..20:2 {
+  local $n: i64
+  %0 = const 1 : i64 @17:17..17:18
+  local.set $n, %0 @17:5..17:19
+  %1 = check %u, annotation : i64 @18:5..18:11
+  local.set $n, %1 @18:5..18:11
+  %2 = local.get $n : i64 @19:5..19:6
+  return %2 @19:5..19:6
+}
+
+fn @joined(%c: bool, %u: unknown) -> i64 @24:1..29:2 {
+  %0 = if %c : unknown @25:13..25:38 {
+    yield %u @25:18..25:23
+  } else {
+    %1 = const 1 : i64 @25:31..25:36
+    yield %1 @25:29..25:38
+  }
+  %2 = if %c : unknown @26:18..26:39 {
+    %3 = const 2 : i64 @26:25..26:26
+    yield %3 @26:23..26:28
+  } else {
+    yield %u @26:34..26:39
+  }
+  %4 = check %2, annotation : i64 @26:5..26:40
+  %5 = check %0, annotation : i64 @27:5..27:20
+  %6 = add %5, %4 : i64 @28:5..28:10
+  return %6 @28:5..28:10
+}
+
+fn @cast[type T](%x: unknown) -> T @32:1..34:2 {
+  %0 = check %x, return : T @33:5..33:6
+  return %0 @33:5..33:6
+}
+
+fn @main() @36:1..41:2 {
+  %0 = call @Gate::init::field() : tensor[f32; 4] @37:19..37:25
+  %1 = layer.new @Gate(%0) : @Gate @37:19..37:25
+  %2 = const 4 : {integer} @37:32..37:33
+  %3 = ones %2 : tensor[{float}; 4] @37:27..37:34
+  %4 = const 4 : {integer} @37:41..37:42
+  %5 = ones %4 : tensor[f32; 4] @37:36..37:43
+  %6 = call @gradual(%1, %3, %5) : tensor[f32; 4] @37:11..37:44
+  print %6 @37:5..37:45
+  %7 = const 2 : {integer} @38:20..38:21
+  %8 = call @assigned(%7) : i64 @38:11..38:22
+  %9 = const true : bool @38:31..38:35
+  %10 = const 5 : {integer} @38:37..38:38
+  %11 = call @joined(%9, %10) : i64 @38:24..38:39
+  %12 = const false : bool @38:48..38:53
+  %13 = const 5 : {integer} @38:55..38:56
+  %14 = call @joined(%12, %13) : i64 @38:41..38:57
+  print %8, %11, %14 @38:5..38:58
+  %15 = const "text" : str @39:23..39:29
+  %16 = call @cast(%15) : unknown @39:18..39:30
+  %17 = check %16, annotation : str @39:18..39:30
+  print %17 @40:5..40:13
+  return @36:11..41:2
+}

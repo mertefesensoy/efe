@@ -160,3 +160,72 @@ fn removing_from_a_map_and_dropping_it_is_an_error() {
     let e = one_error("fn main() {\n    let m = [\"a\": 1];\n    remove(m, \"a\");\n}");
     assert_eq!(e.0, K::DroppedChange);
 }
+
+/// `remove` of a value of unknown type may be the list's or the map's (decision 312): any key
+/// fits, by position or by name. The rest is checked as before.
+#[test]
+fn remove_of_an_unknown_value_takes_any_key() {
+    let program = |body: &str| format!("fn u(x) -> _ {{ x }}\nfn main() {{\n    {body}\n}}");
+    for key in [
+        "1",
+        "1_u8",
+        "\"a\"",
+        "true",
+        "1.5",
+        "[]",
+        "[1]",
+        "[:]",
+        "0..1",
+        "Option.None",
+        "Option.Some(v: 1)",
+        "Option.Some(v: [])",
+        "u(1)",
+    ] {
+        // `has` has always taken any key of an unknown map.
+        for call in [
+            "has(u([:]), K)",
+            "remove(u([:]), K)",
+            "remove(u([:]), i: K)",
+            "remove(i: K, xs: u([:]))",
+        ] {
+            clean(&program(&format!("let r = {};", call.replace('K', key))));
+        }
+    }
+    let count = "`remove` takes 2 arguments, but 3 were given";
+    let index = "mismatched types: argument `i` of `remove` should be `i64`, but this is `str`";
+    for (body, kind, message) in [
+        // Of a value of unknown type.
+        ("let r = remove(u(1), 1, 2);", K::Arguments, count),
+        (
+            "let r = remove(u(1));",
+            K::Arguments,
+            "`remove` is missing the argument `i`",
+        ),
+        (
+            "let r = remove(u(1), k: 1);",
+            K::Arguments,
+            "`remove` has no parameter `k`",
+        ),
+        (
+            "remove(u(1), 1);",
+            K::DroppedChange,
+            "`remove` returns the changed list, and dropping it loses the change",
+        ),
+        // Of a list or a map that is known, also with items that aren't.
+        ("let r = remove(push([], 1), \"a\");", K::Mismatch, index),
+        ("let r = remove(push([], u(1)), \"a\");", K::Mismatch, index),
+        (
+            "let r = remove([u(1): u(2), 1: 2], 1, 2);",
+            K::Arguments,
+            "`remove` of a map takes the map and a key, not 3 arguments",
+        ),
+        (
+            "let r = remove([1: 2], \"a\");",
+            K::Mismatch,
+            "this map's keys are `{integer}`, not `str`",
+        ),
+    ] {
+        let e = one_error(&program(body));
+        assert_eq!((e.0, e.1.as_str()), (kind, message), "{body}");
+    }
+}

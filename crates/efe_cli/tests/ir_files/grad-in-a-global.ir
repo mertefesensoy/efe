@@ -1,0 +1,7 @@
+efe-ir 1
+
+global @a: unknown @1:1..1:9 {
+  %0 = const 1.0 : unknown @1:1..1:9
+  %1 = grad %0, wrt: %0 : unknown @1:1..1:9
+  return %1 @1:1..1:9
+}

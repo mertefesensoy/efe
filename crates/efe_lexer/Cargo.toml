@@ -4,6 +4,7 @@ description = "Lexer for .efe source files: zero-copy tokens, byte spans, error 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # No dependencies, including dev-dependencies: the crate is `std` only by design.

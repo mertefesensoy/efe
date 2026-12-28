@@ -1,0 +1,17 @@
+object 1
+section .text align 16 size 63
+  48 83 ec 38 b9 f5 ff ff ff ff 15 00 00 00 00 48
+  89 c1 48 8d 15 00 00 00 00 41 b8 0d 00 00 00 4c
+  8d 4c 24 30 48 c7 44 24 20 00 00 00 00 ff 15 00
+  00 00 00 b9 2a 00 00 00 ff 15 00 00 00 00 cc
+section .rdata align 1 size 13
+  48 65 6c 6c 6f 2c 20 45 66 65 21 0d 0a
+symbol _start .text 0 line 4
+import __imp_GetStdHandle kernel32.dll GetStdHandle line 7
+symbol str.0 .rdata 0 line 19
+import __imp_WriteFile kernel32.dll WriteFile line 13
+import __imp_ExitProcess kernel32.dll ExitProcess line 15
+reloc .text 11 rel32 __imp_GetStdHandle line 7
+reloc .text 21 rel32 str.0 line 9
+reloc .text 47 rel32 __imp_WriteFile line 13
+reloc .text 58 rel32 __imp_ExitProcess line 15

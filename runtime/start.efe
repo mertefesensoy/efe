@@ -1,0 +1,15 @@
+// How a program starts and ends. `_start`, which the backend prints, calls both functions.
+
+import output;
+import raw;
+
+/// Asks Windows for stdout. Nothing may be written before.
+pub fn begin() {
+    output.to_stdout(raw.std_handle(-11));
+}
+
+/// Writes what is still in the buffer, and ends the program with `status`.
+pub fn finish(status: u64) {
+    output.flush();
+    raw.exit(status);
+}

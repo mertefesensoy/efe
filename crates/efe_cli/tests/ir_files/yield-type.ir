@@ -1,0 +1,10 @@
+efe-ir 1
+
+fn @f(%c: bool) @1:1..9:2 {
+  %0 = if %c : i64 @2:1..2:2 {
+    yield %c @2:1..2:2
+  } else {
+    unreachable @2:1..2:2
+  }
+  return @1:1..1:9
+}

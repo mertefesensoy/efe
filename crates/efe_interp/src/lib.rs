@@ -70,6 +70,8 @@ mod misfits;
 mod moves;
 mod ops;
 mod parse;
+#[cfg(test)]
+mod put_back;
 mod rng;
 mod round;
 mod tape;

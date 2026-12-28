@@ -259,10 +259,6 @@ fn goldens_and_examples_fit_their_printed_types() {
     paths.sort();
     for path in paths {
         let name = path.file_stem().expect("a name").to_string_lossy();
-        // The lexer's frozen sample predates the grammar.
-        if name == "attention" {
-            continue;
-        }
         let mut src = std::fs::read_to_string(&path)
             .expect("read a program")
             .replace("\r\n", "\n");
@@ -530,6 +526,7 @@ fn main() {{
             "{:#?}\n{src}",
             efe_ir::verify(&module)
         );
+        common::keep_ir(&module, &src);
         let (result, found, places) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
         common::not_internal(&result, &src);
         common::note_reached(&module, &places);
@@ -693,6 +690,7 @@ fn main() {{ go({}, 1, ones({})); }}
         };
         let broken = efe_ir::verify(&module);
         assert!(broken.is_empty(), "{broken:#?}\n{src}");
+        common::keep_ir(&module, &src);
         let mut out = Vec::new();
         let (result, found, places) = run_sound(&module, &[], &mut out, &Options::default());
         common::not_internal(&result, &src);

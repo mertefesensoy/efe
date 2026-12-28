@@ -1,0 +1,111 @@
+// The import tables: which functions of which DLLs the program needs, and the slots
+// where Windows puts their addresses when it loads the program.
+//
+// They are one block of bytes at the end of `.rdata`:
+//
+// | Part | Contents |
+// |---|---|
+// | Address slots | For each DLL one slot of 8 bytes per function, then an empty one |
+// | Directory | One entry of 20 bytes per DLL, then an empty one |
+// | Lookup table | The same as the slots, which Windows overwrites and this it doesn't |
+// | Names | For each function two bytes, its name and a 0, from an even place |
+// | DLL names | Each with a 0 |
+//
+// Until the program is loaded, a slot holds the place of its function's name. DLLs are
+// in the order of their first function, and a DLL's functions in the object's order.
+// The two bytes before a name could hold a guess at its number in the DLL. They are 0,
+// because a guess would depend on one version of Windows.
+
+import object;
+import pe.buffer;
+
+/// Where everything is, counted from the first byte of the block.
+pub struct Table {
+    /// The bytes of the whole block. It starts at a multiple of 8.
+    size: i64;
+    /// The bytes of the address slots, which come first.
+    slots: i64;
+    /// The directory's place and its bytes, the empty entry included.
+    directory: i64;
+    directory_size: i64;
+    lookup: i64;
+    /// For each import, the place of its slot and that of its name's two bytes.
+    slot_of: list[i64];
+    name_of: list[i64];
+    dlls: list[Dll];
+}
+
+/// A DLL: the place of its first slot, and that of its name.
+pub struct Dll { name: str; first: i64; name_at: i64; }
+
+/// The places for `imports`, which aren't empty and break no rule of `object.broken`.
+pub fn plan(imports: list[object.Import]) -> Table {
+    // The number of each DLL, and how many functions it has.
+    let mut numbers: map[str, i64] = [:];
+    let mut names: list[str] = [];
+    let mut counts: list[i64] = [];
+    for i in imports {
+        if !has(numbers, i.dll) {
+            numbers[i.dll] = len(names);
+            names = push(names, i.dll);
+            counts = push(counts, 0);
+        }
+        let d = numbers[i.dll];
+        counts[d] = counts[d] + 1;
+    }
+
+    // `next[d]` is the place of DLL `d`'s next free slot.
+    let mut next: list[i64] = [];
+    let mut slots = 0;
+    for n in counts {
+        next = push(next, slots);
+        slots = slots + (n + 1) * 8;
+    }
+    let firsts = next;
+
+    let directory = slots;
+    let directory_size = (len(names) + 1) * 20;
+    let lookup = buffer.up(directory + directory_size, 8);
+    let mut at = lookup + slots;
+    let mut slot_of: list[i64] = [];
+    let mut name_of: list[i64] = [];
+    for i in imports {
+        let d = numbers[i.dll];
+        slot_of = push(slot_of, next[d]);
+        next[d] = next[d] + 8;
+        at = buffer.up(at, 2);
+        name_of = push(name_of, at);
+        at = at + 2 + len(i.name) + 1;
+    }
+    let mut dlls: list[Dll] = [];
+    for d in 0..len(names) {
+        dlls = push(dlls, Dll(name: names[d], first: firsts[d], name_at: at));
+        at = at + len(names[d]) + 1;
+    }
+    Table(
+        size: at, slots: slots, directory: directory, directory_size: directory_size,
+        lookup: lookup, slot_of: slot_of, name_of: name_of, dlls: dlls,
+    )
+}
+
+/// `b` with the block at `at`, which is `rva` from the program's start once loaded.
+/// The bytes there are 0 before.
+pub fn fill(b0: tensor[u8; _], at: i64, rva: i64, t: Table, imports: list[object.Import]) -> tensor[u8; _] {
+    let mut b = b0;
+    for i in 0..len(imports) {
+        let name = rva + t.name_of[i];
+        b = buffer.put(b, at + t.slot_of[i], 8, name);
+        b = buffer.put(b, at + t.lookup + t.slot_of[i], 8, name);
+        b = buffer.put_text(b, at + t.name_of[i] + 2, imports[i].name);
+    }
+    let mut entry = at + t.directory;
+    for d in t.dlls {
+        // Between the first two are a time and a chain that only old tools fill.
+        b = buffer.put(b, entry, 4, rva + t.lookup + d.first);
+        b = buffer.put(b, entry + 12, 4, rva + d.name_at);
+        b = buffer.put(b, entry + 16, 4, rva + d.first);
+        b = buffer.put_text(b, at + d.name_at, d.name);
+        entry = entry + 20;
+    }
+    b
+}

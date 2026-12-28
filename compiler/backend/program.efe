@@ -1,0 +1,414 @@
+// A whole program as one assembly text (`backend.md`, section 3).
+
+import backend.addresses;
+import backend.body;
+import backend.calls;
+import backend.cut;
+import backend.data as data;
+import backend.facts;
+import backend.graph;
+import backend.names;
+import backend.scalar;
+import ir.module as m;
+
+/// What a program is made of. Both modules are ones that `check.check` has accepted.
+/// **A module's role is the field it stands in,** and nothing else says it.
+pub struct Input {
+    program: m.Module;
+    runtime: m.Module;
+    /// The text of `runtime/raw.s`.
+    raw: str;
+    /// The program's source files.
+    files: list[data.File];
+    options: Options;
+}
+
+/// What only a test asks for. The driver gives `no_options()`.
+pub struct Options {
+    /// The least `N` of functions of the program, by name. So a test gets a large frame without
+    /// thousands of values.
+    frames: map[str, i64];
+}
+
+pub fn no_options() -> Options {
+    Options(frames: [:])
+}
+
+/// The assembly text of a program, and the most bytes of stack that it can need. The number is
+/// for the tests.
+pub struct Output { text: str; stack: i64; }
+
+/// The assembly text, or one line that says why there is none, as in
+/// `main.efe:12:5: the native backend can't compile `matmul` yet`. The same input gives
+/// the same text. It holds only functions that `_start` reaches: `_start` itself, the
+/// program's, the runtime's, and those of `raw.s`, each group in the order of its file.
+pub fn compile(i: Input) -> Result[Output, str] {
+    let main = match entry(i.program) {
+        Option.Some(v) => v,
+        Option.None => {
+            let path = data.given(i.files, names.Role.Program, "").path;
+            return Result.Err(e: f"{path}: this program has no `fn main()`");
+        }
+    };
+    let calls_of = graph.graph(graph.nodes(i.program), main);
+    let mut wanted: list[bool] = [];
+    for n in 0..len(i.program.funcs) {
+        wanted = push(wanted, graph.reaches(calls_of, n));
+    }
+    match refused(i.program, calls_of, wanted, main) {
+        Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Program, r)); }
+        Option.None => {}
+    }
+    let parts = cut.cut(i.raw);
+    if parts.error != "" {
+        return Result.Err(e: parts.error);
+    }
+    let lost = calls.missing(i.runtime);
+    if lost != "" {
+        let path = data.given(i.files, names.Role.Runtime, m.module_part(lost)).path;
+        return Result.Err(e: f"{path}: the function `{lost}` is missing");
+    }
+    let types = facts.type_texts(i.runtime);
+    match calls.mismatch(i.runtime, types) {
+        Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Runtime, r)); }
+        Option.None => {}
+    }
+    let unsafe = addresses.refusals(i.runtime, addresses.files(), calls.entries());
+    if len(unsafe) > 0 {
+        return Result.Err(e: shown(i.files, names.Role.Runtime, unsafe[0]));
+    }
+
+    let mut out = start(body.start(i.files));
+    out.counted = graph.counts_calls(calls_of);
+    out = functions(out, i.program, names.Role.Program, wanted, i.options);
+    if out.problem != "" {
+        return Result.Err(e: out.problem);
+    }
+    let used = needed(i.runtime, parts, keys(out.calls));
+    if used.missing != "" {
+        return Result.Err(e: used.missing);
+    }
+    match refused_runtime(i.runtime, types, used.wanted) {
+        Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Runtime, r)); }
+        Option.None => {}
+    }
+    out = functions(out, i.runtime, names.Role.Runtime, used.wanted, no_options());
+    if out.problem != "" {
+        return Result.Err(e: out.problem);
+    }
+    for f in parts.functions {
+        if has(used.raw, f.name) {
+            out = body.add(out, f.name, f.frame, f.text);
+        }
+    }
+
+    let deepest = runtime_stack(i.runtime, parts, out.frames);
+    if deepest < 0 {
+        return Result.Err(e: "runtime/raw.s: a call leads back to its own function");
+    }
+    let frames = program_frames(i.program, out.frames);
+    let rest = out.frames["_start"] + 16 + deepest;
+    match refused_stack(i.program, calls_of, frames, rest) {
+        Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Program, r)); }
+        Option.None => {}
+    }
+    let text = ".intel_syntax noprefix\n.text\n" + out.text + unwinding(out.functions)
+        + "\n.section .rdata,\"dr\"\n" + data.tables(out.data) + "\n" + parts.rest;
+    Result.Ok(v: Output(text: text, stack: stack_need(calls_of, frames, rest)))
+}
+
+/// `_start` (section 12). It is the only function that isn't called.
+fn start(out0: body.Out) -> body.Out {
+    let mut out = out0;
+    out.calls["rt.start.begin"] = true;
+    out.calls["rt.start.finish"] = true;
+    body.add(
+        out, "_start", 16,
+        "  push rbp\n  mov rbp, rsp\n  sub rsp, 16\n  mov dword ptr [rbp - 4], 0\n"
+            + "  mov qword ptr [rip + rt.raw.top], rbp\n  mov dword ptr [rip + rt.raw.calls], -1\n"
+            + "  call rt.start.begin\n  call fn.main\n  mov qword ptr [rsp], 0\n  call rt.start.finish\n  int3\n",
+    )
+}
+
+/// Adds the functions of `module` that are in `wanted`. If one can't be compiled,
+/// `problem` says why, with its place.
+fn functions(out0: body.Out, module: m.Module, role: names.Role, wanted: list[bool], options: Options) -> body.Out {
+    let mut out = out0;
+    for n in 0..len(module.funcs) {
+        if wanted[n] {
+            let f = module.funcs[n];
+            out = body.function(out, module, role, f, get_or(options.frames, f.name, 0));
+            if out.problem != "" {
+                out.problem = shown(out.data.given, role, facts.Refusal(label: f.label, loc: f.loc, why: out.problem));
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// The unwind tables (section 7): an entry for each function, from its label to its end.
+/// All functions share one record, since all have the same prologue.
+fn unwinding(functions: list[str]) -> str {
+    let mut out = "\n.section .pdata,\"dr\"\n.p2align 2\npdata.0:\n";
+    for n in 0..len(functions) {
+        out = out + f"  .rva {functions[n]}\n  .rva end.{n}\n  .rva unwind.0\n";
+    }
+    out + "\n.section .xdata,\"dr\"\n.p2align 2\nunwind.0:\n  .byte 0x01, 0x04, 0x02, 0x05, 0x04, 0x03, 0x01, 0x50\n"
+}
+
+// ----- What a program needs of the runtime -----
+
+/// Which functions of the runtime are reached, by their number, and which of `raw.s`, by
+/// their name. `missing` says which function isn't there, or is "".
+struct Needed { wanted: list[bool]; raw: map[str, bool]; missing: str; }
+
+/// Follows the calls from the names in `first`. A function with a check calls
+/// `rt.fail.internal` too, which no op of the IR shows.
+fn needed(runtime: m.Module, parts: cut.Cut, first: list[str]) -> Needed {
+    let mut out = Needed(wanted: [], raw: [:], missing: "");
+    let mut numbers: map[str, i64] = [:];
+    for n in 0..len(runtime.funcs) {
+        out.wanted = push(out.wanted, false);
+        numbers[names.function(names.Role.Runtime, runtime.funcs[n].name)] = n;
+    }
+    let mut cuts: map[str, i64] = [:];
+    for n in 0..len(parts.functions) {
+        cuts[parts.functions[n].name] = n;
+    }
+    // Each of the stubs has to be there, also one that this program doesn't reach.
+    for name in calls.stubs() {
+        if !has(cuts, name) {
+            out.missing = f"runtime/raw.s: the function `{name}` is missing";
+            return out;
+        }
+    }
+    let mut waiting: list[str] = [];
+    for name in first {
+        if len(name) > 3 && name[..3] == "rt." {
+            waiting = push(waiting, name);
+        }
+    }
+    while len(waiting) > 0 {
+        let name = last(waiting);
+        waiting = pop(waiting);
+        match get(cuts, name) {
+            Option.Some(v: n) => {
+                if !has(out.raw, name) {
+                    out.raw[name] = true;
+                    for c in parts.functions[n].calls {
+                        waiting = push(waiting, c);
+                    }
+                }
+            }
+            Option.None => {
+                let n = get_or(numbers, name, -1);
+                if n < 0 {
+                    out.missing = f"the runtime's function `{name}` is missing";
+                    return out;
+                }
+                if !out.wanted[n] {
+                    out.wanted[n] = true;
+                    for c in runtime_calls(runtime, runtime.funcs[n].body) {
+                        waiting = push(waiting, c);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The names of the functions that the code of `b` calls, with those of `raw.s`.
+fn runtime_calls(runtime: m.Module, b: m.Body) -> list[str] {
+    let mut out: list[str] = [];
+    for op in b.ops {
+        if scalar.can_fail(runtime, b, op) {
+            out = push(out, calls.INTERNAL);
+        }
+        match op.kind {
+            m.Kind.Call(func, ..) => {
+                let name = runtime.funcs[func.n].name;
+                if !calls.is_raw(names.Role.Runtime, name) {
+                    out = push(out, names.function(names.Role.Runtime, name));
+                } else {
+                    match calls.replacement(name) {
+                        calls.Raw.Call(name: stub) => { out = push(out, stub); }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The first reason not to compile the runtime. Its calls aren't counted while a program
+/// runs, so there may be no cycle of them. That a failed check calls `rt.fail.internal` is
+/// no op, so this leaves it out: a flag ends that cycle (section 9).
+fn refused_runtime(runtime: m.Module, types: list[str], wanted: list[bool]) -> Option[facts.Refusal] {
+    let missing = facts.uncovered(runtime, types, names.Role.Runtime, wanted);
+    if len(missing) > 0 {
+        return Option.Some(v: missing[0]);
+    }
+    // One more function that calls all that are wanted, so that one graph has them all.
+    let nodes = graph.nodes(runtime);
+    let mut every: list[graph.Call] = [];
+    for n in 0..len(nodes) {
+        if wanted[n] {
+            every = push(every, graph.Call(to: n, depth: 0, op: 0));
+        }
+    }
+    let from = graph.graph(push(nodes, graph.Node(calls: every, deepest: 0, at: 0)), len(nodes));
+    for n in 0..len(nodes) {
+        if wanted[n] {
+            for c in nodes[n].calls {
+                if graph.stays(from, n, c.to) {
+                    return Option.Some(v: at(runtime, n, c.op, "a call in the runtime leads back to its own function"));
+                }
+            }
+        }
+    }
+    Option.None
+}
+
+// ----- The stack -----
+
+/// What the executable reserves, and what of it is left to Windows (section 8).
+let RESERVED = 67108864;
+let WINDOWS = 1048576;
+
+/// The most bytes of stack that a program can need. `frames` has the bytes of the frame of each
+/// of its functions, with the pushed `rbp` and the return address. `rest` is what `_start` and
+/// the runtime need.
+fn stack_need(calls: graph.Graph, frames: list[i64], rest: i64) -> i64 {
+    frames[calls.first] + graph.stack(calls, frames) + rest + WINDOWS
+}
+
+/// The first reason not to compile a program because of its stack.
+pub fn refused_stack(program: m.Module, calls: graph.Graph, frames: list[i64], rest: i64) -> Option[facts.Refusal] {
+    let need = stack_need(calls, frames, rest);
+    if need <= RESERVED {
+        return Option.None;
+    }
+    let mut largest = calls.first;
+    for n in 0..len(frames) {
+        if graph.reaches(calls, n) && frames[n] > frames[largest] {
+            largest = n;
+        }
+    }
+    let f = program.funcs[largest];
+    let why = f"this program could need {(need + 1048575) / 1048576} MiB of stack, and a native program has 64 MiB: "
+        + f"a call of `{f.name}` takes {frames[largest]} bytes";
+    Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why))
+}
+
+/// The bytes of the frame of each function of the program, or 0 if nothing calls it.
+fn program_frames(program: m.Module, frames: map[str, i64]) -> list[i64] {
+    let mut out: list[i64] = [];
+    for f in program.funcs {
+        out = push(out, match get(frames, names.function(names.Role.Program, f.name)) {
+            Option.Some(v: n) => n + 16,
+            Option.None => 0,
+        });
+    }
+    out
+}
+
+/// The most bytes that calls in the runtime can need, or -1 if one leads back to its own
+/// function. That is the heaviest path without the calls of `rt.fail.internal`, and twice the
+/// heaviest one that starts with it: once for its report, and once for a check that fails
+/// meanwhile.
+fn runtime_stack(runtime: m.Module, parts: cut.Cut, frames: map[str, i64]) -> i64 {
+    // The names of what each function calls. Number 0 stands for the program, which calls all.
+    let mut all: list[str] = [""];
+    let mut called: list[list[str]] = [[]];
+    for f in runtime.funcs {
+        let name = names.function(names.Role.Runtime, f.name);
+        // `raw.efe` also declares what `raw.s` has. Those come from `parts`.
+        if has(frames, name) && !calls.is_raw(names.Role.Runtime, f.name) {
+            all = push(all, name);
+            called = push(called, runtime_calls(runtime, f.body));
+        }
+    }
+    for f in parts.functions {
+        if has(frames, f.name) {
+            all = push(all, f.name);
+            called = push(called, f.calls);
+        }
+    }
+    called[0] = all[1..];
+
+    let mut numbers: map[str, i64] = [:];
+    let mut weights: list[i64] = [];
+    for n in 0..len(all) {
+        numbers[all[n]] = n;
+        weights = push(weights, if n == 0 { 0 } else { frames[all[n]] + 16 });
+    }
+    let mut nodes: list[graph.Node] = [];
+    for n in 0..len(all) {
+        let mut out: list[graph.Call] = [];
+        for name in called[n] {
+            if name != calls.INTERNAL || n == 0 {
+                out = push(out, graph.Call(to: numbers[name], depth: 0, op: 0));
+            }
+        }
+        nodes = push(nodes, graph.Node(calls: out, deepest: 0, at: 0));
+    }
+    let g = graph.graph(nodes, 0);
+    for c in g.cycle {
+        if c {
+            return -1;
+        }
+    }
+    let paths = graph.heaviest(g, weights, graph.same(g, 0), false);
+    let mut ordinary = 0;
+    let mut internal = 0;
+    for n in 1..len(all) {
+        if all[n] == calls.INTERNAL {
+            internal = paths[g.group[n]];
+        } else {
+            ordinary = graph.larger(ordinary, paths[g.group[n]]);
+        }
+    }
+    ordinary + 2 * internal
+}
+
+/// The number of the entry file's `main`.
+fn entry(program: m.Module) -> Option[i64] {
+    for n in 0..len(program.funcs) {
+        if program.funcs[n].name == "main" {
+            return Option.Some(v: n);
+        }
+    }
+    Option.None
+}
+
+/// The first reason not to compile the program, if there is one.
+fn refused(program: m.Module, calls_of: graph.Graph, wanted: list[bool], main: i64) -> Option[facts.Refusal] {
+    let missing = facts.uncovered(program, facts.type_texts(program), names.Role.Program, wanted);
+    if len(missing) > 0 {
+        return Option.Some(v: missing[0]);
+    }
+    // `efe run` refuses these too, but `efe ir` doesn't.
+    let f = program.funcs[main];
+    if len(f.params) > 0 || f.ret.n != m.UNIT {
+        let why = "`main` must take no parameters or one `list[str]`, and return nothing or a `Result`";
+        return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
+    }
+    let why = "this program could open more than 5000 blocks, and the native backend can't count them yet";
+    match graph.too_many_blocks(calls_of) {
+        Option.Some(v: p) => Option.Some(v: at(program, p.func, p.op, why)),
+        Option.None => Option.None,
+    }
+}
+
+fn at(module: m.Module, func: i64, op: i64, why: str) -> facts.Refusal {
+    let f = module.funcs[func];
+    facts.Refusal(label: f.label, loc: f.body.ops[op].loc, why: why)
+}
+
+fn shown(files: list[data.File], role: names.Role, r: facts.Refusal) -> str {
+    f"{data.given(files, role, r.label).path}:{r.loc.line}:{r.loc.col}: {r.why}"
+}

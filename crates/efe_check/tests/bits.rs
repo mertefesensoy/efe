@@ -146,6 +146,41 @@ fn shift_counts_known_here_are_checked_per_type() {
         let e = one_error(&format!("fn f(x: {ty}) {{ let a = x >> -1; }}"));
         assert_eq!(e.1, "a shift count can't be negative: -1");
     }
+    // Literals that no `i64` holds, or only its lowest value, whose digits
+    // alone don't fit one. They passed, and stopped when the program ran.
+    for (ty, w) in widths {
+        for op in ["<<", ">>"] {
+            for (count, value) in [
+                ("9223372036854775807", "9223372036854775807"),
+                ("9223372036854775808", "9223372036854775808"),
+                ("(9223372036854775808)", "9223372036854775808"),
+                ("9223372036854775808_u64", "9223372036854775808"),
+                ("0xFFFF_FFFF_FFFF_FFFF", "18446744073709551615"),
+                ("18446744073709551615", "18446744073709551615"),
+            ] {
+                let e = one_error(&format!("fn f(x: {ty}) {{ let a = x {op} {count}; }}"));
+                assert_eq!(e.0, K::WrongOperand, "{ty} {op} {count}");
+                assert_eq!(
+                    e.1,
+                    format!(
+                        "shift count {value} is out of range for `{ty}`, which has {w} bits: it must be 0 to {}",
+                        w - 1
+                    )
+                );
+                assert_eq!(e.2, count, "{ty} {op}");
+            }
+            for count in ["-9223372036854775808", "-(9223372036854775808)"] {
+                let e = one_error(&format!("fn f(x: {ty}) {{ let a = x {op} {count}; }}"));
+                assert_eq!(e.1, "a shift count can't be negative: -9223372036854775808");
+                assert_eq!(e.2, count, "{ty} {op}");
+            }
+        }
+    }
+    // Beyond every integer type, the literal alone is the error.
+    for count in ["18446744073709551616", "-9223372036854775809"] {
+        let e = one_error(&format!("fn f(x: i64) {{ let a = x << {count}; }}"));
+        assert_eq!(e.0, K::LiteralRange, "{count}");
+    }
     // A count from a constant, and the left side's type from the context.
     let e = one_error("let K = 9;\nfn f(x: u8) { let a = x << K; }");
     assert_eq!(e.2, "K");

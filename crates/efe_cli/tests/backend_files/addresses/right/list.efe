@@ -1,0 +1,17 @@
+import raw;
+fn width(c: u64) -> u64 { if c == 1 { 1 } else { 8 } }
+fn store(at: u64, step: u64, p: u64) { if step == 8 { raw.store64(at, p); } else { raw.store32(at, p); } }
+fn put(at: u64, step: u64, p: u64) { store(at, step, p); }
+pub fn push(xs: u64, c: u64, p: u64) -> u64 {
+    let n = raw.load64(xs + 16);
+    let tag = raw.load32(xs + 4);
+    if tag == c && c >= 1 && c <= 16 && n < raw.load64(xs + 24) && raw.sole(xs) {
+        let step = width(c);
+        store(xs + 32 + n * step, step, p);
+        raw.store64(xs + 16, n + 1);
+        return xs;
+    }
+    copied(xs, n)
+}
+fn copied(xs: u64, n: u64) -> u64 { let ys = raw.load64(raw.state() + 8); raw.copy(ys + 32, xs + 32, n * 8); ys }
+pub fn good(xs: u64, i: u64) -> u64 { let base = xs + 32; let b = raw.load64(xs + 24); put(base + i * 8, 8, b); raw.load8(xs + 24) }

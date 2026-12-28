@@ -1,0 +1,118 @@
+efe-ir 1
+
+enum @std.Option[type T] { Some(v: T), None }
+struct @Pair[N, type T] where T: eq { a: tensor[f32; N], b: T }
+struct @Empty {  }
+enum @Shape { Circle(r: f32), Rect(w: f32, h: f32), Dot }
+enum @Tree[type K, type V] where K: key { Node(k: K, v: V, rest: list[@Tree[K, V]]), Leaf }
+layer @Lin[I, O] {
+  param W: tensor[f32; I, O] = @Lin::init::W
+  param b: tensor[f32; O]
+  buffer n: i64
+  fn go = @Lin::go
+}
+
+global @K: i64 @1:1..1:20 {
+  %0 = const 4 : i64 @1:9..1:10
+  return %0 @1:9..1:10
+}
+
+global @L: {integer} untyped @2:1..2:20 {
+  %0 = const 7 : {integer} @2:9..2:10
+  return %0 @2:9..2:10
+}
+
+fn @std.first[type T](%xs: list[T]) -> T @std:5:1..7:2 {
+  %0 = last %xs : T @std:6:5..6:13
+  return %0 @std:6:5..6:13
+}
+
+fn @Lin::init::W[I, O](%I: i64 size_of I, %O: i64 size_of O) -> tensor[f32; I, O] @3:1..3:40 {
+  %0 = zeros %I, %O : tensor[f32; I, O] @3:5..3:20
+  return %0 @3:5..3:20
+}
+
+fn @Lin::go[B](%self: own @Lin, %x: tensor[f32; B, I]) -> tensor[f32; B, O] @4:1..6:2 {
+  %0 = field %self.W : tensor[f32; I, O] @5:5..5:11
+  %1 = matmul %x, %0 : tensor[f32; B, O] @5:5..5:20
+  return %1 @5:5..5:20
+}
+
+fn @same[dtype E, N, ..S, type T](%a: tensor[E; ..S, N], %b: tensor[f32; 2 * @K * N + N - 3], %t: T) -> bool where E: float, T: eq @10:1..12:2 {
+  %0 = eq %t, %t : bool @11:5..11:11
+  return %0 @11:5..11:11
+}
+
+fn @loss(%w: tensor[f32; 2]) -> tensor[f32; 2] tape @13:1..15:2 {
+  %0 = sum %w : f32 @14:5..14:11
+  %1 = grad %0, wrt: %w : tensor[f32; 2] @14:5..14:20
+  return %1 @14:5..14:20
+}
+
+fn @area(%s: @Shape, %n: u8, %u: unknown, %c: bool) -> f32 @20:1..60:2 {
+  local $x: i64
+  local $x.1: str
+  %0 = const 5 : i64 @21:5..21:9
+  local.set $x, %0 @21:5..21:9
+  %1 = local.get $x : i64 @21:5..21:9
+  %2 = const "a\tb" : str @22:5..22:9
+  local.set $x.1, %2 @22:5..22:9
+  %3 = match %s : f32 @23:5..30:6 {
+    @Shape::Circle(r: %4 : f32) => {
+      yield %4 @24:9..24:10
+    }
+    @Shape::Rect(w: %5 : f32, h: %6 : f32) => {
+      %7 = mul %5, %6 : f32 @25:9..25:14
+      yield %7 @25:9..25:14
+    }
+    @Shape::Dot => {
+      %8 = const 0.5 : f32 @26:9..26:12
+      return %8 @26:9..26:12
+    }
+  }
+  match %n @31:5..35:6 {
+    0..10 | 12 => {
+      yield @32:9..32:11
+    }
+    10..12 | 13.. => {
+      yield @33:9..33:11
+    }
+  }
+  if %c @36:5..38:6 {
+    print %0, x: %1 @37:9..37:20
+    yield @36:5..38:6
+  } else {
+    unreachable @36:5..38:6
+  }
+  %9 = range %0..%1 : range @39:5..39:9
+  for %10 : i64 in %9 @39:5..41:6 {
+    print %10 @40:9..40:15
+    yield @39:5..41:6
+  }
+  while @42:5..44:6 {
+    condition %c @42:11..42:12
+  } do {
+    yield @42:5..44:6
+  }
+  %11 = and_then %c : bool @45:5..45:20 {
+    %12 = check %u, scalar_logic : bool @45:10..45:20
+    yield %12 @45:10..45:20
+  }
+  check.call @area(%s, %n, %u, %11) @46:5..46:20
+  %13 = call @area(%s, %n, %u, %11) : f32 @46:5..46:20
+  %14 = array %0, %1 : tensor[i64; 2] @47:5..47:9
+  %15 = index %14[%0] : i64 @47:5..47:9
+  %16 = struct.new @Pair(%14, %15) : @Pair[2, i64] @48:5..48:20
+  %17 = field %16.b : i64 @48:5..48:20
+  %18 = enum.new @Shape::Rect(%3, %13) : @Shape @49:5..49:20
+  %19 = enum.new @Shape::Dot : @Shape @49:5..49:20
+  %20 = sum %14, axis: %0 : i64 @50:5..50:20
+  %21 = dim %14, -1 : i64 @51:5..51:20
+  %22 = global.get @K : i64 @52:5..52:20
+  %23 = map.new %0: %1 : map[i64, i64] @53:5..53:20
+  %24 = const () : () @54:5..54:20
+  print %24 @54:5..54:20
+  %25 = call.method %u.go(%0, k: %1) : unknown @55:5..55:20
+  %26 = const +3 : i64 @56:5..56:20
+  return %3 @57:5..57:20
+}
