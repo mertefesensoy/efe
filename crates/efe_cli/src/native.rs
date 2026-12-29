@@ -34,6 +34,10 @@ const NOT_COVERED: &str = "the native backend can't compile ";
 /// How it ends for a whole number whose type nothing says.
 const ON_UNTYPED: &str = " on `{integer}` yet";
 
+/// How its text ends for a range that is used in a way that isn't covered, at the range or at what
+/// gives it.
+const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` yet"];
+
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
 const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `match`, \
@@ -382,6 +386,13 @@ fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Optio
         note(&untyped_number(&file.text, start..end, simple, |text| {
             clean(module, text)
         }));
+    }
+    if library.is_empty() && covered && ON_RANGE.iter().any(|end| why.ends_with(end)) {
+        note(
+            "a range is used here in a way that isn't covered, for example in a variable that can \
+             change (`let mut`). A `for` loop or a `print` can take one directly, or from a `let` \
+             without `mut`",
+        );
     }
     note(&format!("for a bug report: {why}"));
     Some(report)

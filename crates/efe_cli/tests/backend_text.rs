@@ -1205,6 +1205,11 @@ fn refuses_ops_that_are_not_covered() {
             "let r = if true { 0..f() } else { 0..1 }; for i in r { }",
             &format!("21: {NOT} `if` on `range`"),
         ),
+        // The range of a slice needs none. The slice itself isn't covered.
+        (
+            "let s = \"hello\"; print(s[1..3]);",
+            &format!("36: {NOT} `index`"),
+        ),
         ("for i in [1, 2] { }", &format!("22: {NOT} `list.new`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
     ]);

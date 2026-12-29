@@ -259,9 +259,9 @@ fn item(op: m.Op, b: m.Body) -> m.TypeId {
 }
 
 /// For each value of `b`, whether it is a range that needs no object: it comes from a `range`, and
-/// only a `for`, a `print` or a `match` reads it. (The arms of that `match` are all `_`.) Its bounds
-/// are two values of the same function, which never change, so the reader takes them from where
-/// they are.
+/// only a `for`, a `print`, a `match` or a slice reads it. (The arms of that `match` are all `_`.) Its
+/// bounds are two values of the same function, which never change, so the reader takes them from
+/// where they are. A slice itself isn't covered yet, and it is refused as an `index`.
 fn in_the_frame(b: m.Body) -> list[bool] {
     let mut out: list[bool] = [];
     for t in b.values {
@@ -270,6 +270,7 @@ fn in_the_frame(b: m.Body) -> list[bool] {
     for op in b.ops {
         match op.kind {
             m.Kind.For(..) | m.Kind.Print(..) | m.Kind.Match(..) => {}
+            m.Kind.Index(base, ..) => { out[base.n] = false; }
             _ => {
                 for v in operands(op.kind) {
                     out[v.n] = false;

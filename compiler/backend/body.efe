@@ -657,7 +657,8 @@ fn load(to: str, w: Where) -> str {
         Where.Home(at) => f"  mov {to}, qword ptr [{at}]\n",
         Where.Number(digits) => if is_short(digits) { f"  mov {to}, {digits}\n" } else { f"  movabs {to}, {digits}\n" },
         Where.Text(n) => f"  lea {to}, [rip + str.{n}]\n",
-        // Only a `for` and a `print` read a range, and neither loads it.
+        // A `for` and a `print` take the two bounds instead. A `match` on a range does come here, but
+        // all its patterns are `_`, so nothing looks at the register.
         Where.Range(..) => "",
     }
 }

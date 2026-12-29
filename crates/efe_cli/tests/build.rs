@@ -259,6 +259,39 @@ fn a_note_suggests_only_what_helps() {
     assert!(list.contains(note), "{list}");
 }
 
+/// `efe build` covers `for` over a range, but not every range. The note says why it stops there.
+#[test]
+fn a_range_that_is_not_covered_is_explained() {
+    let folder = Folder::new("ranges");
+    let said = |body: &str| {
+        folder.write("app.efe", &format!("fn main() {{\n    {body}\n}}\n"));
+        let (status, said) = folder.build(&["app.efe"]);
+        assert_eq!(status, Some(1), "{said}");
+        said
+    };
+    let note = "= note: a range is used here in a way that isn't covered, for example in a variable that can change (`let mut`). A `for` loop or a `print` can take one directly, or from a `let` without `mut`\n";
+    for (body, place) in [
+        ("let mut r = 0..2; for i in r { print(i); }", "app.efe:2:17"),
+        (
+            "let r = if true { 0..2 } else { 1..3 }; for i in r { print(i); }",
+            "app.efe:2:13",
+        ),
+        (
+            "let b = true; let r = match b { true => 0..2, false => 1..3 }; print(r);",
+            "app.efe:2:27",
+        ),
+        ("print(f\"{0..2}\");", "app.efe:2:14"),
+    ] {
+        let said = said(body);
+        assert!(said.contains(note), "{said}");
+        assert!(said.contains(&format!("--> {place}\n")), "{said}");
+    }
+    // The range of a slice is fine. What isn't covered is the slice.
+    let slice = said("let s = \"hello\"; print(s[1..3]);");
+    assert!(!slice.contains(note), "{slice}");
+    assert!(slice.contains("can't compile `index` yet\n"), "{slice}");
+}
+
 /// A place in the library says nothing to a user, so the message shows the call. And the
 /// IR has no place for a variable's type, so the message says what the function has.
 #[test]
