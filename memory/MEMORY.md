@@ -29,7 +29,7 @@ executable writer, the assembler, its check against `llvm-mc`, increment 1 of th
 instructions, steps 1 to 3 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
 a type), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 369. 344 to 346 are reserved for the toolchain's next PRs.
+number is 373. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2606,6 +2606,15 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      step 3 (#74). It does: step 4 still refuses an untyped `1.5` that becomes an `f32` while the program runs, and there a type
      helps. So it stays until step 5, and step 4 has to teach it floats. The message for `let F = 1.5;` says that decimal numbers aren't
      covered. Record: `2026-12-29-decimal-numbers-message.md`.
+369. **Step 4 of the backend's increment 2 may start,** the owner, 2026-12-29, after merging #75: `f32` and `f64` (row 12). The
+     rest of 362 still holds. Steps 5 and 6 and row 16 wait for the owner.
+370. **A plain constant without a type becomes an `f32` while compiling,** the owner, 2026-12-29: it is rounded to `f64` first and then to
+     `f32`, as `efe run` does, and its digits are never parsed as an `f32`. Step 5 brings what step 4 still refuses: a computed value, and a
+     constant outside functions.
+371. **The hint for an untyped float that step 4 refuses says `f32(F)`,** the owner, 2026-12-29. A type at the declaration can change
+     results, and fails where `F` is also an `f64`. The code that looked for a whole type goes, with its tests.
+372. **An untyped float is one word in a native program,** the owner, 2026-12-29, like an `f64`, since in typed code it is always a float.
+     A whole number made by `/` that would become one is an error, so its mark is checked before the code is dropped.
 - **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
   IR written by hand can have one: `ir_check.efe` and the backend accept it (run). A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
   owner left it for later on 2026-12-29.
