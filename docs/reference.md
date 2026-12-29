@@ -147,15 +147,19 @@ bad.efe: 1 error
 
 - **What version 0.1.0 covers** is whole numbers of every type, `bool`, functions, `if`, `while` loops and printing, also of constant
   text. It refuses a program that could have more than 5,000 blocks open at once.
-- **What `main` covers** so far is whole numbers of every type, `bool`, constants outside functions, functions, `if`, `match`,
+- **What `main` covers** so far is whole numbers of every type, `f32`, `f64`, `bool`, constants outside functions, functions, `if`, `match`,
   `while` loops, `for` loops over a range and printing, also of constant text. A constant outside functions can be a whole
-  number, a `bool`, a text or `()`. A range works in a `for` loop or a `print`, directly or from a `let`
+  number, a decimal number, a `bool`, a text or `()`. A range works in a `for` loop or a `print`, directly or from a `let`
   without `mut`. A program that could have more than 5,000 blocks open at once is built too, and stops with the same error as under
   `efe run` if that happens.
+- **Decimal numbers** on `main` can be computed, compared and converted from whole numbers, but not printed yet. `to_bits(x)` can be printed.
+  A decimal number that becomes a whole number, `**` on decimal numbers, `exp` and its like, and the four narrow types aren't covered yet either.
 - **In both,** only functions that `main()` reaches count. On `main`, those that a constant outside functions reaches count too, and so
   does each such constant, also one that nothing uses: it is computed before `main()` starts. [The design](self-hosting/backend.md) says what comes next.
 - **Types of numbers.** In 0.1.0 a literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
   number in a conversion, as in `i32(300)`, and the count of a shift need none. On `main` no whole number needs a type.
+  A decimal number without one needs `f32(…)` where it becomes an `f32` while the program runs, and the message says so. A plain
+  constant such as `let n = 1.5;` inside a function doesn't.
 - **On Linux and macOS** it writes the same file, byte for byte, and the last line says that it is a program for Windows.
 - **Files.** Without `-o`, the program goes into the current folder, with the name of the source file. `-o <out.exe>` gives
   another place, whose folder has to exist. An older file there is replaced, but only after everything else has worked. A source file of
@@ -3252,7 +3256,7 @@ compiler/ir/               the IR reader's modules, written in Efe:
   types.efe, parse.efe     types and sizes; declarations and bodies
   check.efe, print.efe     the rules that need the whole body; the canonical text
 compiler/backend_check.efe turns IR text into assembly text for x86-64 Windows, with `runtime/`
-compiler/backend/          the native backend's modules, written in Efe (whole numbers of every width, `bool` and constant text)
+compiler/backend/          the native backend's modules, written in Efe (whole numbers of every width, `f32`, `f64`, `bool` and constant text)
 compiler/build.efe         the compiler of `efe build`: IR to a Windows `.exe`, with the three parts below in one go
 compiler/asm_check.efe     turns assembly text into the text form of an object; its modules are in `compiler/asm/`
 compiler/pe_check.efe      turns an object into a Windows `.exe`; its modules are in `compiler/pe/`

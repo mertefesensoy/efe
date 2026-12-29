@@ -49,7 +49,7 @@ const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` 
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
 const COVERED: &str = "whole numbers of every type, `f32`, `f64`, `bool`, constants outside \
                        functions, functions, `if`, `match`, `while` loops, `for` loops over a \
-                       range and printing, but not of decimal numbers,";
+                       range and printing";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -363,7 +363,7 @@ fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Optio
     let span = Span::new(start, end.max(start));
     let covered = why.starts_with(NOT_COVERED);
     let so_far = if covered {
-        format!("only covers {COVERED} so far")
+        format!("only covers {COVERED} so far. It can't print decimal numbers yet")
     } else {
         // The program could need too much while it runs.
         "has a limit here so far".to_owned()
