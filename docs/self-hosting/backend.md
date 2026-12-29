@@ -1015,7 +1015,8 @@ changes.
    `rt.raw.top` holds such an address too. So of the names `rt.raw.…` the program's functions name
    only `rt.raw.calls` and `rt.raw.blocks` outside of a call, and `_start` also `rt.raw.top`.
    `rt.raw.blocks` may stand in three forms only: `cmp` with a number and then `jg`, `add` of a number right
-   before the `call` of a function of the program, and `sub` of the same number right after it.
+   before the `call` of a function of the program, and `sub` of the same number right after it. The `jg` leads to the
+   call of `rt.fail.blocks`.
    The expected text of a test that compiles `raw.frame()` in a function of its own isn't a program,
    and the scan leaves it out.
 

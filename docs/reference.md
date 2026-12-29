@@ -145,11 +145,13 @@ bad.efe: 1 error
 `efe build app.efe` checks a program like `efe check`, and then makes `app.exe`, a program for Windows on x86-64. It is
 **experimental** (decisions 353 to 356). The program needs no other file, and prints what `efe run` prints.
 
-- **What it covers** so far is whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops,
-  `for` loops over a range and printing, also of constant text.
-  Only functions that `main` reaches count. [The design](self-hosting/backend.md) says what comes next.
-- **Version 0.1.0 covers less** than this page says, which describes `main`. It can't build a program with `match`, a `for` loop or a range, nor one that
-  could have more than 5,000 blocks open at once.
+- **What version 0.1.0 covers** is whole numbers of every type, `bool`, functions, `if`, `while` loops and printing, also of constant
+  text. It refuses a program that could have more than 5,000 blocks open at once.
+- **What `main` covers** so far is whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops,
+  `for` loops over a range and printing, also of constant text. A range works in a `for` loop or a `print`, directly or from a `let`
+  without `mut`. A program that could have more than 5,000 blocks open at once is built too, and stops with the same error as under
+  `efe run` if that happens.
+- **In both,** only functions that `main()` reaches count. [The design](self-hosting/backend.md) says what comes next.
 - **Types of numbers.** A literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
   number in a conversion, as in `i32(300)`, the count of a shift and a bound of a range, as in `0..3`, need none.
 - **On Linux and macOS** it writes the same file, byte for byte, and the last line says that it is a program for Windows.

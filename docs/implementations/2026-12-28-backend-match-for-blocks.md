@@ -31,7 +31,7 @@ list, and `adapt`, which gives `let n = 3;` its type where `n` is used (step 3).
 | `compiler/build.efe`, `crates/efe_cli/src/native.rs` | What `efe build` says that it covers. The note on `for` loops is gone |
 | `crates/efe_cli/tests/backend_common/flow.rs` | New: tables of programs for `match` and `for` |
 | `crates/efe_cli/tests/backend_common/blocks.rs` | Each kind of block at the limit |
-| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The three uses of the counter of blocks that the scan allows, and 23 planted faults |
+| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The three uses of the counter of blocks that the scan allows, where its jump goes, and 26 planted faults |
 | `crates/efe_cli/tests/backend_run.rs`, `backend_text.rs`, `build.rs` | The tests of section 6 |
 | `README.md`, its three translations, `docs/reference.md`, `docs/examples.md`, `CONTRIBUTING.md` | What 0.1.0 can build and what `main` can (decision 364) |
 | `crates/efe_cli/tests/docs.rs` | `counted` has the sentence with both numbers |
@@ -103,6 +103,8 @@ All of these are inside the step, follow the documents, and are easy to change l
 | backend-45 | `depths` in `graph.efe` is used by the bounds and by the code | Two computations could differ, and then the counter would be missing or wrong |
 | backend-46 | The scan allows the counter of blocks in **three forms only:** `cmp` before `jg`, `add` right before a `call` of the program, and `sub` right after it, of the same number | A wrong line there would shift the limit without any other sign. That the numbers themselves are right only the tests at the limit show |
 | backend-47 | **The random programs of this step have a file of their own,** `nested.rs`, and the generator of increment 1 stays as it is | The design gives the common generator to step 6. This one needs no model, since the interpreter says what has to come |
+| backend-48 | **The range of a slice doesn't count as one that needs an object.** The slice is refused itself, as `index` | Section 7 of the design says that such a range needs none, so the old message gave a wrong reason. The place is now that of the whole slice |
+| backend-49 | **A note explains a range that isn't covered** in the message of `efe build` | The help says that `for` over a range is covered, and the mark could stand at just such a range. The note is general, so it is true for a `let mut`, for a range that an `if` or a `match` gives, and for one in an f-string |
 
 **The function `simple` in `compiler/build.efe` stays.** `untyped_number` in `native.rs` uses it, to suggest a type for a number only where nothing else is in the way.
 It no longer counts ranges and loops as in the way, because they are covered now. `a_note_suggests_only_what_helps` in `build.rs` has two new cases: a loop up to a variable
@@ -122,8 +124,8 @@ mistake, since `efe build` compiles only what the checker has checked.
 |---|---|
 | "Native programs" in `README.md` and its three translations | 3 of the 37 programs with 0.1.0, 5 with `main` |
 | "What doesn't work yet" and the table of examples in the four READMEs | Unchanged: both versions cover little, and both build `primes.efe` |
-| "Native programs" in `docs/reference.md` | What 0.1.0 can't build: `match`, `for`, a range, and more than 5,000 open blocks |
-| `docs/examples.md` | 0.1.0 can build `primes.efe` too. It is still the only example that builds |
+| "Native programs" in `docs/reference.md` | First what 0.1.0 covers, and then `main` |
+| `docs/examples.md` | 0.1.0 and `main` can both build `primes.efe`. It is still the only example that builds |
 | `CONTRIBUTING.md`, and the tests in `docs/reference.md` | The test compares the number for `main`, and that of 0.1.0 is fixed |
 | `docs/guide/` | Doesn't mention `efe build` |
 | `release/start/common.txt`, the message of `efe build` | Only what their own version covers |
@@ -144,6 +146,7 @@ the ops that are covered now, and the programs that are no longer refused for th
 - `bounds_of_graphs`, `bounds_of_random_graphs` and `reads_calls_and_blocks`: the place to show for too many blocks is gone, since nothing shows it. All numbers are the same as before. In its place stands whether blocks are counted.
   The tools `walk.efe` and `nodes.efe`, which these tests run, print that too.
 - `whole_cases` and `Cases::agree` in `backend_run.rs`, which many tests use: the first one also takes a table without errors, and the second one names the folder of the program that differs. What they compare is the same.
+- After the independent check, `scan.rs` got one rule more, for the jump of the counter. No older piece of `planted.rs` changed for it, and no older case of `refuses_ops_that_are_not_covered` for the slice.
 - In `planted.rs`, a `sub` of the counter of blocks alone was right. Now it is a planted fault.
 - `a_note_suggests_only_what_helps` in `build.rs`, and `only_a_range_that_a_loop_goes_over_is_in_a_for` in `native.rs`: the note that `for` loops aren't covered isn't true any more.
 
@@ -160,7 +163,7 @@ Everything here ran on one laptop with Windows 11, with Rust 1.95.0. The tests o
 | `blocks`, `more_blocks` | The 14 programs of increment 1's table, of which it refused 8. All behave as in the interpreter |
 | `nested_programs` | 8 random programs with 24 cases each, against the interpreter. Overlapping or-patterns, `match` in `for` in `while`, `return` out of any of them, calls in loops and arms. Four recursions in each program go through 6 to 20 random blocks with each call, and each opens 4,999, 5,000 and 5,001 blocks |
 | `the_text_of_match`, `the_text_of_for` | Goldens, which I read. None has the counter of blocks |
-| `the_scan_finds_what_was_planted`, `the_scan_follows_every_way` | 19 and 4 new planted faults around the counter |
+| `the_scan_finds_what_was_planted`, `the_scan_follows_every_way` | 19 and 7 new planted faults around the counter |
 
 **At the end of this step:**
 
@@ -172,16 +175,29 @@ Everything here ran on one laptop with Windows 11, with Rust 1.95.0. The tests o
 | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo doc` with warnings denied | Clean |
 | `cargo +1.85 check --workspace --all-targets` | No error. The tests ran only with 1.95.0 |
 | After the last change, which names the program in a message, and the last texts: `docs`, `build`, the unit tests of `efe`, and `nested_programs`, `random_programs` and `all_flow` | 7, 8, 12 and 3 passed |
+| After the corrections of the independent check: CI's release step again, and `build` and the unit tests of `efe`. In debug `backend_run`, `backend_text`, `build`, `docs` and those unit tests | 44, 53 and 7 passed, and 9 and 12. In debug 9, 5, 9, 6 and 12 |
 | `nested_programs` by hand, with the seeds 100 to 144 | 45 programs with 1,080 cases, and all agree. 180 of them stop at the limit of blocks, and 44 at an error of a range |
 
 **Not checked:** Linux and macOS. There `efe build` writes the same bytes, and only CI shows that. CI hasn't run any of this yet. One function with more than 5,000 blocks inside each other can come only
-from IR that somebody wrote, because the parser refuses it, and no test runs one.
+from IR that somebody wrote, because the parser refuses it. No test of the suite runs one, but the independent check did (below).
 
 **The random programs have their own limits.** The block that is one too many is always the `if` in `down`: the recursion goes through
 random kinds, but `blocks_of_each_kind` is the test in which each kind is the last one. Together they cover both. They have no `match` on `bool`, and no loop with a variable of another type than the checker gives. The tables have both.
 
+**The independent check.** An agent that didn't write this code checked the head 2dacd8e, only on Windows. I didn't run any of it, and I take the results from its report:
+
+- No program behaved in another way than under `efe run`. That includes 62 random programs that reach one of the two limits, calls or blocks.
+- The bound for blocks in `graph.efe`, against a brute-force count, on 20,000 random graphs of 1 to 5 functions with a limit of 4 calls: never too low, exact in 13,661 and higher in 6,339.
+- 36 IR files written by hand, and one function written by hand with 5,000 and with 5,001 `if`s inside each other.
+
+It found five things, which are corrected since then: the order of 0.1.0 and `main` in two texts, the wrong reason for a slice, the missing note for a range,
+a wrong comment in `body.efe`, and that the scan didn't look where the jump of the counter goes. The scan now wants the report of too many blocks there. Three pieces are planted for that.
+
+**What the scan doesn't see:** a call inside a block without any `add` and `sub` around it. The text alone doesn't say how many blocks are open there. Only the tests at the limit protect that:
+the fault "neither added nor taken off" in the table below.
+
 **Faults planted in the compiler itself.** One at a time in `compiler/backend/` or `runtime/fail.efe`, with an exact undo, and `git status` was clean at the end.
-40 faults, and each is seen by at least one test. Here only these tests ran: `all_flow`, `loops_and_ranges`, `blocks_of_each_kind`, `blocks`, `nested_programs` with 4 seeds, and `loops_with_another_variable`
+42 faults, and each is seen by at least one test. Here only these tests ran: `all_flow`, `loops_and_ranges`, `blocks_of_each_kind`, `blocks`, `nested_programs` with 4 seeds, and `loops_with_another_variable`
 for the faults of `for` and the first one of the runtime. Of `backend_text` ran the two goldens, the tests of the call graph and of what is counted, and one of the refusals. A test that isn't named passed or didn't run.
 
 | The fault | Seen in what a program does | Seen in the text or the bounds |
@@ -222,6 +238,8 @@ for the faults of `for` and the first one of the runtime. Of `backend_text` ran 
 | Blocks: no check at a plain for | `blocks_of_each_kind` | None |
 | Blocks: no check at a checked for | `blocks_of_each_kind` | None |
 | Blocks: counted from a bound of 5,002 on | None | `bounds_of_graphs`, `counts_blocks_where_needed` |
+| Blocks: neither added nor taken off around a call | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
+| Blocks: too many of them reported as calls | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
 | Runtime: the last number's error says the first | `loops_with_another_variable` | None |
 | Runtime: no hint after the error of blocks | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
 | Print: a range's unsigned bound with a sign | `all_flow` | `the_text_of_for` |
@@ -231,7 +249,7 @@ for the faults of `for` and the first one of the runtime. Of `backend_text` ran 
 
 - "Added but not taken off" is stopped by the scan of the text, before the program runs. So is a part of "one too few added", where the number becomes 0.
 - The first arm counted as deep as its `match` shows only in `nested_programs`, of all tests that run programs. That is what the random ones add.
-- "Added but not taken off" is therefore not shown by what a program does. No other fault depends on the scan alone.
+- "Added but not taken off" is therefore not shown by what a program does. The scan also stops "too many of them reported as calls" first. No other fault depends on the scan alone.
 - 1 added at the last number makes loops without an end. Four tests failed, and then Windows ran out of resources and the test program itself ended with that error (1450).
 
 ## 7. What is done, and what comes next
