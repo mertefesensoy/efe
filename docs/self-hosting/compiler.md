@@ -57,8 +57,8 @@ x64 ABI. Efe bundles no LLVM tools. Release zips come with [version 0.1.0](#vers
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 10 and 15 are done.
-11 comes next (decision 366). 12 to 14 and 16 wait for the owner.
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 11 and 15 are done.
+12 comes next. It and 13, 14 and 16 wait for the owner (decision 366).
 
 | | Pull request | Needs | What it has to do |
 |---|---|---|---|
@@ -72,7 +72,8 @@ outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to
 | 8 | **The assembler's SSE instructions** for single numbers: 22, with 46 forms | 5 and 6 | The check against `llvm-mc` compares each new form. They leave the list of what isn't written yet in `assembly.md`. The other 6 of the 28 stay on it, since nothing needs them yet. |
 | 9 | **Step 1 of the backend's increment 2:** whole numbers of every width | 7 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-26-backend-whole-numbers.md)) |
 | 10 | **Step 2 of the backend's increment 2:** `match`, `for` and the counter of open blocks | 9 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-28-backend-match-for-blocks.md)) |
-| 11 to 14 | **Steps 3 to 6 of the backend's increment 2,** of [six steps](backend.md#what-increment-2-needs), each a pull request of its own | Each the one before it. 12, the step with `f32` and `f64`, also needs 8 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
+| 11 | **Step 3 of the backend's increment 2:** globals and numbers without a type | 10 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-29-backend-globals-weak-integers.md)) |
+| 12 to 14 | **Steps 4 to 6 of the backend's increment 2,** of [six steps](backend.md#what-increment-2-needs), each a pull request of its own | Each the one before it. 12, the step with `f32` and `f64`, also needs 8 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
 | 15 | **The math functions** ([#70](https://github.com/mertefesensoy/efe/pull/70)) | 1 | `exp`, `log`, `sin`, `cos`, `tanh`, and `**` on floats, written in Efe. Increment 8 of the backend needs them |
 | 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte |
 

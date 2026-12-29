@@ -40,15 +40,16 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** step 3 of the backend's increment 2, globals and weak integers, row 11 of
-[this order](compiler.md#the-order-of-the-pull-requests) (decision 366). All other work still waits (decision 362). [Version 0.1.0](compiler.md#version-010) is public, and [the four READMEs begin with its
+**Next action:** the owner decides. Next in [this order](compiler.md#the-order-of-the-pull-requests) is step 4 of the backend's
+increment 2, `f32` and `f64`, row 12 (decision 366). All other work still waits (decision 362). [Version 0.1.0](compiler.md#version-010) is public, and [the four READMEs begin with its
 downloads](../implementations/2026-12-26-get-started.md). What is left of its order is the website, for which the owner brings the design.
 The next release follows [Making a release](../../release/README.md).
-**The independent toolchain** goes on with only this one. It is one of [six
+**The independent toolchain** goes on only with the owner's word. Step 4 is one of [six
 steps](backend.md#what-increment-2-needs), and what it needs stands in the records of [step
-1](../implementations/2026-12-26-backend-whole-numbers.md#7-what-steps-2-to-6-need) and
-[step 2](../implementations/2026-12-28-backend-match-for-blocks.md#7-what-is-done-and-what-comes-next). The tracks of the
-toolchain come as pull requests of their own. Rows 1 to 10 and 15 are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
+1](../implementations/2026-12-26-backend-whole-numbers.md#7-what-steps-2-to-6-need),
+[step 2](../implementations/2026-12-28-backend-match-for-blocks.md#7-what-is-done-and-what-comes-next) and
+[step 3](../implementations/2026-12-29-backend-globals-weak-integers.md#7-what-is-done-and-what-comes-next). The tracks of the
+toolchain come as pull requests of their own. Rows 1 to 11 and 15 are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
 a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-packed-byte-lists.md),
 [the executable writer](../implementations/2026-12-24-pe-writer.md),
 [the assembler](../implementations/2026-12-24-assembler.md),
@@ -56,7 +57,8 @@ a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-pack
 [increment 1 of the backend](../implementations/2026-12-24-backend-increment-1.md),
 [the assembler's SSE instructions](../implementations/2026-12-26-sse-instructions.md),
 [whole numbers in the backend](../implementations/2026-12-26-backend-whole-numbers.md),
-[`match`, `for` and the block counter](../implementations/2026-12-28-backend-match-for-blocks.md) and
+[`match`, `for` and the block counter](../implementations/2026-12-28-backend-match-for-blocks.md),
+[globals and numbers without a type](../implementations/2026-12-29-backend-globals-weak-integers.md) and
 [the math functions](../implementations/2026-12-24-runtime-math.md).
 
 | PR | Merged as | Merge commit |
