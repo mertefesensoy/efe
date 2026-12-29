@@ -32,10 +32,26 @@ HEADER = """\
 # Every NaN stands here as one pattern: 7f in f8e4m3, 7e in f8e5m2, 7e00 in f16, 7fc0 in bf16.
 """
 
-# Pairs of f64 at which pow64 is far off. They come out of searches with random pairs.
+# Pairs of f64 with x near 1.0078, where pow64 is least precise. They come out of searches with random pairs.
 LARGEST_ERRORS = [
+    # errors of 0.595 to 0.641 of a step while the logarithm's series ended at r^9 / 9
+    (0x3FF0200B14D27778, 0x40F5FF54566CD8E3),
+    (0x3FF02039D7C526F9, 0x40F61C55AE8C89DF),
+    (0x3FF0201158B74218, 0xC0F6173038759B44),
+    (0x3FF0201CE850A7BA, 0xC0F60F32CA5EEF53),
+    (0x3FF01FC8BC2C1BFA, 0x40F6544DB82F57A3),
+    (0x3FF01FC19CE0C3E1, 0x40F64E112B4A289E),
+    (0x3FF01FF93C18DC38, 0xC0F5FB32F77891A2),
+    (0x3FF01FF911CA8714, 0xC0F5FB539A0245F1),
     (0x3FF01FABA1F23FA0, 0xC0F630D8BDE273B7),
     (0x3FF0201C54821B39, 0x40F5CBE227984C6F),
+    # the largest errors since it ends at r^10 / 10: 0.574 to 0.590
+    (0x3FF02013B06025A9, 0xC0F61003EEB6BA40),
+    (0x3FF0202BBAFAD938, 0xC0F5D8D4BD49CB22),
+    (0x3FF0202131562C78, 0x40F61C97251CD130),
+    (0x3FF02056BB3F3D29, 0x40F5DC986E330E6C),
+    (0x3FF01FA2EAECC143, 0x40F64D45933E8468),
+    (0x3FF01FC8397DCD09, 0xC0F62DEE05880340),
 ]
 
 
@@ -109,7 +125,6 @@ def pairs(t, r):
     ]
     yield "exact results and ties", list(exactly(200))
     if t is F64:
-        # Found by the second independent check, x near 1.0078: errors of 0.5971 and 0.5954 of a step
         yield "where pow64 is least precise", LARGEST_ERRORS
 
 

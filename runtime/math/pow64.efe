@@ -2,7 +2,7 @@ import math.parts;
 import math.parts64;
 import math.tables;
 
-/// `x` to the power `y`, less than 0.62 ulp from the exact value. An exact result is exact.
+/// `x` to the power `y`, less than 0.68 ulp from the exact value. An exact result is exact.
 ///
 /// Anything to the power 0 and 1 to any power are 1, also with a NaN. A negative number to a power
 /// that isn't whole and any other NaN give the NaN 0x7FF8000000000000.
@@ -32,12 +32,12 @@ pub fn pow64(x: f64, y: f64) -> f64 {
     let head = parts64.head(r);
     let half = 0.5 .* head .* head;
     let half_rest = 0.5 .* (r - head) .* (r + head) + r .* r_rest;
-    // ln(1 + r) - r + r^2 / 2, up to r^9 / 9
+    // ln(1 + r) - r + r^2 / 2, up to r^10 / 10
     let s = r .* r;
     let first = tables.PART3 - r .* 0.25;
     let second = tables.PART5 - r .* tables.PART6;
     let third = tables.PART7 - r .* 0.125;
-    let tail = (s .* r) .* (first + s .* (second + s .* (third + s .* tables.PART9)));
+    let tail = (s .* r) .* (first + s .* (second + s .* (third + s .* (tables.PART9 - r .* 0.1))));
     // ln |x| = high + low. Both sums are exact with what they lost: each second term is the
     // smaller one, unless the first is 0.
     let base = k .* tables.LN2_HI + f64_from_bits(parts.at(tables.LOG_HI, i));

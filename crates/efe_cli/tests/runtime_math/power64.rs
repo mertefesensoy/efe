@@ -12,15 +12,12 @@ use super::{
     STEP, blocks, compile, decode, hex, imports, in_parallel, on_a_large_stack, run, sections,
 };
 
-/// The largest error a result may have in most places, in steps between `f64`s. It is less than
-/// `pow64` promises, so that a loss of precision shows. It doesn't hold where `beside_a_table_step` does.
+/// The largest error a result may have in most places, in steps between `f64`s. It is less than the 0.68
+/// that `pow64` promises, so that a loss of precision shows.
 const BOUND: f64 = 0.58;
-/// What `pow64` promises, for the results that `beside_a_table_step` names. **It isn't true
-/// everywhere:** `NOT_WITHIN_0_62` has an error of 0.64141. See "The second independent check" in the record.
-const PROMISED: f64 = 0.62;
-/// A pair that misses the promise. It is here and not among the references, where it would fail:
-/// whether the code or the promise changes is still open.
-const NOT_WITHIN_0_62: (u64, u64) = (0x3FF0_200B_14D2_7778, 0x40F5_FF54_566C_D8E3);
+/// The same where `beside_a_table_step` holds. The largest error found there is 0.5905, in 471 million
+/// random pairs. With a series that ends at r^9 / 9 it was 0.6414.
+const BOUND_BESIDE: f64 = 0.595;
 const SIGN: u64 = 1 << 63;
 
 /// `<bits of x> <bits of y> …` prints the bits of each result, one on a line.
@@ -115,7 +112,7 @@ fn error_of((x, y): (u64, u64), got: u64) -> f64 {
 
 /// Where `pow64` is least precise: x near 1.0078, where the table of `ln` goes from c = 1 to the next
 /// entry, and a result near the ends of the range. On both sides r is as large as it gets, up to 1/128 in size,
-/// and ln x is no larger. What the series leaves out, r^10/10, is up to 0.07 of a step in the result.
+/// and ln x is no larger. So the roundings of r^3/3 weigh most there.
 fn beside_a_table_step((x, y): (u64, u64)) -> bool {
     let (x, y) = (f64::from_bits(x), f64::from_bits(y));
     (1.0075..1.0081).contains(&x) && (80_000.0..100_000.0).contains(&y.abs())
@@ -124,18 +121,35 @@ fn beside_a_table_step((x, y): (u64, u64)) -> bool {
 /// The largest error that a result may have.
 fn bound(p: (u64, u64)) -> f64 {
     if beside_a_table_step(p) {
-        PROMISED
+        BOUND_BESIDE
     } else {
         BOUND
     }
 }
 
-/// The pair that shows that 0.62 isn't true. When `pow64` or its promise changes, this fails: then the pair
-/// belongs into `make_power.py`, and `NOT_WITHIN_0_62` goes.
+/// The reference pairs beside the table step. At ten of them the error was above `BOUND_BESIDE` while the
+/// series ended at r^9 / 9, so this test fails if its last term is lost.
 #[test]
-fn the_promise_of_pow64_is_not_kept_yet() {
-    let error = error_of(NOT_WITHIN_0_62, wide(&[NOT_WITHIN_0_62])[0]);
-    assert!((0.6413..0.6415).contains(&error), "{error}");
+fn powers_beside_a_table_step() {
+    let pairs: Vec<(u64, u64)> = sections("pow")["f64"]
+        .iter()
+        .map(|line| (hex(&line[..16]), hex(&line[17..33])))
+        .filter(|p| beside_a_table_step(*p))
+        .collect();
+    assert!(pairs.len() >= 16);
+    let got = wide(&pairs);
+    let far: Vec<String> = pairs
+        .iter()
+        .zip(&got)
+        .map(|(p, got)| (pair(*p), error_of(*p, *got)))
+        .filter(|(_, error)| *error > BOUND_BESIDE)
+        .map(|(p, error)| format!("{p}: {error:.4}"))
+        .collect();
+    assert!(far.is_empty(), "{} are too far off: {far:#?}", far.len());
+    // The pair that missed the former promise of 0.62, by an error of 0.6414. Now it has the nearest result.
+    let known = (0x3FF0_200B_14D2_7778, 0x40F5_FF54_566C_D8E3);
+    let place = pairs.iter().position(|p| *p == known);
+    assert_eq!(got[place.expect("a reference pair")], 0x7F3E_F9AD_DCB4_76E7);
 }
 
 #[test]
@@ -179,7 +193,7 @@ fn powers_of_f64_at_the_reference_pairs() {
         worst.0,
         pair(worst.1)
     );
-    // The last two reference pairs are above 0.59.
+    // The largest error found is among the pairs beside the table step.
     assert!(pairs.len() > 1000 && exact > 150 && worst.0 > 0.59);
 }
 
@@ -238,7 +252,7 @@ const RECTANGLES: &[(u64, u32, u64, u32)] = &[
     (0x3FD0 << 48, 52, 0x4080 << 48, 52), // half of the results below the normal range
 ];
 /// Where the error is largest, for both signs of y: x from 1.00757 to 1.00806, and y from 83,968 to
-/// 92,160 in size, so y ln x from 633 to 740. They are swept apart, against `PROMISED`.
+/// 92,160 in size, so y ln x from 633 to 740. They are swept apart, against `BOUND_BESIDE`.
 const NEAR: &[(u64, u32, u64, u32)] = &[
     (0x3FF0_1F00 << 32, 41, 0x40F4_8000 << 32, 49),
     (0x3FF0_1F00 << 32, 41, 0xC0F4_8000 << 32, 49),
