@@ -3,7 +3,7 @@
 These are plans and not promises. None of them is being worked on. Each one says what is missing, how it shows today and what
 counts as done. How it will look, such as its syntax, its options or its file formats, isn't decided for any of them.
 
-Most of them come from testing Efe on a real training project. What Efe does today was checked at `a4b8649`.
+They come from testing Efe on a real training project. What Efe does today was checked at `a4b8649`.
 
 ## The order
 
