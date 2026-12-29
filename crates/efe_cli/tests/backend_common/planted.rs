@@ -384,7 +384,7 @@ pub const PARTS: [(&str, &str); 5] = [
 
 /// Whole functions with a way that leaves something out, and the lines that say so. A line of
 /// one letter stands for its part.
-pub const WAYS: [(&str, &[usize]); 58] = [
+pub const WAYS: [(&str, &[usize]); 61] = [
     // A way that leaves the `sub rsp` out, one through it twice, and one around the epilogue.
     (
         "P\n  test rcx, rcx\n  je .L2\nS\n.L2:\n  mov qword ptr [rsp + 8], rcx\nX",
@@ -547,10 +547,23 @@ pub const WAYS: [(&str, &[usize]); 58] = [
         "P\nS\n  add dword ptr [rip + rt.raw.blocks], 2\n  call fn.g\n  jne .L1\n  sub dword ptr [rip + rt.raw.blocks], 2\n.L1:\nX",
         &[5, 8],
     ),
+    // Too many blocks: the report of the calls, no report, and one that comes too late.
+    (
+        "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\nX\n.L1:\n  mov dword ptr [rbp - 4], 3\n  call rt.fail.calls\n  int3",
+        &[6],
+    ),
+    (
+        "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\n.L1:\nX",
+        &[6],
+    ),
+    (
+        "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\nX\n.L1:\n  mov dword ptr [rbp - 4], 3\n  call fn.g\n  call rt.fail.blocks\n  int3",
+        &[6],
+    ),
 ];
 
 /// Whole functions that are right.
-pub const RIGHT: [&str; 18] = [
+pub const RIGHT: [&str; 19] = [
     "P\nS\nX",
     "P\nX",
     "P\n  pop rbp\n  ret",
@@ -573,6 +586,7 @@ pub const RIGHT: [&str; 18] = [
     "P\n  mov rcx, rbp\n  lea rax, [rbp - 36864]\n.L7:\n  sub rcx, 4096\n  \
          mov dword ptr [rcx], eax   # plain\n  cmp rcx, rax\n  jne .L7\n  sub rsp, 36864\nX",
     "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\n  add dword ptr [rip + rt.raw.blocks], 2\n  call fn.g\n  sub dword ptr [rip + rt.raw.blocks], 2\nX\n.L1:\n  call rt.fail.blocks\n  int3",
+    "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\nX\n.L1:\n  mov dword ptr [rbp - 4], 3\n  call rt.fail.blocks\n  int3",
 ];
 
 /// **Crashed with 0xc0000005 in a native program:** the three that the design's seventh check

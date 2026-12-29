@@ -140,7 +140,8 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
 ///   function runs into the next one.
 /// - A jump names a local label of the function, but not that of the probe. A call doesn't
 ///   name the end of a function.
-/// - What is added to the open blocks before a call is taken off right after it.
+/// - What is added to the open blocks before a call is taken off right after it. The jump behind a
+///   comparison of them goes to the report of too many blocks.
 ///
 /// Each line that breaks one of these is an error, with its number and why.
 pub fn ways(text: &str) -> Vec<String> {
@@ -211,6 +212,13 @@ fn way(function: &[(usize, String)], out: &mut Vec<String>) {
         if with_blocks("sub", line).is_some() && !started {
             bad(i, "blocks that are taken off and were not added");
         }
+        // `scan` has seen to it that this is a `jg`.
+        if with_blocks("cmp", before).is_some() && !reports_blocks(&st, rest) {
+            bad(
+                i,
+                "a jump from the counter of blocks to something else than its report",
+            );
+        }
         if first == "call" && rest.starts_with("end.") {
             bad(i, "a call of the end of a function");
         }
@@ -227,6 +235,16 @@ fn way(function: &[(usize, String)], out: &mut Vec<String>) {
     if last != "ret" && last != "int3" && !last.starts_with("jmp ") {
         bad(st.len() - 1, "a function that runs into the next one");
     }
+}
+
+/// Whether the block `label` only stores the place and calls the report of too many blocks.
+fn reports_blocks(st: &[&str], label: &str) -> bool {
+    let Some(at) = st.iter().position(|l| l.strip_suffix(':') == Some(label)) else {
+        return false;
+    };
+    let after = &st[at + 1..];
+    let stores = |l: &&&str| l.starts_with("mov dword ptr [rbp - 4], ");
+    after.get(usize::from(after.first().filter(stores).is_some())) == Some(&"call rt.fail.blocks")
 }
 
 /// The stack probe that has to stand before `sub`, a line `sub rsp, N` (section 8): one store
