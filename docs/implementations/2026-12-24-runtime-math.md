@@ -1,7 +1,7 @@
 # Math functions for the runtime, in Efe
 
 - **Date:** 2026-12-24
-- **Status:** written and tested; every `f32` is checked for all five functions. `pow64` doesn't keep its promise of 0.62 ulp everywhere, and what to do about it is open. The long sweeps of `f64` and of powers in `f32` and `f64` are through, and those of the 16-bit types run (section 6, "Where this stands")
+- **Status:** written and tested. Every `f32` is checked for all five functions, and every pair of `f16` and `bf16` for `**`. The long sweeps are through. `pow64` has one more term since 2026-12-29 and promises less than 0.68 ulp (section 6, "Where this stands")
 - **Scope:** `runtime/math/`, `crates/efe_cli/tests/runtime_math.rs`
 
 Decisions here are named `math-1`, `math-2` and so on. They get project numbers after
@@ -58,7 +58,7 @@ What the owner decided for this track:
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | done |
 | 4 | `tanh` in `f32` | done |
 | 5 | The five functions in `f64` (4.7) | done, the long sweeps too |
-| 6 | `**` in `f32` and `f64` (4.8) | written; `pow64` misses its bound of 0.62 ulp near `x` = 1.0078, at about 2 pairs in a million of the worst region. The long sweeps are through but for the 16-bit types |
+| 6 | `**` in `f32` and `f64` (4.8) | done, the long sweeps too. `pow64` sums its series up to `r^10/10` since 2026-12-29 (math-14) |
 | 7 | What the narrow types still lack | done, see "The narrow types" in section 6 |
 
 | File | What it will hold |
@@ -80,8 +80,9 @@ The work went on after `main` was merged in (7c53fe8). In this order, each piece
 | A | The findings of the independent check: the distances that are off by one unit, the hash of `log`, what the hash of the code doesn't cover, narrow types that are rounded twice | done |
 | B | What the narrow types still lack: the plan above never said what that is, so the list comes first | done |
 | C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | done: CI passed it on Windows, Linux and macOS at f92114f |
-| D | A script for the long sweeps of `f64` and the powers that can stop and go on | done; steps 1 to 6 of the sweeps are through |
+| D | A script for the long sweeps of `f64` and the powers that can stop and go on | done, and the sweeps are through |
 | E | The hard cases of `sin`, `cos` and `tanh`, when the run over their parts is through | done |
+| F | One more term in `pow64`, and a promise that is proven by hand (math-14) | done |
 
 The code of the `f32` functions doesn't change in any of them. It is what the run over all arguments checks.
 
@@ -388,13 +389,13 @@ follows `exp64`, with its care for results below the normal range.
 
 | Source of the error in `f64`, for `x` beside 1.0078 and an exponent of 709 | `x` below it | `x` above it |
 |---|---|---|
-| The series of `ln` ends at `r^9/9`. What it leaves out, `r^10/10`, is `2^-66.3` of `ln x` | 0.070 | 0.059 |
+| The series of `ln` ends at `r^10/10`. What it leaves out is `r^11/11` | 0.0005 | 0.0005 |
 | The roundings around `r^3/3` and what follows, which are `2^-15.6` of `ln x`: 7.3 below and 8.2 above, in units of `2^-53` of them | 0.105 | 0.113 |
 | `r` has a second part above the step, and `r^2` times that part is left out | 0 | 0.021 |
 | The last step, as in `exp64` | 0.036 | 0.036 |
-| Together, if all of them add up | 0.211 | 0.230 |
+| Together, if all of them add up | 0.142 | 0.171 |
 
-So the bound by hand is 0.73 ulp with the last rounding. Measured before the last rounding: up to 0.132 below, and 0.151 above.
+So the bound by hand is 0.671 ulp with the last rounding, and `pow64` promises less than 0.68. Measured before the last rounding: up to 0.088 below, and 0.097 above.
 
 The 7.3 and 8.2 are these roundings, each at its largest, as a part of the sum `tail` in the code. A rounding is half a last bit, so it weighs
 less where the number is just below a power of 2:
@@ -408,34 +409,40 @@ less where the number is just below a power of 2:
 | `m low`, and the sum `p1` | 1 + 1 | 1 + 1 |
 | Together | 7.3 | 8.2 |
 
-The other roundings are under a thousandth of these. An exponent of 709.8 makes one unit 0.0144 of a step below, and 0.0139 above.
+The other roundings are under a thousandth of these. The three of the last term belong to them: the constant 1/10, its product with `r`, and
+the difference `1/9 - r/10`. They only change the sum `1/9 - r/10` by a few `2^-53` of itself, and `r^6` times that sum is less than `2^-43` of `tail`. An exponent of 709.8 makes one unit 0.0144 of a step below, and 0.0139 above.
 
-**So 0.62 ulp isn't proven, and it isn't true.** An earlier version of this table had 0.12 and 0.62. It counted four roundings and forgot what is
-left out. The comment in `pow64.efe` still says "less than 0.62 ulp". This pair misses it:
+**The term `r^10/10` is new since 2026-12-29.** Until cdf9e38 the series ended at `r^9/9`. That left out 0.070 of a step below and 0.059 above, always with
+the same sign, so the bound by hand was 0.73. But the comment in `pow64.efe` promised 0.62: the first version of this table counted four roundings and
+forgot what is left out. This pair missed it:
 
-| `x` | `y` | Efe gives | The nearest | Error |
-|---|---|---|---|---|
-| `3ff0200b14d27778`, about 1.007823 | `40f5ff54566cd8e3`, about 90101.3 | `7f3ef9addcb476e8` | `7f3ef9addcb476e7` | 0.64140 ulp |
+| `x` | `y` | Before | Now, the nearest | Error before | Error now |
+|---|---|---|---|---|---|
+| `3ff0200b14d27778`, about 1.007823 | `40f5ff54566cd8e3`, about 90101.3 | `7f3ef9addcb476e8` | `7f3ef9addcb476e7` | 0.64140 ulp | 0.35860 ulp |
 
-Three computations agree on it to 0.00001: `exact.py`, `exact64.rs`, and the reference that the second independent check wrote for itself. The owner's
-limit for `f64` is 1 ulp, and nothing found comes near that. What changes, the code or the promise, isn't decided: see
-"The second independent check" in section 6.
+Three computations agree on both errors to 0.00001: `exact.py`, `exact64.rs`, and the reference that the second independent check wrote for itself.
+
+*The form.* The code has `tables.PART9 - r .* 0.1` where it had `tables.PART9`. A plain `0.1` and not a new entry in `tables.efe`: that file is shared with the `f32`
+functions, and any error of the constant is far too small to matter. The outside reviewer tried the same form.
 
 *Where the error is largest.* Where `r` is large and `ln x` is not larger, and that is only next to the table step at 1.0078125. Below it `c` is 1 and
 `r` is `x - 1`, up to 1/128. Above it `c` is 0.9846 and `r` starts at -0.0077. At the other steps `ln x` is at least twice as large as `r`, or `r` is
-smaller. By hand, what the series leaves out is at most 0.017 of a step at every other table step. Searched with 35 to 38 million random pairs each, with exponents from 600 to 709.7 in
-size:
+smaller. What is left there are the roundings of `tail`, which weigh most where `tail` is
+the largest part of `ln x`. Searched with random pairs, 35 to 38 million each before and 51 to 53 million each now, with exponents from 600 to 709.7 in size:
 
-| `x` | Largest error before the last rounding | After it |
-|---|---|---|
-| 0.7071 to 1.4142 | 0.109 | 0.573 |
-| 0.97 to 0.98 | 0.028 | 0.527 |
-| 0.988 to 0.9885 | 0.030 | 0.528 |
-| 0.9955 to 0.9962 | 0.037 | 0.532 |
-| 1.0076 to 1.0078125 | 0.118 | 0.606 |
-| 1.0078125 to 1.0082 | 0.135 | 0.616 |
-| 1.0155 to 1.016 | 0.027 | 0.526 |
-| 1.02 to 1.03 | 0.053 | 0.541 |
+| `x` | Before the last rounding: old | new | After it: old | new |
+|---|---|---|---|---|
+| 0.7071 to 1.4142 | 0.109 | 0.066 | 0.573 | 0.543 |
+| 0.97 to 0.98 | 0.028 | 0.028 | 0.527 | 0.526 |
+| 0.988 to 0.9885 | 0.030 | 0.031 | 0.528 | 0.528 |
+| 0.9955 to 0.9962 | 0.037 | 0.037 | 0.532 | 0.534 |
+| 1.0076 to 1.0078125 | 0.118 | 0.073 | 0.606 | 0.560 |
+| 1.0078125 to 1.0082 | 0.135 | 0.086 | 0.616 | 0.570 |
+| 1.0155 to 1.016 | 0.027 | 0.028 | 0.526 | 0.526 |
+| 1.02 to 1.03 | 0.053 | 0.042 | 0.541 | 0.534 |
+
+Another 61 million pairs from 0.7071 to 1.4142, with exponents from 700 and results in the upper part of a binade, gave at most 0.554 with the new code. So the 0.58 of the tests
+holds outside the region with room to spare.
 
 **A term that is easy to forget.** In `e^(p+q)`, `p = whole ln2/32 + u`, and the series has to run over `u + q`, not over `u`
 with `q` added at the end: that leaves out `q u`. In `f64` it is up to `2^-50.5` of the result, and the first version was
@@ -451,7 +458,7 @@ wrong by up to 5 ulp. In `f32` it is `2^-53.5`, which the bound allows, but `pow
   every pair is compared.
 - *The special cases* by a function written by hand, 30 values for each argument, in the scalar and the wide form.
 - *Sweeps* over rectangles of patterns against integers in Rust: five in `f32` with 16,384 pairs each and nine in `f64`
-  with 8,192. By hand any number. Two of the nine lie where `pow64` is least precise, and have a bound of 0.62 instead of 0.58.
+  with 8,192. By hand any number. Two of the nine lie where `pow64` is least precise, and have a bound of 0.595 instead of 0.58.
 
 ## 5. Design Decisions
 
@@ -512,8 +519,12 @@ Otherwise a piece that was finished with the old rectangle would count for the n
 **math-12. The hash over results keeps its old pairs.** The rectangles of the sweeps changed, but the hash still uses the ones from before.
 So its number stays the one that three systems have confirmed.
 
-**math-13. The 0.58 for `pow64` stays, except in one named region.** There the bound is the promised 0.62. A bound of 0.62 everywhere would
-hide a loss of precision elsewhere.
+**math-13. The 0.58 for `pow64` stays, except in one named region.** There the bound is 0.595, just above the largest error that was found, 0.5905. A
+looser bound there, or everywhere, would hide the loss of a term.
+
+**math-14. One more term in `pow64`, and a new promise,** the owner, 2026-12-29 (decision 365). The choice was between the term `r^10/10` and only a
+higher number in the comment, 0.73. The term takes away the largest single part of the error, and that part always had the same sign. It costs
+two operations for each call. The comment now says 0.68, because that is what the count by hand proves. The largest error found is smaller.
 
 ## 6. Verification
 
@@ -547,7 +558,7 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 18 s in a de
 | `the_integer_bounds_agree_with_the_reference` | `exact64.rs` against Python's distances |
 | `the_bounds_of_a_logarithm_hold` | The bounds of `exact64::log` at six arguments, against `exact.py` with 300 bits |
 | `power::*`, `power64::*` | The checks of 4.8 |
-| `the_promise_of_pow64_is_not_kept_yet` | The pair of 4.8 still has an error of 0.6414 ulp. It fails when `pow64` changes |
+| `powers_beside_a_table_step` | The 16 reference pairs of `pow64` near `x` = 1.0078: at most 0.595 ulp, and the pair that missed the former promise has the nearest result |
 | `a_sweep_over_f64` | 32,768 arguments or more of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
 | `the_code_is_the_one_that_was_checked` | The code of all five functions is what passed for all 2^32 arguments |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
@@ -715,7 +726,7 @@ counts as exactly that middle and goes to the even one, because the bounds are a
 **One bound.** `**` in `f32` may be off by up to 0.5000001 ulp, so it may miss the nearest `f32` where the exact
 result is that close to a middle. If that middle lies right beside a middle of the narrow type, the narrow result is
 the neighbour of what this test asks for. That would be allowed, and no pair has shown it. Trying
-all 2^32 pairs of a type settles it. That is step 7 of the long sweeps.
+all 2^32 pairs of a type settles it. That was step 7 of the long sweeps: every pair gives just what this test asks for, in both types.
 
 **All 16-bit patterns in the scalar form** take too long for `cargo test`, so it takes every 61st.
 
@@ -766,7 +777,7 @@ Rounding `pow32` to 46 bits instead of 48 still passes, as 4.8 and the list abov
 
 ### The long sweeps of `f64` and the powers
 
-Steps 1 to 6 are through since 2026-12-29, 01:27, and step 7 runs. `sweep64b.sh` in the folder `_lead2/long`, outside the repository, runs them with two threads at the lowest
+All steps are through since 2026-12-29. `sweep64b.sh` in the folder `_lead2/long`, outside the repository, runs them with two threads at the lowest
 priority, in pieces of up to about 2.5 minutes, and goes on from a log of what is finished. An item of `EFE_MATH_SWEEP` takes a
 range of blocks for that: `pow:32:0-15` is the first half of `pow:32`. Both halves together try the same arguments as the whole.
 
@@ -779,13 +790,13 @@ range of blocks for that: `pow:32:0-15` is the first half of `pow:32`. Both halv
 | 5 | `pow32`: four rectangles of 32 blocks, and `pow_tiny`, one of 32 | 160 | 4 min |
 | 6 | `pow64`: seven rectangles of 20 blocks | 140 | 5 min |
 | 7 | `**` in `f16`, and in `bf16`: every pair | 2 x 4,096 | 90 min each |
-| 8 | `pow64_near`: two rectangles where the error is largest. Not in the script yet: it waits for the decision about `pow64` | | |
+| 8 | `pow64_near`: two rectangles of 40 blocks where the error is largest | 80 | 3 min |
 
-The times come from two to four blocks of each kind, measured with two threads while the other check ran. Step 7 is new. If `pow64` changes, step 6
-has to run again. All pairs of a rectangle are different, which the test
+The times come from two to four blocks of each kind, measured with two threads while the other check ran. Step 7 is new. Steps 6 and 8 ran
+with the new `pow64`, with a log of their own. All pairs of a rectangle are different, which the test
 checks now. Before, the fifth one of `pow32` had only 2^23 different pairs, so its 32 blocks were 8 blocks four times.
 
-**Results of steps 1 to 6** (Windows 11, release build of eea3744, whose Efe code is the one of today). Every result is within its bound:
+**Results** (Windows 11, release builds). Every result is within its bound:
 
 | Sweep | Results | Largest error in ulp | Bound |
 |---|---|---|---|
@@ -794,11 +805,23 @@ checks now. Before, the fifth one of `pow32` had only 2^23 different pairs, so i
 | `sin` | 100,663,296 | 0.50714 | 0.55 |
 | `cos` | 100,663,296 | 0.50633 | 0.55 |
 | `tanh` | 100,663,296 | 0.58545 | 0.65 |
-| `pow32` | 142,606,336 different pairs | 0.5000000, and 3 not the nearest | 0.5000001 |
-| `pow64`, without the region beside 1.0078 | 146,800,640 | 0.52608 | 0.58 |
+| `pow32` | 142,606,336 different pairs, and 33,554,432 of `pow_tiny` | 0.5000000, and 4 not the nearest | 0.5000001 |
+| `pow64` until cdf9e38, without the region beside 1.0078 | 146,800,640 | 0.52608 | 0.58 |
+| **`pow64` now**, the same pairs | 146,800,640 | 0.52608 | 0.58 |
+| **`pow64` now**, beside 1.0078 | 83,886,080 | 0.57490 | 0.595 |
+| `**` in `f16` | 4,294,967,296: every pair | none is wrong; 2,470,176,774 need arithmetic | |
+| `**` in `bf16` | 4,294,967,296: every pair | none is wrong; 3,149,859,334 need arithmetic | |
 
-They ran with the script from before, `sweep64.sh`. There the fifth rectangle of `pow32` had 8 blocks of different pairs. Its new form, `pow_tiny`, hasn't run in full: 2 of its
-32 blocks passed. In step 7 the last piece of `pow_f16`, 64 blocks, passed with the corrected test, with 0 pairs that need arithmetic. The old test asked for more than 1 in 100 there.
+| Which build | What it ran |
+|---|---|
+| eea3744 | `exp`, `log`, `sin`, `cos`, `tanh`, `pow32`, the old `pow64`, and `pow_f16` in the blocks 0 to 671 |
+| 9a2df40 | `pow_tiny`, `pow_f16` from block 672 on, and `pow_bf16` |
+| a6c24f3 | the new `pow64` |
+
+Between eea3744 and a6c24f3 only `pow64.efe` changed in the Efe code, and nothing in the interpreter (`git diff`). The powers in `f32` and the narrow types go through `pow32.efe`, which
+doesn't use `pow64.efe`. So their results count for the code of today. "Wrong" in a 16-bit type means: not the nearest `f32`, rounded again.
+
+The build of eea3744 still had the old fifth rectangle of `pow32`, with 8 blocks of different pairs. The last piece of `pow_f16` has 0 pairs that need arithmetic. The old test asked for more than 1 in 100 there.
 
 ### Where this stopped (2026-12-24, 19:19)
 
@@ -842,17 +865,17 @@ putting the old code back: then the new tests fail. For the last piece of `pow_f
 | Finding | State |
 |---|---|
 | The last piece of `pow_f16` in the long sweep fails although every pair is right: its `x` are only -infinity and NaNs, and the test wanted 1 of 100 pairs to need arithmetic | Corrected. The share is counted among the pairs whose `x` is finite and not 0. A sweep that computes nothing where it should still fails |
-| `pow64` is off by 0.5971 and 0.5954 ulp at two pairs, above the 0.58 of the tests | Both pairs are in `pow.txt`, and two rectangles cover the region. **More searching found 0.64140, above the promised 0.62.** Open, see below |
+| `pow64` is off by 0.5971 and 0.5954 ulp at two pairs, above the 0.58 of the tests | Both pairs are in `pow.txt`, and two rectangles cover the region. **More searching found 0.64140, above the promised 0.62.** Settled with one more term, see below |
 | The fifth rectangle of `pow32` repeats its pairs after 2^23 | Corrected: `y` from 1/16 to 1, so 2^25 different pairs, all of its 32 blocks. The others had enough: 2^26, 2^26, 2^30 and 2^25, and 2^52 or more in `f64` |
 | `exact64::log` for k = 0: the result can be 7.92 units above the lower bound, and the bound allowed 6 | Corrected to 11, derived again. The most in 66,001 arguments was 9.05. Results of `exact64::pow` don't change: it uses the lower bound only, and has 2^40 units to spare |
 | `error32` stops the test for `y ln x` between about -746 and -730, because it needs a power of 2 above 2^1023 | Corrected, and tested with 0.5 and 2 to such powers |
 | Texts that claimed too much or were out of date | Corrected |
 
 *Found while correcting:* `powers_of_f64_at_the_reference_pairs` compared nothing finer than about 1,000 steps. It turned the patterns of two results into `f64`s
-before it subtracted them, and their last bits were lost. Now it subtracts integers. Every reference pair passes the 0.58, but for the two new ones, which have the 0.62. The sweeps
+before it subtracted them, and their last bits were lost. Now it subtracts integers. Every reference pair passes the 0.58, but for the two new ones, which had the 0.62 then. The sweeps
 and the other functions weren't affected: they compare in another way.
 
-**The open question: `pow64` and 0.62 ulp.** Two searches took random pairs with results in the upper part of a binade and exponents from 700 to
+**`pow64` and 0.62 ulp.** Two searches of the old code took random pairs with results in the upper part of a binade and exponents from 700 to
 709.7 in size:
 
 | `x` | Pairs | Above 0.60 | Above 0.61 | Above 0.62 | Largest |
@@ -861,17 +884,20 @@ and the other functions weren't affected: they compare in another way.
 | 1.0078125 to 1.0079 | 122,913,127 | 10,497 | 1,814 | 206 | 0.64141 |
 
 The searches ran a copy of `pow64` in Rust. At the eight worst pairs that were tried again the Efe code gives the same error, by two references in Python.
-Two ways out. Both keep the owner's limit of 1 ulp:
+The owner chose one more term and a new promise (math-14). The outside reviewer had tried that term on Linux at cdf9e38, against mpmath with 300 bits: 0.3586 instead of 0.6414 at the pair of 4.8,
+and at most 0.550 in 134,000 random pairs. The same two searches with the new code, with other random pairs:
 
-| | What changes | Bound by hand, so the new promise | Largest error found |
-|---|---|---|---|
-| A | The code and the promise. One more term of the series, `- r^10/10`: a product and a difference more in `pow64.efe`. Tried in a copy: at the worst pair the error is 0.359 instead of 0.641, the hash over results stays the same, and only the two tests that expect today's errors fail | 0.68 | 0.59047, in 123 million pairs of the two regions |
-| B | Only the promise, in the comment of `pow64.efe` | 0.73 | 0.64141 |
+| `x` | Pairs | Above 0.58 | Above 0.60 | Largest |
+|---|---|---|---|---|
+| 1.00775 to 1.0078125 | 176,960,603 | 0 | 0 | 0.57437 |
+| 1.0078125 to 1.0079 | 171,763,242 | 5 | 0 | 0.58622 |
 
-With A, too, 0.62 is only measured and not proven, so the comment has to change in both cases. **Recommended: A.** It takes away the largest single part of the error, and that part always has
-the same sign. It costs two operations for each call. After it step 6 of the long sweeps runs again, about 5 minutes, and `pow64_near` can join the script.
+A search before the change, with the term in the Rust copy only, had taken 123 million pairs of both regions and found 0.57441 and 0.59047, with 7 above 0.58. So the largest error is still above the step, but at other pairs. Six of
+these worst pairs are in `pow.txt` now, beside the ten worst of the old code. The Efe code gives the same errors at all 16, by two references in Python.
 
-Until that is decided the code is as it was, the pair stands in the test `the_promise_of_pow64_is_not_kept_yet`, and `sweep64b.sh` leaves the region out: a sweep there would stop at the first pair above 0.62.
+**The old code fails the new tests.** In a copy with the old line in `pow64.efe`, `powers_beside_a_table_step` finds 10 of its 16 pairs above 0.595, and `powers_of_f64_at_the_reference_pairs` fails too.
+The other 29 tests pass, also `the_same_bits_on_every_system`: its number is the same for the old and the new code, so none of its 28,928 results of `pow64` changed.
+With the new term added instead of subtracted four tests fail, also a short sweep and the hash.
 
 **Faults for the new tests.** One at a time, in a copy:
 
@@ -881,7 +907,8 @@ Until that is decided the code is as it was, the pair stands in the test `the_pr
 | `error32` divides once, as before | `powers_far_below_the_range` |
 | The test counts no arithmetic for narrow powers, or takes every number for a NaN | `a_sweep_over_powers_of_16_bits`, `special_powers_of_narrow_types` |
 | The rectangle of `pow_tiny` as before, in a long sweep | `a_sweep_over_powers` |
-| 0.58 also beside the table step | `powers_of_f64_at_the_reference_pairs`, `a_sweep_over_powers_of_f64` |
+| 0.58 also beside the table step, with the old `pow64` | `powers_of_f64_at_the_reference_pairs`, `a_sweep_over_powers_of_f64` |
+| The old `pow64` | `powers_beside_a_table_step`, `powers_of_f64_at_the_reference_pairs` |
 | The patterns subtracted as `f64`s, as before | `powers_of_f64_at_the_reference_pairs` |
 
 ### Where this stands (2026-12-29)
@@ -891,22 +918,20 @@ argument is unchecked. The Efe code of these functions is the same today, and th
 
 **What isn't checked:**
 
-- Every pair of `f16` and `bf16` for `**`: step 7 of the long sweeps, which runs. And `pow_tiny`.
-- `f64` and the powers in `f32` and `f64` at all arguments: no sweep can try 2^64 of them. `pow64` beside 1.0078 has only the searches above.
+- `f64` and the powers in `f32` and `f64` at all arguments: no sweep can try 2^64 of them.
 - All arguments on Linux, macOS and ARM. CI runs the tests there, with some arguments of each function.
 - Rust 1.85: CI builds the workspace with it. The tests ran with 1.95.0 only.
 - Native code: no backend compiles these functions yet.
 
 **CI at f92114f:** Windows 1,482 passed, none failed, 88 ignored. Linux and macOS 1,467 passed, none failed, 57 ignored each.
-After that commit only the tests of the math functions, the reference file `pow.txt` with its script, and this record changed. Here on Windows 11, x86-64, rustc 1.95.0,
-`runtime_math` passes with 31 tests in a debug and in a release build, `docs` passes, and `cargo fmt` and `clippy` are clean. `make_power.py --check` passes with Python 3.12.10. The whole suite didn't run again.
+Since then `pow64.efe`, the tests of the math functions, their reference files with the scripts, and documents changed. No CI has run the new `pow64` when this is written. Here, on Windows 11, x86-64, rustc 1.95.0, the
+whole suite at a6c24f3 in pieces, debug: 121 groups, 1,485 passed, none failed, 88 ignored. `runtime_math` passes with 31 tests in a debug and in a release build. `cargo fmt` and `clippy` are clean, and
+`cargo +1.85 check` passes for `runtime_math`. `check.py` and the three scripts with `--check` pass, with Python 3.12.10. Only documents changed after that.
 
 **Next:**
 
-1. The owner decides about `pow64`: A or B above.
-2. The rest of the long sweeps, with `sweep64b.sh`. The largest errors of all sweeps go into `LARGEST_ERRORS` of `make.py` and `make_power.py`, where Python confirms them. If
-   `pow64.efe` changes, the lines of `pow64` have to leave the log first, because they stand for the old code.
-3. Row 16: the interpreter uses these functions.
+1. CI on the three systems with the new `pow64`.
+2. Row 16: the interpreter uses these functions.
 
 ## 7. Related Docs
 
