@@ -422,7 +422,7 @@ pub fn conversions(types: &[Type]) -> Cases {
     out
 }
 
-fn not_converted(v: i128, to: Type) -> String {
+pub fn not_converted(v: i128, to: Type) -> String {
     format!(
         "can't convert {v} to `{}`, which holds {} to {}|",
         to.name, to.low, to.high
@@ -1006,7 +1006,7 @@ fn all_{name}() {{
 }
 
 /// `all` is what case 0 does, and `one` what any other does.
-fn main(all: &str, one: &str) -> String {
+pub fn main(all: &str, one: &str) -> String {
     format!(
         "pub fn run(n: i64) {{\n    if n == 0 {{\n{all}        return;\n    }}\n    print(\"case\", n);\n{one}}}\n"
     )

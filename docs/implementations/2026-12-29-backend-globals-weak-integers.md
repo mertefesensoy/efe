@@ -28,6 +28,8 @@ Filled in part by part; the whole table comes with part 7.
 | `compiler/backend/globals.efe` | New: the initializers as functions, what `_start` does with them, and the places |
 | `compiler/backend/graph.efe` | Several roots. Each bound is the largest one over the roots |
 | `compiler/backend/facts.efe` | Looks at the initializers instead of refusing each global, and covers `global.get` |
+| `compiler/backend/weak.efe` | New: numbers without a type. How one stands in two words, and how it gets a type |
+| `runtime/fail.efe`, `print.efe`, `wide.efe` | The report of a number that gets a type that can't hold it, and printing one |
 | `compiler/backend/body.efe`, `names.efe`, `program.efe`, `compiler/build.efe` | `global.get`, `global.<name>`, and the program with its initializers |
 
 ## 3. Implementation Approach
@@ -85,6 +87,12 @@ Comes with the ops.
 - **backend-52. The stack is bounded for each root by itself.** An initializer with a large frame and `main` with a deep recursion don't add up, since one
   ends before the other starts. The bounds go once over the groups of the graph for all roots together, so many globals cost nothing more.
 - **backend-53. The name of an initializer is that of its global with a blank and `init`.** The error of too much stack names the global instead: "computing the global `N` takes … bytes".
+- **backend-55. In memory the code has the lower address, in the frame as in a global.** In registers the payload is in `rax` and the code in `rdx`.
+  A name takes no offset in the assembler's language, so the payload of a global needs a `lea` first.
+- **backend-56. A type without code for its check stops the assembler.** `number.fits` treated each unknown type as a `u32`. Now it gives a line that
+  isn't an instruction. So a mistake there can't become a program with a wrong check.
+- **backend-57. IR in which a number loses its type, or gets one without a check, is refused.** Only `global.get`, `convert` and `adapt` give a
+  type to a number without one, and no op takes a type away. The checker makes no other IR.
 - **backend-54. A `global.get` of a typed global as another type is refused.** The checker makes none, but the reader of the IR lets it through.
 
 ## 6. Verification
@@ -96,11 +104,13 @@ Each part gets its tests with it: native programs against `efe run`, goldens, re
 - `refuses_globals` (`backend_text.rs`) said that every global is refused. Three of its programs compile now. It has the types that are still refused, and what is refused in an initializer, with places in two files.
 - `goes_through_every_golden` expected that refusal for each program with a global. It expects it now, with the type, where the first global has a type that isn't covered.
 - `bounds_of_random_graphs` has 300 graphs with up to three roots besides its 600 with one, which are the same as before. `bounds_of_several_roots` is new. The tools `walk.efe`, `stack.efe`, `ops.efe` and `sweep.efe` pass a list of roots or the module with its initializers.
-- The list of ops in the unit test of `native.rs` has `global.get`.
+- The list of ops in the unit test of `native.rs` has `global.get` and `adapt`.
+- `refuses_ops_that_are_not_covered` and `refuses_other_untyped_numbers` said that every bare number is refused, as in `print(4)`. It is covered now. They have what is still refused.
+- In `build.rs`, four tests used a bare number as an example of what isn't covered. `what_is_not_covered_yet_is_shown_in_plain_words` uses `len("abc")` now. `a_number_for_an_i16_builds` builds its program without a change.
 
 ## 7. What is done, and what comes next
 
-Parts 1 and 2. Next is part 3, the two words of a weak integer. Until then a global without a type is refused.
+Parts 1 to 3. Next is part 4, the ops on weak integers. Until then each of them is refused on `{integer}`.
 
 ## 8. Related Docs
 

@@ -6,6 +6,7 @@
 // IR, and stores the value before it calls the next one.
 
 import backend.names;
+import backend.number;
 import ir.module as m;
 
 /// `module` with its initializers behind its own functions, in the order of the globals. **What
@@ -43,9 +44,13 @@ pub fn computed(module: m.Module) -> str {
     for i in 0..len(module.globals) {
         let init = module.funcs[first(module) + i];
         out = out + f"  call {names.function(names.Role.Program, init.name)}\n";
-        if takes_words(module.globals[i]) {
-            out = out + f"  mov qword ptr [rip + {names.global(module.globals[i].name)}], rax\n";
-        }
+        let place = names.global(module.globals[i].name);
+        out = out + match words(module, module.globals[i]) {
+            0 => "",
+            1 => f"  mov qword ptr [rip + {place}], rax\n",
+            // The code first. A name takes no offset, so the payload needs two instructions.
+            _ => f"  mov qword ptr [rip + {place}], rdx\n  lea rcx, [rip + {place}]\n  mov qword ptr [rcx + 8], rax\n",
+        };
     }
     out
 }
@@ -55,14 +60,15 @@ pub fn computed(module: m.Module) -> str {
 pub fn places(module: m.Module) -> str {
     let mut out = "";
     for g in module.globals {
-        if takes_words(g) {
-            out = out + f"{names.global(g.name)}:\n  .zero 8\n";
+        let size = 8 * words(module, g);
+        if size > 0 {
+            out = out + f"{names.global(g.name)}:\n  .zero {size}\n";
         }
     }
     if out == "" { "" } else { "\n.bss\n.p2align 3\n" + out }
 }
 
-/// A `()` takes no word, so it has no place.
-fn takes_words(g: m.Global) -> bool {
-    g.ty.n != m.UNIT
+/// How many words a global takes: none for a `()`, and a code and a payload for a number without a type.
+fn words(module: m.Module, g: m.Global) -> i64 {
+    if g.ty.n == m.UNIT { 0 } else if number.elem(module, g.ty) == m.Elem.WeakInt { 2 } else { 1 }
 }

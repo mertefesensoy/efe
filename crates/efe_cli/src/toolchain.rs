@@ -43,6 +43,7 @@ const COMPILER: Files = files![
     "backend/program.efe",
     "backend/read.efe",
     "backend/scalar.efe",
+    "backend/weak.efe",
     "build.efe",
     "ir/check.efe",
     "ir/module.efe",

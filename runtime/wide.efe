@@ -96,3 +96,18 @@ pub fn group(high: u64, low: u64, n: u64) -> u64 {
     d = d + c % 1000000000 * 4294967296;
     d % 1000000000
 }
+
+// ----- Numbers without a type -----
+
+// Two words: `payload` is an `i64` if `code` is 17, and a `u64` if it is 18. The code may have the
+// marks 32 and 64 on it. Both words come as a `u64`, so a payload of 2^64 - n stands for -n if the code is 17.
+
+/// Whether the number is below 0.
+pub fn below(code: u64, payload: u64) -> bool {
+    if code % 32 == 17 { payload >= 9223372036854775808 } else { false }
+}
+
+/// The number without its sign.
+pub fn size_of(code: u64, payload: u64) -> u64 {
+    if below(code, payload) { 18446744073709551615 - payload + 1 } else { payload }
+}

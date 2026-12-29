@@ -12,6 +12,7 @@ pub mod nested;
 pub mod planted;
 pub mod random;
 pub mod scan;
+pub mod weak;
 pub mod whole;
 
 use std::collections::HashSet;

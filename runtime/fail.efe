@@ -170,14 +170,14 @@ fn zero(op: u64, negative: bool, size: u64) {
 
 /// The type `code` can't hold `v`.
 pub fn convert_i64(v: i64, code: u64) {
-    convert(v < 0, wide.size(v), code);
+    beyond(v < 0, wide.size(v), code, 0);
 }
 
 pub fn convert_u64(v: u64, code: u64) {
-    convert(false, v, code);
+    beyond(false, v, code, 0);
 }
 
-fn convert(negative: bool, size: u64, code: u64) {
+fn beyond(negative: bool, size: u64, code: u64, hint: u64) {
     report.begin();
     output.text(raw.text("can't convert "));
     signed(negative, 0, size);
@@ -185,7 +185,7 @@ fn convert(negative: bool, size: u64, code: u64) {
     output.text(name(code));
     output.text(raw.text("`, which holds "));
     output.text(range(code));
-    report.finish(0);
+    report.finish(hint);
 }
 
 // ----- A shift -----
@@ -329,4 +329,27 @@ pub fn internal(place: u64) {
     output.text(raw.text("internal error in the native runtime, at "));
     report.line_of(place);
     report.finish(0);
+}
+
+// ----- Numbers without a type -----
+
+// Each comes as its code, which may have marks, and its payload (section 4). They stand at the
+// end, because a report about the runtime itself shows the lines of this file.
+
+/// The type `to` can't hold the number.
+pub fn convert(code: u64, payload: u64, to: u64) {
+    beyond(wide.below(code, payload), wide.size_of(code, payload), to, if code / 64 % 2 == 1 { after_bits(to) } else { 0 });
+}
+
+/// The hint for a number that a bit operation has made.
+fn after_bits(to: u64) -> u64 {
+    if to == 2 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!i4(0x0F)`"); }
+    if to == 3 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!i8(0x0F)`"); }
+    if to == 4 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!i16(0x0F)`"); }
+    if to == 5 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!i32(0x0F)`"); }
+    if to == 6 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!i64(0x0F)`"); }
+    if to == 7 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u8(0x0F)`"); }
+    if to == 8 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u16(0x0F)`"); }
+    if to == 9 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u32(0x0F)`"); }
+    raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u64(0x0F)`")
 }

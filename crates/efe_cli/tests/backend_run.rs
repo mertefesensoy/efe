@@ -20,6 +20,7 @@ use backend_common::blocks::Seed;
 use backend_common::flow;
 use backend_common::nested;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
+use backend_common::weak;
 use backend_common::whole::{self, Stop};
 use backend_common::{
     FRAMES, Program, assemble, compile, compile_all, compile_with, file, functions, modules,
@@ -1079,6 +1080,34 @@ fn untyped_counts() {
         let got = output(Command::new(&exe).env("EFE_CASE", k.to_string()));
         assert_eq!(show(&got), want);
     }
+}
+
+/// Numbers without a type: globals of them, and errors where one gets a type.
+#[test]
+fn weak_numbers() {
+    let src = text(&file("weak.efe"));
+    assert_eq!(src.matches(WHICH).count(), 1);
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("weak_numbers", &source);
+    assert_eq!(cases.agree(0).status.code(), Some(0));
+    // In an initializer, for a global of the type `i8`.
+    for case in [1, 2] {
+        let text = show(&cases.agree(case));
+        let want = "status Some(3)\nruntime error: can't convert 200 to `i8`, which holds -128 to 127\n  --> main.efe:16:13\n";
+        assert!(text.starts_with(want), "{text}");
+    }
+    // In a function whose result has a type, called by `main`.
+    for (case, line) in [(3, 24), (4, 29), (5, 30)] {
+        let text = show(&cases.agree(case));
+        assert!(text.starts_with("status Some(3)\n12 "), "{text}");
+        assert!(text.contains(&format!("--> main.efe:{line}:")), "{text}");
+    }
+}
+
+/// Into each type, from both sides of its limits.
+#[test]
+fn weak_conversions() {
+    whole_cases("weak_conversions", &[weak::conversions()], false);
 }
 
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,

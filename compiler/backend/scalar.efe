@@ -12,6 +12,9 @@ import ir.module as m;
 /// shift may have different from `of`. `first` is the number of the next free local label.
 pub fn binary(op: m.BinOp, of: m.Elem, other: m.Elem, right: str, first: i64) -> number.Code {
     let signed = number.is_signed(of);
+    if number.width(of) == 0 && of != m.Elem.Bool {
+        return number.NONE;
+    }
     match op {
         m.BinOp.Eq => compare(right, "e"),
         m.BinOp.Ne => compare(right, "ne"),
@@ -151,6 +154,9 @@ fn divided_narrow(op: m.BinOp, of: m.Elem, right: str, first: i64) -> number.Cod
 /// `rax << right` or `rax >> right`. The count may be of any whole type. One that is below 0 is a
 /// very large number without its sign, so one comparison finds that too.
 fn shift(left: bool, of: m.Elem, count: m.Elem, right: str, first: i64) -> number.Code {
+    if number.width(of) == 0 || number.width(count) == 0 {
+        return number.NONE;
+    }
     let move = if left {
         // What is pushed out of the type is gone.
         "  shl rax, cl\n" + number.narrowed(of)
@@ -166,6 +172,9 @@ fn shift(left: bool, of: m.Elem, count: m.Elem, right: str, first: i64) -> numbe
 
 /// `wrapping_add` and the other two: the low bits of the exact result, whatever stands above.
 pub fn wrapping(name: m.Builtin, of: m.Elem, right: str) -> number.Code {
+    if number.width(of) == 0 {
+        return number.NONE;
+    }
     let code = match name {
         m.Builtin.WrappingAdd => f"  add rax, {right}\n",
         m.Builtin.WrappingSub => f"  sub rax, {right}\n",
@@ -189,6 +198,9 @@ pub fn negative(of: m.Elem, first: i64) -> number.Code {
 
 /// `abs(rax)`. The smallest number of a signed type has no opposite in it.
 pub fn absolute(of: m.Elem, first: i64) -> number.Code {
+    if number.width(of) == 0 {
+        return number.NONE;
+    }
     if !number.is_signed(of) {
         return number.plain("");
     }

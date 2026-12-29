@@ -1,0 +1,56 @@
+// Weak integers: numbers without a type of their own (`backend.md`, sections 4 and 10).
+//
+// One is two words. The **payload** is the number, and the **code** says how to read it: 17 for an
+// `i64`, and 18 for a `u64` above 2^63 - 1. A code may have two **marks** on it: 32, "made by `/`",
+// and 64, "made by a bit operation". So nothing here may compare a code before it has masked
+// it. The lowest bit is enough: it is 1 for code 17, and 0 for code 18.
+//
+// **Every op widens first.** The payload and a high word above it are the exact number in 128 bits
+// with a sign. The high word is 0 or -1. The op computes in two words, and `coded` finds the
+// code of the result from its value, since nothing else decides it (decision 313).
+//
+//     rax, rdx    the left side, its payload and its high word, and then the result
+//     rcx, r8     the right side
+//     r9          the marks of the result
+//     r10         for the steps between
+
+import backend.convert as conversion;
+import backend.number;
+import ir.module as m;
+
+/// Where one is: the texts of its payload and its code, as `mov` takes them.
+pub struct Side { payload: str; code: str; }
+
+/// The code of the untyped constant `digits`. It has no marks.
+pub fn code_of(digits: str) -> str {
+    if conversion.constant(digits, m.Elem.I64) == "" { "18" } else { "17" }
+}
+
+/// The lines that put the payload into `rax` and the code, with its marks, into `rdx`. That is where the
+/// result of an op is, and what an initializer gives back.
+pub fn loaded(s: Side) -> str {
+    number.moved("rax", s.payload) + f"  mov rdx, {s.code}\n"
+}
+
+// ----- As a number with a type -----
+
+/// The number in `rax` with the code in `rdx`, as one of the type `to`. If it isn't one, the report gets
+/// both words, because the marks decide about the hint.
+pub fn convert(to: m.Elem, first: i64) -> number.Code {
+    if to == m.Elem.Bool {
+        // 0 is the only number whose payload is 0.
+        return number.plain("  test rax, rax\n  setne al\n  movzx eax, al\n");
+    }
+    if number.width(to) == 0 {
+        return number.NONE;
+    }
+    let fail = f".L{first}";
+    let check = if to == m.Elem.U64 {
+        // Below 0 is what has code 17 and the top bit.
+        f"  mov rcx, rdx\n  and rcx, 1\n  neg rcx\n  and rcx, rax\n  js {fail}\n"
+    } else {
+        // No other type has a number of code 18.
+        f"  mov rcx, rdx\n  and rcx, 1\n  je {fail}\n" + if to == m.Elem.I64 { "" } else { number.fits(to, fail) }
+    };
+    number.one(check, "rt.fail.convert", [number.Arg.Second, number.Arg.Result, number.Arg.Code(n: number.code_of(to))])
+}

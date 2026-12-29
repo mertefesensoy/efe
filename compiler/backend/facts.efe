@@ -46,6 +46,10 @@ let RUNTIME_OPS = [
     "if ()", "if bool", "if u64", "while", "condition", "yield", "return",
 ];
 
+/// The type of a number without a type. Only an initializer may give one back, and no parameter, variable or
+/// loop has one: the checker gives each of those a type.
+let UNTYPED = "{integer}";
+
 /// The whole types that increment 2 adds.
 let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
 /// Those with bits of their own: every whole type but `i4`.
@@ -59,10 +63,16 @@ pub let PROGRAM_OPS = concat(
         each(["match", "range", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
         concat(
             each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
-            concat(each(["to_bits", "from_bits"], WITH_BITS), each(["global.get"], PROGRAM_TYPES)),
+            concat(
+                concat(each(["to_bits", "from_bits"], WITH_BITS), each(["global.get"], PROGRAM_TYPES)),
+                concat(each(["adapt"], concat(["bool", "i4"], WITH_BITS)), each(UNTYPED_OPS, [UNTYPED])),
+            ),
         ),
     ),
 );
+
+/// What a number without a type is covered for.
+let UNTYPED_OPS = ["const", "global.get", "if", "print", "convert", "adapt"];
 
 /// Each op with each type, like `add i8`.
 fn each(ops: list[str], types: list[str]) -> list[str] {
@@ -74,9 +84,6 @@ fn each(ops: list[str], types: list[str]) -> list[str] {
     }
     out
 }
-
-/// The type of a number without a type.
-let UNTYPED = "{integer}";
 
 /// The first word of an op's line in the IR.
 pub fn op_name(k: m.Kind) -> str {
@@ -145,6 +152,7 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         m.Kind.Not(a) => [b.values[a.n]],
         m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
         m.Kind.Convert(a) => [b.values[a.n], op.ty],
+        m.Kind.Adapt(a) => [b.values[a.n], op.ty],
         m.Kind.Builtin(name, args, ..) => match name {
             m.Builtin.Abs | m.Builtin.ToBits => [b.values[args[0].n]],
             m.Builtin.FromBits => [b.values[args[0].n], op.ty],
@@ -212,8 +220,11 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
             }
             let first = len(out);
             let mut a_range = false;
+            let computes = role == names.Role.Program && i >= globals.first(module);
             for t in signature(f) {
-                if types[t.n] == "range" {
+                if computes && types[t.n] == UNTYPED {
+                    // The global's own type: an initializer has no parameters and no variables that change.
+                } else if types[t.n] == "range" {
                     a_range = true;
                 } else if !has(known_types, types[t.n]) {
                     out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
@@ -251,10 +262,10 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                         // The IR of a program that was checked has no such loop.
                         out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{types[item(op, f.body).n]}`"));
                     }
-                    let source = type_of_global(op, module, types);
-                    if len(out) == before && source != "" && source != types[op.ty.n] {
-                        // Only somebody who writes IR gets such a line.
-                        out = push(out, cannot(f.label, op.loc, f"`global.get` of `{source}` as `{types[op.ty.n]}`"));
+                    let source = source_type(op, f.body, module, types);
+                    if len(out) == before && source != "" && source != types[op.ty.n] && source != UNTYPED {
+                        // The checker makes no such line, but somebody may write it.
+                        out = push(out, cannot(f.label, op.loc, f"`{name}` of `{source}` as `{types[op.ty.n]}`"));
                     }
                     if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
                         out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
@@ -271,10 +282,14 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
     out
 }
 
-/// The type of the global that `op` reads, or "" for another op.
-fn type_of_global(op: m.Op, module: m.Module, types: list[str]) -> str {
+/// The type that a value has before `op` gives it another one, or "". Only a number without a type may get one
+/// from `global.get` or `adapt`, and no op takes the type of a number away. A `convert` between two types is
+/// covered by the lists.
+fn source_type(op: m.Op, b: m.Body, module: m.Module, types: list[str]) -> str {
     match op.kind {
         m.Kind.GlobalGet(global) => types[module.globals[global.n].ty.n],
+        m.Kind.Adapt(a) => types[b.values[a.n].n],
+        m.Kind.Convert(a) => if types[op.ty.n] == UNTYPED { types[b.values[a.n].n] } else { "" },
         _ => "",
     }
 }
@@ -372,7 +387,7 @@ fn given_a_type(b: m.Body, types: list[str], allowed: bool) -> list[bool] {
 /// Whether `op` may have an untyped constant as its operand `k`.
 fn gives_a_type(op: m.Op, b: m.Body, types: list[str], k: i64) -> bool {
     match op.kind {
-        m.Kind.Convert(..) => types[op.ty.n] != UNTYPED,
+        m.Kind.Convert(..) | m.Kind.Adapt(..) => types[op.ty.n] != UNTYPED,
         m.Kind.Range(..) => true,
         m.Kind.Binary(op: what, a, ..) => is_shift(what) && k == 1 && types[b.values[a.n].n] != UNTYPED,
         _ => false,
@@ -391,6 +406,7 @@ fn is_constant(op: m.Op, constants: list[bool]) -> bool {
 fn looked_at(op: m.Op, b: m.Body, constants: list[bool]) -> list[m.TypeId] {
     match op.kind {
         m.Kind.Convert(a) => if constants[a.n] { [op.ty] } else { works_on(op, b) },
+        m.Kind.Adapt(a) => if constants[a.n] { [op.ty] } else { works_on(op, b) },
         m.Kind.Range(start, end) => {
             let mut out: list[m.TypeId] = [];
             for v in concat(given(start), given(end)) {

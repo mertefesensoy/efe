@@ -1168,10 +1168,9 @@ fn refused_in_main(cases: &[(&str, &str)]) {
 fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
-        // The place is the number's, since nothing gives it a type.
         (
             "match 3 { 3 => { } _ => { } }",
-            &format!("19: {NOT} `const` on `{{integer}}`"),
+            &format!("13: {NOT} `match` on `{{integer}}`"),
         ),
         (
             "match \"a\" { \"a\" => { } _ => { } }",
@@ -1187,12 +1186,6 @@ fn refuses_ops_that_are_not_covered() {
         ),
         ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
         ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
-        // A bare number has no type of its own yet.
-        ("print(4);", &format!("19: {NOT} `const` on `{{integer}}`")),
-        (
-            "print(n: 4);",
-            &format!("22: {NOT} `const` on `{{integer}}`"),
-        ),
         ("print(1.5_f64);", &format!("19: {NOT} `const` on `f64`")),
         ("print(f64(f()));", &format!("19: {NOT} `convert` on `f64`")),
         // A range that needs an object: in a variable that can change, given by an arm, or taken by
@@ -1220,26 +1213,28 @@ fn refuses_ops_that_are_not_covered() {
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_other_untyped_numbers() {
     const NOT: &str = "the native backend can't compile";
-    const CONSTANT: &str = "`const` on `{integer}`";
     refused_in_main(&[
+        ("print(!15);", &format!("19: {NOT} `not` on `{{integer}}`")),
         (
-            "let n = 3; print(i8(n), n);",
-            &format!("21: {NOT} {CONSTANT}"),
+            "print(1 + 2);",
+            &format!("19: {NOT} `add` on `{{integer}}`"),
         ),
-        ("print(u8(!15));", &format!("23: {NOT} {CONSTANT}")),
-        ("print(i32(1 + 2));", &format!("23: {NOT} {CONSTANT}")),
-        ("print(4 == 4);", &format!("19: {NOT} {CONSTANT}")),
-        ("print(1 << f());", &format!("19: {NOT} {CONSTANT}")),
-        ("print(i8(1 << 2));", &format!("22: {NOT} {CONSTANT}")),
         (
-            "let n = 3; print(f() << n, n);",
-            &format!("21: {NOT} {CONSTANT}"),
+            "print(4 == 4);",
+            &format!("19: {NOT} `eq` on `{{integer}}`"),
         ),
-        ("print(abs(4));", &format!("23: {NOT} {CONSTANT}")),
+        (
+            "print(1 << f());",
+            &format!("19: {NOT} `shl` on `{{integer}}`"),
+        ),
+        (
+            "print(abs(4));",
+            &format!("19: {NOT} `abs` on `{{integer}}`"),
+        ),
         // The conversion gives it a type, but not one that is covered.
         ("print(f32(3));", &format!("19: {NOT} `convert` on `f32`")),
     ]);
-    let fine = "fn main() { let n = 3; print(i8(n), u64(n)); let unused = 5; }";
+    let fine = "fn main() { let n = 3; print(i8(n), u64(n), n); let unused = 5; }";
     assert!(!compile(&[program(fine)])[0].starts_with("error"));
 }
 
@@ -1338,10 +1333,6 @@ fn refuses_globals() {
             &format!("main.efe:1:1: {NOT} `{{float}}` yet"),
         ),
         (
-            "let G = 1;\nfn main() { print(\"ran\"); }",
-            &format!("main.efe:1:1: {NOT} `{{integer}}` yet"),
-        ),
-        (
             "fn end() -> i64 { 3 }\nlet R = 0..end();\nfn main() { for i in R { print(i); } }",
             &format!("main.efe:2:9: {NOT} a `range` that needs an object yet"),
         ),
@@ -1375,11 +1366,66 @@ fn refuses_globals() {
     );
 }
 
+/// Only an initializer gives back a number without a type, and nothing takes the type of a number
+/// away. The checker makes no such IR, but somebody may write it.
+#[test]
+fn refuses_untyped_places() {
+    const NOT: &str = "the native backend can't compile";
+    let src = "fn f(n: i64) -> i64 { n }\nlet G = if f(1) == 1 { 7 } else { 8 };\nfn main() {\n    let mut s = 1;\n    s = 2;\n    for i in 0..3 { print(i); }\n    print(f(4), s, u8(G), G, u8(f(3)));\n    let t: u8 = G;\n}\n";
+    assert!(!compile(&[program(src)])[0].starts_with("error"));
+    for (old, new, place, what) in [
+        ("(%n: i64)", "(%n: {integer})", "1:1", "`{integer}`"),
+        (") -> i64", ") -> {integer}", "1:1", "`{integer}`"),
+        ("local $s: i64", "local $s: {integer}", "3:1", "`{integer}`"),
+        (
+            "for %5 : i64",
+            "for %5 : {integer}",
+            "6:5",
+            "`for` with a variable of type `{integer}`",
+        ),
+        (
+            "%14 = convert %13 : u8",
+            "%14 = convert %13 : {integer}",
+            "7:30",
+            "`convert` of `i64` as `{integer}`",
+        ),
+        (
+            "%14 = convert %13 : u8",
+            "%14 = adapt %13 : u8",
+            "7:30",
+            "`adapt` of `i64` as `u8`",
+        ),
+    ] {
+        let mut other = program(src);
+        assert_eq!(other.ir.matches(old).count(), 1, "{old}: {}", other.ir);
+        other.ir = other.ir.replace(old, new);
+        assert_eq!(
+            compile(&[other])[0],
+            format!("error: main.efe:{place}: {NOT} {what} yet"),
+            "{new}"
+        );
+    }
+}
+
 /// The names, the places, the initializers and `_start` of a program with globals. A `()` has no place.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_globals() {
-    let got = compile(&[program(&text(&file("globals.efe")))]).remove(0);
+    text_with_globals("globals");
+    let none = compile(&[program("fn main() { }")]).remove(0);
+    assert!(!none.contains("global."), "{none}");
+}
+
+/// The two words of a number without a type.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn the_text_of_untyped_numbers() {
+    text_with_globals("weak");
+}
+
+/// Compares the functions of a program, `_start` and the places of its globals with a golden.
+fn text_with_globals(name: &str) {
+    let got = compile(&[program(&text(&file(&format!("{name}.efe"))))]).remove(0);
     well_formed(&got);
     assert_eq!(assemble(&got, None), "");
     let start = got.find("_start:\n").expect("_start");
@@ -1387,7 +1433,7 @@ fn the_text_of_globals() {
     let places = got.find("\n.bss\n").expect("the places");
     let raw = places + 1 + got[places + 1..].find("\n\n").expect("their end");
     golden(
-        "globals.s",
+        &format!("{name}.s"),
         &format!(
             "{}{}{}\n",
             program_part(&got),
@@ -1395,8 +1441,6 @@ fn the_text_of_globals() {
             &got[places..raw]
         ),
     );
-    let none = compile(&[program("fn main() { }")]).remove(0);
-    assert!(!none.contains("global."), "{none}");
 }
 
 #[test]
@@ -2080,8 +2124,20 @@ fn shows_a_module_as_the_interpreter_does() {
 // ----- Every IR golden -----
 
 /// The types that a global may have.
-const COVERED_GLOBALS: [&str; 12] = [
-    "()", "bool", "str", "i4", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+const COVERED_GLOBALS: [&str; 13] = [
+    "()",
+    "bool",
+    "str",
+    "i4",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "{integer}",
 ];
 
 /// Every IR file of the seed's tests gives a text or a refusal, and no op stops the
@@ -2141,7 +2197,7 @@ fn goes_through_every_golden() {
         assert_ne!(list, "0\n", "{ir}");
     }
     assert!(
-        without_main > 10 && globals > 5 && refused > 2,
+        without_main > 10 && globals > 5 && refused > 0,
         "{without_main} {globals} {refused}"
     );
 }

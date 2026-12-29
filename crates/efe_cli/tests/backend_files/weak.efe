@@ -1,0 +1,32 @@
+// Numbers without a type: in globals, from `if` and `match`, printed, and given a type.
+
+fn yes(n: i64) -> bool { n > 0 }
+fn which() -> i64 { 0 }
+
+// Constants, and what only the running program knows.
+let K = 12;
+let LARGE = if yes(1) { 18446744073709551615 } else { 1 };
+let LOW = if yes(1) { -9223372036854775808 } else { 1 };
+let AGAIN = if yes(0) { LARGE } else { LOW };
+let S = match which() { 1 | 2 => 200, 3 => -1, _ => 100 };
+
+// The types stand between them, so a wrong place would show.
+let C: u8 = 7;
+let T: u64 = LARGE;
+let D: i8 = S;
+
+fn byte() -> u8 { S }
+
+fn main() {
+    print(K, LARGE, LOW, AGAIN, S, C, T, D);
+    print(4, -5, 18446744073709551615, x: LARGE, y: 9);
+    print(i16(S), i64(S), u64(LARGE), i64(LOW), bool(S), bool(LARGE), u8(K));
+    print(if yes(0) { 8 } else if yes(1) { LARGE } else { S }, C + S, byte());
+    // A `let` gives the number of an `if` a type.
+    let first = if yes(2) { S } else { 7 };
+    print(first, first + 9223372036854775700);
+    print(if yes(1) { LOW } else { S });
+    if which() == 4 { print(i64(if yes(1) { LARGE } else { S })); }
+    if which() == 5 { print(u64(LOW)); }
+    print(i8(S), "end");
+}

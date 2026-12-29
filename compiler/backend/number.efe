@@ -25,8 +25,9 @@ pub enum Arg {
     /// An operand of the op.
     Left,
     Right,
-    /// What `rax` holds when the check fails.
+    /// What `rax` holds when the check fails, and what `rdx` holds.
     Result,
+    Second,
     /// The address of a constant text, and a number.
     Text(text: str),
     Code(n: i64),
@@ -117,6 +118,23 @@ pub fn below_zero(of: m.Elem) -> str {
     }
 }
 
+// ----- Operands -----
+
+/// The line that puts an operand into the register `to`: a number, or what stands in memory.
+pub fn moved(to: str, from: str) -> str {
+    let is_number = from[0] == 45 || from[0] >= 48 && from[0] <= 57;
+    if is_number && !is_short(from) { f"  movabs {to}, {from}\n" } else { f"  mov {to}, {from}\n" }
+}
+
+/// True if an instruction can hold the number: it has 32 bits with a sign.
+pub fn is_short(digits: str) -> bool {
+    if len(digits) > 11 {
+        return false;
+    }
+    let n = parse_i64(digits);
+    n >= -2147483648 && n <= 2147483647
+}
+
 // ----- A word and a type -----
 
 /// Jumps to `fail` if the word in `rax` isn't a number of the type `of`, which has less than 64
@@ -132,7 +150,10 @@ pub fn fits(of: m.Elem, fail: str) -> str {
         // Without a sign, a number below 0 is larger than any of these.
         m.Elem.U8 | m.Elem.U16 => at_most(largest(of), fail),
         // 2^32 - 1 can't stand in a `cmp`. Writing `ecx` clears the upper half of `rcx`.
-        _ => f"  mov ecx, eax\n  cmp rcx, rax\n  jne {fail}\n",
+        m.Elem.U32 => f"  mov ecx, eax\n  cmp rcx, rax\n  jne {fail}\n",
+        // Who calls this has looked at the type, and has no code for another one. The assembler
+        // stops at such a line, so a mistake there can't become a program without a check.
+        _ => "  no check for this type\n",
     }
 }
 
