@@ -40,8 +40,9 @@ const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` 
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
-const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `match`, \
-                       `while` loops, `for` loops over a range and printing";
+const COVERED: &str = "whole numbers of every type, `bool`, constants outside functions, \
+                       functions, `if`, `match`, `while` loops, `for` loops over a range and \
+                       printing";
 
 /// The types that a number without one can get, in the order in which a note tries them. The
 /// widest come first, because a program that needs none of them does best with `i64`.
