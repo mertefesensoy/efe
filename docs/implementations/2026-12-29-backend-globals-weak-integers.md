@@ -21,7 +21,14 @@ checker makes no such program, but somebody could write such IR.
 
 ## 2. What Changed
 
-Nothing yet but this plan.
+Filled in part by part; the whole table comes with part 7.
+
+| File | Change |
+|---|---|
+| `compiler/backend/globals.efe` | New: the initializers as functions, what `_start` does with them, and the places |
+| `compiler/backend/graph.efe` | Several roots. Each bound is the largest one over the roots |
+| `compiler/backend/facts.efe` | Looks at the initializers instead of refusing each global, and covers `global.get` |
+| `compiler/backend/body.efe`, `names.efe`, `program.efe`, `compiler/build.efe` | `global.get`, `global.<name>`, and the program with its initializers |
 
 ## 3. Implementation Approach
 
@@ -73,14 +80,27 @@ Comes with the ops.
 
 - **backend-50. The widening is inline, and a call of the runtime gives one word.** Only `**` calls the runtime, which gives the payload. The sign of
   a power is known from its sides, so the caller finds the code. *The other choice,* two result words, would be a new rule for every call of the runtime.
+- **backend-51. An initializer is one of the program's functions,** added behind the others before anything looks at the program. So refusals, the
+  call graph, the stack and the code treat it as they treat a function. *The other choice,* a second list next to the functions, needs a second case in each of these places.
+- **backend-52. The stack is bounded for each root by itself.** An initializer with a large frame and `main` with a deep recursion don't add up, since one
+  ends before the other starts. The bounds go once over the groups of the graph for all roots together, so many globals cost nothing more.
+- **backend-53. The name of an initializer is that of its global with a blank and `init`.** The error of too much stack names the global instead: "computing the global `N` takes … bytes".
+- **backend-54. A `global.get` of a typed global as another type is refused.** The checker makes none, but the reader of the IR lets it through.
 
 ## 6. Verification
 
 Each part gets its tests with it: native programs against `efe run`, goldens, refusals with their place, and planted faults.
 
+**Changed tests, with the reason:**
+
+- `refuses_globals` (`backend_text.rs`) said that every global is refused. Three of its programs compile now. It has the types that are still refused, and what is refused in an initializer, with places in two files.
+- `goes_through_every_golden` expected that refusal for each program with a global. It expects it now, with the type, where the first global has a type that isn't covered.
+- `bounds_of_random_graphs` has 300 graphs with up to three roots besides its 600 with one, which are the same as before. `bounds_of_several_roots` is new. The tools `walk.efe`, `stack.efe`, `ops.efe` and `sweep.efe` pass a list of roots or the module with its initializers.
+- The list of ops in the unit test of `native.rs` has `global.get`.
+
 ## 7. What is done, and what comes next
 
-Part 1. Next is part 2, typed globals.
+Parts 1 and 2. Next is part 3, the two words of a weak integer. Until then a global without a type is refused.
 
 ## 8. Related Docs
 

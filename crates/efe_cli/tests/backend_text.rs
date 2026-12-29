@@ -1322,29 +1322,81 @@ fn refuses_types_that_are_not_covered() {
     ]);
 }
 
-/// The interpreter computes every global before `main`, also one that nothing uses.
+/// Globals of types that aren't covered, and what their initializers have. Each global is looked at,
+/// also one that nothing uses, because the interpreter computes it all the same.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_globals() {
-    const NOT: &str = "the native backend can't compile a global yet";
+    const NOT: &str = "the native backend can't compile";
     refused(&[
         (
-            "fn noisy() -> i64 { print(\"first\"); 1 }\nlet G = noisy();\nfn main() { print(G); }",
-            &format!("main.efe:2:1: {NOT}"),
+            "fn main() { print(\"ran\"); }\n\nlet G: f32 = 1.5;",
+            &format!("main.efe:3:1: {NOT} `f32` yet"),
         ),
         (
-            "fn big() -> i64 { 9223372036854775807 }\n\nlet G = big() + 1;\nfn main() { print(\"ran\"); }",
-            &format!("main.efe:3:1: {NOT}"),
+            "let G = 1.5;\nfn main() { print(\"ran\"); }",
+            &format!("main.efe:1:1: {NOT} `{{float}}` yet"),
         ),
         (
             "let G = 1;\nfn main() { print(\"ran\"); }",
-            &format!("main.efe:1:1: {NOT}"),
+            &format!("main.efe:1:1: {NOT} `{{integer}}` yet"),
+        ),
+        (
+            "fn end() -> i64 { 3 }\nlet R = 0..end();\nfn main() { for i in R { print(i); } }",
+            &format!("main.efe:2:9: {NOT} a `range` that needs an object yet"),
+        ),
+        (
+            "let XS = [1_i64, 2];\nfn main() { }",
+            &format!("main.efe:1:1: {NOT} `tensor[i64; 2]` yet"),
+        ),
+        // A global stands before every function, and what only an initializer calls is looked at too.
+        (
+            "fn f() -> i64 { len(\"a\") }\nfn main() { print(1.5_f64); }\nlet G = f() + 1;\nlet H = f() == len(\"b\");",
+            &format!("main.efe:4:16: {NOT} `len` yet"),
+        ),
+        (
+            "fn f() -> i64 { len(\"a\") }\nfn main() { }\nlet G = f() + 1;",
+            &format!("main.efe:1:17: {NOT} `len` yet"),
         ),
     ]);
     let main = "import geo;\nfn main() { print(geo.f()); }";
-    let geo = "pub fn f() -> i64 { 1 }\nlet G = f();\n";
+    let geo = "pub fn f() -> i64 { 1 }\nlet G = f() == len(\"a\");\n";
     let got = compile(&[modules("./main.efe", main, &[("geo", geo)])]);
-    assert_eq!(got[0], format!("error: .\\geo.efe:2:1: {NOT}"));
+    assert_eq!(got[0], format!("error: .\\geo.efe:2:16: {NOT} `len` yet"));
+
+    // The checker gives a read the global's own type, but somebody may write such IR by hand.
+    let mut other = program("fn f() -> bool { true }\nlet G = f();\nfn main() { print(G); }");
+    let read = "global.get @G : bool";
+    assert_eq!(other.ir.matches(read).count(), 1, "{}", other.ir);
+    other.ir = other.ir.replace(read, "global.get @G : i64");
+    assert_eq!(
+        compile(&[other])[0],
+        format!("error: main.efe:3:19: {NOT} `global.get` of `bool` as `i64` yet")
+    );
+}
+
+/// The names, the places, the initializers and `_start` of a program with globals. A `()` has no place.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn the_text_of_globals() {
+    let got = compile(&[program(&text(&file("globals.efe")))]).remove(0);
+    well_formed(&got);
+    assert_eq!(assemble(&got, None), "");
+    let start = got.find("_start:\n").expect("_start");
+    let end = start + got[start..].find("end.0:").expect("its end");
+    let places = got.find("\n.bss\n").expect("the places");
+    let raw = places + 1 + got[places + 1..].find("\n\n").expect("their end");
+    golden(
+        "globals.s",
+        &format!(
+            "{}{}{}\n",
+            program_part(&got),
+            &got[start..end],
+            &got[places..raw]
+        ),
+    );
+    let none = compile(&[program("fn main() { }")]).remove(0);
+    assert!(!none.contains("global."), "{none}");
 }
 
 #[test]
@@ -1664,8 +1716,55 @@ fn bounds_of_graphs() {
     }
 }
 
+/// Each root is the start of its own chains, and none of them adds to another.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn bounds_of_several_roots() {
+    // Function 1 calls 0, 2 or itself. Function 0 calls nothing, unless a case says so.
+    let chain = |first: usize, calls: usize| {
+        let link = |n: usize| {
+            if (first..first + calls).contains(&n) {
+                format!("0/16 {}:0", n + 1)
+            } else {
+                "0/16".to_owned()
+            }
+        };
+        (0..=first + calls).map(link).collect::<Vec<_>>().join(";")
+    };
+    let cases = [
+        // Only what a root reaches counts, and each root does.
+        ("0/16;7000/9999 1:9".to_owned(), "false 0 0 false"),
+        (
+            "0 1|0/16;7000/9999 1:9".to_owned(),
+            "true 16000 0/10008999 true",
+        ),
+        // 999 calls from the second root, and 1,000.
+        (format!("0 1|{}", chain(1, 999)), "false 0 0/15984 false"),
+        (format!("0 1|{}", chain(1, 1000)), "true 0 0/16000 false"),
+        // Two roots with 3,000 blocks each, and with a call from one to the other.
+        ("0 1|3000/16;3000/16".to_owned(), "false 3000 0/0 false"),
+        (
+            "0 1|3000/16;3000/16 0:3000".to_owned(),
+            "false 6000 0/16 true",
+        ),
+        ("0 1|0/16;5001/16".to_owned(), "false 5001 0/0 true"),
+        // The large frame belongs to a cycle that only the second root gets to, and a root that
+        // is called has a frame like any other function.
+        (
+            "0 1|0/70000 2:0;0/32 3:0;0/64;0/80 3:0".to_owned(),
+            "true 0 64/80080 false",
+        ),
+        ("0 1|0/70000;0/32 0:0".to_owned(), "false 0 0/70000 false"),
+    ];
+    let graphs: Vec<String> = cases.iter().map(|c| c.0.clone()).collect();
+    for (case, got) in cases.iter().zip(walk(&graphs)) {
+        assert_eq!(got, case.1, "{}", case.0);
+    }
+}
+
 /// Random graphs against the exact maximum over all chains of calls, which is computed one
-/// call after the other. The bounds may never be lower. Without a cycle they are exact.
+/// call after the other. The bounds may never be lower. Without a cycle they are exact. The first
+/// 600 have one root, and 300 more have up to three.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn bounds_of_random_graphs() {
@@ -1712,7 +1811,7 @@ fn bounds_of_random_graphs() {
     let mut below = |n: u64| random.next() % n;
     let mut texts = Vec::new();
     let mut want = Vec::new();
-    for _ in 0..600 {
+    for round in 0..900 {
         let n = 1 + below(7) as usize;
         let graph: Vec<Function> = (0..n)
             .map(|from| Function {
@@ -1732,9 +1831,20 @@ fn bounds_of_random_graphs() {
                     .collect(),
             })
             .collect();
+        let mut roots = vec![0];
+        if round >= 600 {
+            for _ in 0..2 {
+                let root = below(n as u64) as usize;
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+            }
+        }
         let mut reached = vec![false; n];
-        reached[0] = true;
-        let mut waiting = vec![0];
+        for &root in &roots {
+            reached[root] = true;
+        }
+        let mut waiting = roots.clone();
         while let Some(f) = waiting.pop() {
             for &(to, _) in &graph[f].calls {
                 if !reached[to] {
@@ -1744,10 +1854,12 @@ fn bounds_of_random_graphs() {
             }
         }
         let cycle = (0..n).any(|f| reached[f] && reaches_itself(&graph, f));
-        let blocks = most(&graph, 1000, |f| f.deepest, |_, depth| depth)[0];
-        // The call that is refused has its frame. The first call of `main` isn't in the sum.
-        let stack = most(&graph, 1001, |_| 0, |to, _| graph[to].frame)[0];
-        want.push((cycle, blocks, stack));
+        let all = most(&graph, 1000, |f| f.deepest, |_, depth| depth);
+        let blocks = roots.iter().map(|&r| all[r]).max().expect("a root");
+        // The call that is refused has its frame. The first call of a root isn't in the sum.
+        let all = most(&graph, 1001, |_| 0, |to, _| graph[to].frame);
+        let stacks: Vec<u64> = roots.iter().map(|&r| all[r]).collect();
+        want.push((cycle, blocks, stacks));
         let functions: Vec<String> = graph
             .iter()
             .map(|f| {
@@ -1755,22 +1867,38 @@ fn bounds_of_random_graphs() {
                 format!("{}/{}{calls}", f.deepest, f.frame)
             })
             .collect();
-        texts.push(functions.join(";"));
+        let roots: Vec<String> = roots.iter().map(usize::to_string).collect();
+        let front = if round < 600 {
+            String::new()
+        } else {
+            roots.join(" ") + "|"
+        };
+        texts.push(front + &functions.join(";"));
     }
     let (mut cycles, mut blocks_exact, mut stack_exact) = (0, 0, 0);
-    for ((graph, (cycle, blocks, stack)), got) in texts.iter().zip(want).zip(walk(&texts)) {
+    let got = walk(&texts);
+    for (round, ((graph, (cycle, blocks, stacks)), got)) in
+        texts.iter().zip(want).zip(got).enumerate()
+    {
         let words: Vec<&str> = got.splitn(4, ' ').collect();
         let number = |n: usize| words[n].parse::<u64>().expect("a number");
         assert_eq!(words[0] == "true", cycle, "{graph}");
         assert_eq!(words[3] == "true", number(1) > 5000, "{graph}: {got}");
         assert!(number(1) >= blocks, "{graph}: {got}, and not {blocks}");
-        assert!(number(2) >= stack, "{graph}: {got}, and not {stack}");
-        if cycle {
+        let bounds: Vec<u64> = words[2]
+            .split('/')
+            .map(|n| n.parse().expect("a number"))
+            .collect();
+        assert_eq!(bounds.len(), stacks.len(), "{graph}: {got}");
+        for (bound, stack) in bounds.iter().zip(&stacks) {
+            assert!(bound >= stack, "{graph}: {got}, and not {stacks:?}");
+        }
+        if !cycle {
+            assert_eq!((number(1), bounds), (blocks, stacks), "{graph}");
+        } else if round < 600 {
             cycles += 1;
             blocks_exact += usize::from(number(1) == blocks);
-            stack_exact += usize::from(number(2) == stack);
-        } else {
-            assert_eq!((number(1), number(2)), (blocks, stack), "{graph}");
+            stack_exact += usize::from(bounds == stacks);
         }
     }
     println!("{cycles} with a cycle: blocks exact {blocks_exact}, stack {stack_exact}");
@@ -1951,6 +2079,11 @@ fn shows_a_module_as_the_interpreter_does() {
 
 // ----- Every IR golden -----
 
+/// The types that a global may have.
+const COVERED_GLOBALS: [&str; 12] = [
+    "()", "bool", "str", "i4", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+];
+
 /// Every IR file of the seed's tests gives a text or a refusal, and no op stops the
 /// interpreter. Few of them have a `main`, so the list of what isn't covered is asked for
 /// all their functions as well.
@@ -1971,14 +2104,22 @@ fn goes_through_every_golden() {
     assert!(count > 40, "only {count} files");
     let got = backend_common::results(&tool("sweep"), &args);
     assert_eq!(got.len(), count);
-    let (mut without_main, mut globals) = (0, 0);
+    let (mut without_main, mut globals, mut refused) = (0, 0, 0);
     for (ir, got) in args[2..].iter().zip(&got) {
         let (result, list) = got.split_once('\n').expect("two lines");
+        // The first global stands before everything else, so its type decides, unless that is covered.
         let first = ir.lines().find(|l| l.starts_with("global "));
+        globals += usize::from(first.is_some() && ir.contains("\nfn @main("));
+        let first = first.map(|line| {
+            let (_, rest) = line.split_once(": ").expect("a type");
+            let end = rest.find(" untyped @").or_else(|| rest.find(" @"));
+            (line, &rest[..end.expect("a place")])
+        });
+        let first = first.filter(|(_, ty)| !COVERED_GLOBALS.contains(ty));
         if !ir.contains("\nfn @main(") {
             assert_eq!(result, "error: main.efe: this program has no `fn main()`");
             without_main += 1;
-        } else if let Some(line) = first {
+        } else if let Some((line, ty)) = first {
             let place = line.rsplit_once('@').expect("a place").1;
             let place = place.split_once("..").expect("a range").0;
             // `geo.shapes:1:2` in a module, and `1:2` in the entry file.
@@ -1987,9 +2128,9 @@ fn goes_through_every_golden() {
                 [col, line, module] => format!("{module}:{line}:{col}"),
                 _ => panic!("{place}"),
             };
-            let want = format!("error: {shown}: the native backend can't compile a global yet");
+            let want = format!("error: {shown}: the native backend can't compile `{ty}` yet");
             assert_eq!(result, want);
-            globals += 1;
+            refused += 1;
         } else {
             assert!(
                 result.starts_with("error: ") || result == "text",
@@ -1999,7 +2140,10 @@ fn goes_through_every_golden() {
         // Each of them has something that isn't covered.
         assert_ne!(list, "0\n", "{ir}");
     }
-    assert!(without_main > 10 && globals > 5, "{without_main} {globals}");
+    assert!(
+        without_main > 10 && globals > 5 && refused > 2,
+        "{without_main} {globals} {refused}"
+    );
 }
 
 // ----- Random programs -----

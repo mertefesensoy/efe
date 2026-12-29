@@ -213,6 +213,12 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
     s.code = s.code + f"  # {o.loc.line}:{o.loc.col} {facts.op_name(o.kind)}\n";
     match o.kind {
         m.Kind.Const(value) => constant(s, o, value),
+        m.Kind.GlobalGet(global) => {
+            if o.ty.n != m.UNIT {
+                s.code = s.code + load("rax", Where.Home(at: "rip + " + names.global(module.globals[global.n].name)));
+            }
+            store(s, o)
+        }
         m.Kind.Binary(op: what, a, b: c) => {
             if what == m.BinOp.Pow {
                 return power(s, o, number.elem(module, b.values[a.n]), a, c);

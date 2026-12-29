@@ -11,7 +11,7 @@
 
 import ir.module as m;
 
-/// How many calls may be open besides `main`, and how many blocks.
+/// How many calls may be open besides the one that `_start` makes, and how many blocks.
 pub let CALLS = 1000;
 pub let BLOCKS = 5000;
 
@@ -79,11 +79,15 @@ pub fn nodes(module: m.Module) -> list[Node] {
     out
 }
 
-/// The functions that a chain of calls from `first` reaches, in groups. Each cycle is a group,
+/// The functions that a chain of calls from one of `roots` reaches, in groups. Each cycle is a group,
 /// and any other function is one by itself.
+///
+/// **A root is a function that `_start` calls,** one after the other: `main`, and what computes a
+/// global. That call isn't counted. Another function may call a root too, and that call is
+/// counted. Every limit holds for the calls below one root, so each bound is the largest one over the roots.
 pub struct Graph {
     nodes: list[Node];
-    first: i64;
+    roots: list[i64];
     /// The group of each function, or -1 if nothing leads to it. **A call goes to the same
     /// group or to one with a higher number.**
     group: list[i64];
@@ -98,7 +102,7 @@ struct Open { func: i64; next: i64; }
 /// The second one goes backwards, from callee to caller, and starts with what was done last.
 /// It can't leave a cycle, because every function that calls into it from outside was done
 /// later, and has a group by then.
-pub fn graph(nodes: list[Node], first: i64) -> Graph {
+pub fn graph(nodes: list[Node], roots: list[i64]) -> Graph {
     let mut seen: list[bool] = [];
     let mut callers: list[list[i64]] = [];
     let mut group: list[i64] = [];
@@ -109,21 +113,23 @@ pub fn graph(nodes: list[Node], first: i64) -> Graph {
     }
 
     let mut done: list[i64] = [];
-    seen[first] = true;
-    let mut open = [Open(func: first, next: 0)];
-    while len(open) > 0 {
-        let o = last(open);
-        open = pop(open);
-        if o.next < len(nodes[o.func].calls) {
-            let to = nodes[o.func].calls[o.next].to;
-            callers[to] = push(callers[to], o.func);
-            open = push(open, Open(func: o.func, next: o.next + 1));
-            if !seen[to] {
-                seen[to] = true;
-                open = push(open, Open(func: to, next: 0));
+    for r in roots {
+        let mut open: list[Open] = if seen[r] { [] } else { [Open(func: r, next: 0)] };
+        seen[r] = true;
+        while len(open) > 0 {
+            let o = last(open);
+            open = pop(open);
+            if o.next < len(nodes[o.func].calls) {
+                let to = nodes[o.func].calls[o.next].to;
+                callers[to] = push(callers[to], o.func);
+                open = push(open, Open(func: o.func, next: o.next + 1));
+                if !seen[to] {
+                    seen[to] = true;
+                    open = push(open, Open(func: to, next: 0));
+                }
+            } else {
+                done = push(done, o.func);
             }
-        } else {
-            done = push(done, o.func);
         }
     }
 
@@ -152,7 +158,7 @@ pub fn graph(nodes: list[Node], first: i64) -> Graph {
             }
         }
     }
-    Graph(nodes: nodes, first: first, group: group, cycle: cycle)
+    Graph(nodes: nodes, roots: roots, group: group, cycle: cycle)
 }
 
 /// Whether a chain of calls leads to the function `f`.
@@ -202,6 +208,38 @@ pub fn heaviest(g: Graph, each: list[i64], end: list[i64], depths: bool) -> list
     out
 }
 
+/// For each group, the largest `each` of a function that a chain of calls from it reaches.
+fn over(g: Graph, each: list[i64]) -> list[i64] {
+    let mut out: list[i64] = [];
+    for c in g.cycle {
+        out = push(out, 0);
+    }
+    for f in 0..len(g.nodes) {
+        if reaches(g, f) {
+            out[g.group[f]] = larger(out[g.group[f]], each[f]);
+        }
+    }
+    let mut callees: list[list[i64]] = [];
+    for c in g.cycle {
+        callees = push(callees, []);
+    }
+    for f in 0..len(g.nodes) {
+        if reaches(g, f) {
+            for c in g.nodes[f].calls {
+                callees[g.group[f]] = push(callees[g.group[f]], g.group[c.to]);
+            }
+        }
+    }
+    let mut n = len(out);
+    while n > 0 {
+        n = n - 1;
+        for to in callees[n] {
+            out[n] = larger(out[n], out[to]);
+        }
+    }
+    out
+}
+
 /// A list with `value` for each function.
 pub fn same(g: Graph, value: i64) -> list[i64] {
     let mut out: list[i64] = [];
@@ -228,8 +266,14 @@ pub fn counts_calls(g: Graph) -> bool {
             return true;
         }
     }
-    // The functions on the longest chain. The first of them isn't called.
-    heaviest(g, same(g, 1), same(g, 0), false)[g.group[g.first]] - 1 >= CALLS
+    // The functions on the longest chain. The first of them isn't counted.
+    let chains = heaviest(g, same(g, 1), same(g, 0), false);
+    for r in g.roots {
+        if chains[g.group[r]] - 1 >= CALLS {
+            return true;
+        }
+    }
+    false
 }
 
 // ----- Blocks -----
@@ -242,24 +286,30 @@ pub fn counts_calls(g: Graph) -> bool {
 ///   deepest block.
 /// - Each call is as deep as the deepest one, and then comes the deepest block.
 pub fn blocks(g: Graph) -> i64 {
-    let mut staying = 0;
-    let mut call = 0;
-    let mut block = 0;
+    let mut staying = same(g, 0);
+    let mut call = same(g, 0);
     let mut deepest: list[i64] = [];
     for f in 0..len(g.nodes) {
         deepest = push(deepest, g.nodes[f].deepest);
         if reaches(g, f) {
-            block = larger(block, g.nodes[f].deepest);
             for c in g.nodes[f].calls {
-                call = larger(call, c.depth);
+                call[f] = larger(call[f], c.depth);
                 if stays(g, f, c.to) {
-                    staying = larger(staying, c.depth);
+                    staying[f] = larger(staying[f], c.depth);
                 }
             }
         }
     }
-    let path = heaviest(g, same(g, 0), deepest, true)[g.group[g.first]];
-    smaller(CALLS * staying + path, CALLS * call + block)
+    let on_cycle = over(g, staying);
+    let of_call = over(g, call);
+    let of_block = over(g, deepest);
+    let paths = heaviest(g, same(g, 0), deepest, true);
+    let mut most = 0;
+    for r in g.roots {
+        let n = g.group[r];
+        most = larger(most, smaller(CALLS * on_cycle[n] + paths[n], CALLS * of_call[n] + of_block[n]));
+    }
+    most
 }
 
 /// Whether the program has to count its blocks.
@@ -269,8 +319,8 @@ pub fn counts_blocks(g: Graph) -> bool {
 
 // ----- The stack -----
 
-/// The most bytes that the calls of a program can need, or more than that. `frames` has the
-/// bytes of each function's frame. The first call of `main` isn't in it. This is the smaller
+/// For each root, the most bytes that the calls below it can need, or more than that. `frames` has the
+/// bytes of each function's frame. The first call of the root isn't in it. This is the smaller
 /// of two bounds:
 ///
 /// - 1,001 frames, each as large as the largest of a function that is called;
@@ -278,22 +328,30 @@ pub fn counts_blocks(g: Graph) -> bool {
 ///   where a function on no cycle weighs its frame.
 ///
 /// It is 1,001 because the call that is refused has its frame already.
-pub fn stack(g: Graph, frames: list[i64]) -> i64 {
-    let mut called = 0;
-    let mut round = 0;
-    let mut once: list[i64] = [];
+pub fn stacks(g: Graph, frames: list[i64]) -> list[i64] {
+    let mut called = same(g, 0);
+    let mut round = same(g, 0);
+    let mut once = same(g, 0);
     for f in 0..len(g.nodes) {
-        let on_cycle = reaches(g, f) && g.cycle[g.group[f]];
-        once = push(once, if on_cycle || f == g.first { 0 } else { frames[f] });
-        if on_cycle {
-            round = larger(round, frames[f]);
-        }
         if reaches(g, f) {
+            if g.cycle[g.group[f]] {
+                round[f] = frames[f];
+            } else {
+                once[f] = frames[f];
+            }
             for c in g.nodes[f].calls {
-                called = larger(called, frames[c.to]);
+                called[f] = larger(called[f], frames[c.to]);
             }
         }
     }
-    let path = heaviest(g, once, same(g, 0), false)[g.group[g.first]];
-    smaller((CALLS + 1) * called, (CALLS + 1) * round + path)
+    let of_called = over(g, called);
+    let on_cycle = over(g, round);
+    let paths = heaviest(g, once, same(g, 0), false);
+    let mut out: list[i64] = [];
+    for r in g.roots {
+        let n = g.group[r];
+        // The heaviest path starts with the root's own frame, if that is on no cycle.
+        out = push(out, smaller((CALLS + 1) * of_called[n], (CALLS + 1) * on_cycle[n] + paths[n] - once[r]));
+    }
+    out
 }

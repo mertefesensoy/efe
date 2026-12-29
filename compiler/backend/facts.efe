@@ -1,6 +1,7 @@
 // What of a module isn't covered yet, which the backend finds out before it prints anything
 // (`backend.md`, section 3).
 
+import backend.globals;
 import backend.names;
 import ir.module as m;
 import ir.print as printer;
@@ -58,7 +59,7 @@ pub let PROGRAM_OPS = concat(
         each(["match", "range", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
         concat(
             each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
-            each(["to_bits", "from_bits"], WITH_BITS),
+            concat(each(["to_bits", "from_bits"], WITH_BITS), each(["global.get"], PROGRAM_TYPES)),
         ),
     ),
 );
@@ -129,6 +130,7 @@ pub fn op_name(k: m.Kind) -> str {
 pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
     match op.kind {
         m.Kind.Const(..) => [op.ty],
+        m.Kind.GlobalGet(..) => [op.ty],
         m.Kind.If(..) => [op.ty],
         m.Kind.Match(value, arms) => if looks(arms) { [b.values[value.n]] } else { [] },
         m.Kind.Range(start, end) => {
@@ -172,17 +174,31 @@ fn looks(arms: list[m.Arm]) -> bool {
     false
 }
 
-/// Everything in `module` that isn't covered for its role, in the text's order: each
-/// global, and then, for each function in `wanted`, what its signature and its variables
-/// have, and its ops. `types` is `type_texts` of the module.
+/// Everything in `module` that isn't covered for its role, in the text's order. For each function in
+/// `wanted` that is what its signature and its variables have, and its ops. A program's module has its
+/// initializers (`globals.with_initializers`), and they come first, as the globals do in the IR. The
+/// runtime may have no global. `types` is `type_texts` of the module.
 pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: list[bool]) -> list[Refusal] {
     let known_types = set(match role { names.Role.Program => PROGRAM_TYPES, names.Role.Runtime => RUNTIME_TYPES });
     let known_ops = set(match role { names.Role.Program => PROGRAM_OPS, names.Role.Runtime => RUNTIME_OPS });
     let mut out: list[Refusal] = [];
-    for g in module.globals {
-        out = push(out, cannot(g.label, g.loc, "a global"));
+    let mut order: list[i64] = [];
+    match role {
+        names.Role.Program => {
+            for i in globals.first(module)..len(module.funcs) {
+                order = push(order, i);
+            }
+        }
+        names.Role.Runtime => {
+            for g in module.globals {
+                out = push(out, cannot(g.label, g.loc, "a global"));
+            }
+        }
     }
-    for i in 0..len(module.funcs) {
+    for i in 0..len(module.funcs) - len(order) {
+        order = push(order, i);
+    }
+    for i in order {
         if wanted[i] {
             let f = module.funcs[i];
             for v in f.vars {
@@ -235,6 +251,11 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                         // The IR of a program that was checked has no such loop.
                         out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{types[item(op, f.body).n]}`"));
                     }
+                    let source = type_of_global(op, module, types);
+                    if len(out) == before && source != "" && source != types[op.ty.n] {
+                        // Only somebody who writes IR gets such a line.
+                        out = push(out, cannot(f.label, op.loc, f"`global.get` of `{source}` as `{types[op.ty.n]}`"));
+                    }
                     if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
                         out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
                     }
@@ -248,6 +269,14 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
         }
     }
     out
+}
+
+/// The type of the global that `op` reads, or "" for another op.
+fn type_of_global(op: m.Op, module: m.Module, types: list[str]) -> str {
+    match op.kind {
+        m.Kind.GlobalGet(global) => types[module.globals[global.n].ty.n],
+        _ => "",
+    }
 }
 
 /// The type of the variable of the loop `op`.

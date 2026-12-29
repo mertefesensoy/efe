@@ -36,6 +36,7 @@ const COMPILER: Files = files![
     "backend/cut.efe",
     "backend/data.efe",
     "backend/facts.efe",
+    "backend/globals.efe",
     "backend/graph.efe",
     "backend/names.efe",
     "backend/number.efe",

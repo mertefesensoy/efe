@@ -1,0 +1,16 @@
+// Globals of the types that have no weak number in them.
+
+fn seven(text: str) -> i64 { print(text); 7 }
+
+let FIRST = seven("first");
+let α: u8 = 200;
+let BIG = FIRST > 3 && α == 200;
+let NAME = "a text";
+let NOTHING = print_all(NAME);
+
+fn print_all(s: str) { print(s, FIRST, α, BIG); }
+
+fn main() {
+    let nothing = NOTHING;
+    print(nothing, FIRST + 1_i64, NAME);
+}

@@ -16,6 +16,11 @@ pub fn function(role: Role, name: str) -> str {
     prefix + spelled(name)
 }
 
+/// The place of the program's global `@<name>`.
+pub fn global(name: str) -> str {
+    "global." + spelled(name)
+}
+
 /// An IR name in the letters of the dialect: `::` becomes `..`, and a character that isn't
 /// a letter, a digit, `_` or `.` becomes its code point between two `$`. No two names give
 /// the same text.

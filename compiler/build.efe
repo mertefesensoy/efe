@@ -27,6 +27,7 @@
 import asm.assemble;
 import backend.data as data;
 import backend.facts;
+import backend.globals;
 import backend.graph;
 import backend.names;
 import backend.program;
@@ -136,9 +137,10 @@ fn digits(s: str, from: i64) -> i64 {
     if i < len(s) { i } else { from }
 }
 
-fn refused(app: m.Module, label: str, t: Told) -> str {
+fn refused(program: m.Module, label: str, t: Told) -> str {
+    let app = globals.with_initializers(program);
     let nodes = graph.nodes(app);
-    let used = graph.graph(nodes, main_of(app));
+    let used = graph.graph(nodes, globals.roots(app, main_of(program)));
     let mut wanted: list[bool] = [];
     for i in 0..len(app.funcs) {
         wanted = push(wanted, graph.reaches(used, i));
@@ -216,7 +218,7 @@ fn caller(app: m.Module, nodes: list[graph.Node], used: graph.Graph, at: m.Loc) 
         if f.label != "std" && graph.reaches(used, i) {
             for c in nodes[i].calls {
                 let to = app.funcs[c.to];
-                if to.label == "std" && graph.reaches(graph.graph(nodes, c.to), inside) {
+                if to.label == "std" && graph.reaches(graph.graph(nodes, [c.to]), inside) {
                     return Option.Some(v: Caller(label: f.label, loc: f.body.ops[c.op].loc, name: last(to.name)));
                 }
             }

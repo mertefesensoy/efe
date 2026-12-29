@@ -497,7 +497,7 @@ mod tests {
         let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
                    local.set call print if while condition yield return unreachable match range \
                    for pow bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
-                   from_bits";
+                   from_bits global.get";
         assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");

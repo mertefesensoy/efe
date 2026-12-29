@@ -1177,6 +1177,103 @@ fn reports_from_two_files() {
     }
 }
 
+// ----- Globals -----
+
+/// Every global is computed before `main`, in the order of the text, also one that nothing uses. An
+/// error in one ends the program, and what was printed before stays.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn globals() {
+    let ran = agrees("globals", &program(&text(&file("globals.efe"))));
+    assert_eq!(
+        show(&ran),
+        "status Some(0)\nfirst\na text 7 200 true\n() 8 a text\n"
+    );
+
+    // Each type, at the limits of its numbers.
+    let mut src = String::new();
+    let mut all = Vec::new();
+    for t in whole::TYPES[..9].iter() {
+        for (k, n) in [t.low, t.high].into_iter().enumerate() {
+            let name = format!("{}_{k}", t.name.to_uppercase());
+            src += &format!("let {name}: {} = id_{}({n});\n", t.name, t.name);
+            all.push(name);
+        }
+        src += &format!("fn id_{0}(n: {0}) -> {0} {{ n }}\n", t.name);
+    }
+    src += &format!(
+        "let SUM = I64_1 - 1_i64 + i64(U8_1 / 255_u8);\nfn main() {{ print({}, SUM); }}\n",
+        all.join(", ")
+    );
+    let ran = agrees("globals_of_each_type", &program(&src));
+    assert_eq!(ran.status.code(), Some(0), "{}", show(&ran));
+}
+
+/// An error in the initializer of another module, below a call, after both modules have printed.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn a_global_of_another_module_fails() {
+    let main = "import geo;\n\nfn say(n: i64) -> i64 { print(\"main\", n); n }\nlet A = say(1);\nlet B = say(geo.LAST);\nfn main() { print(\"never\", A, B); }\n";
+    let geo = "fn grow(n: i64) -> i64 {\n    print(\"geo\", n);\n    n + 9223372036854775800\n}\n\npub let FIRST = grow(1);\npub let LAST = grow(FIRST);\n";
+    let stopped = agrees(
+        "a_global_fails",
+        &modules("main.efe", main, &[("geo", geo)]),
+    );
+    assert_eq!(stopped.status.code(), Some(3));
+    let report = String::from_utf8(stopped.stderr).expect("UTF-8");
+    for place in ["--> .\\geo.efe:3:", "from .\\geo.efe:7:"] {
+        assert!(report.contains(place), "no {place} in\n{report}");
+    }
+    assert!(!report.contains("main.efe:"), "{report}");
+}
+
+/// The limits hold for each initializer as they do for `main`, and nothing of one is left for the next:
+/// 1,000 calls and one more, and 5,000 blocks and one more. One initializer calls `main`, which counts as
+/// a call there.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn limits_of_globals() {
+    let blocks = |n: usize, inside: &str| "if b { ".repeat(n) + inside + &" }".repeat(n);
+    // Each of the 24 calls of `deep` is 200 blocks deep, and the last one has a block of its own. So with
+    // 199 blocks around it that is 5,000. The initializer has one more block than `blocks` says.
+    let around = |n: usize| format!("let b = B; {} 0", blocks(n, "deep(24, b);"));
+    let source = |which: &str| {
+        program(&format!(
+            "{which}\
+             fn yes() -> bool {{ true }}\n\
+             let B = yes();\n\
+             fn f(n: i64) -> i64 {{ if n > 0 {{ f(n - 1) + 1 }} else {{ 0 }} }}\n\
+             fn deep(n: i64, b: bool) {{ if n > 0 {{ {} }} else {{ }} }}\n\
+             fn from_main(n: i64) -> i64 {{ if n > 0 {{ from_main(n - 1); }} else {{ main(); }} n }}\n\
+             let ONE: i64 = f(if which() == 1 {{ 1000 }} else {{ 999 }});\n\
+             let TWO: i64 = f(if which() == 2 {{ 1000 }} else {{ 999 }});\n\
+             let THREE: i64 = if which() == 3 {{ {} }} else {{ {} }};\n\
+             let FOUR: i64 = if which() == 4 {{ {} }} else {{ {} }};\n\
+             let FIVE: i64 = from_main(if which() == 5 {{ 997 }} else {{ 996 }});\n\
+             fn main() {{ print(\"main\", f(1)); }}\n",
+            blocks(199, "deep(n - 1, b);"),
+            around(199),
+            around(198),
+            around(199),
+            around(198),
+        ))
+    };
+    let cases = Cases::new("limits_of_globals", &source);
+    let all = cases.agree(0);
+    assert_eq!(show(&all), "status Some(0)\nmain 1\nmain 1\n");
+    for case in 1..=5 {
+        let stopped = cases.agree(case);
+        assert_eq!(stopped.status.code(), Some(3), "case {case}");
+        let report = String::from_utf8_lossy(&stopped.stderr).into_owned();
+        let want = if case == 3 || case == 4 {
+            "too deeply nested: more than 5000 blocks"
+        } else {
+            "too many nested calls: the limit is 1000"
+        };
+        assert!(report.contains(want), "case {case}: {report}");
+    }
+}
+
 // ----- What the interpreter doesn't have -----
 
 const A_B: &str = "fn f() {\n    print(\"a\", \"b\");\n}\n\nfn main() { f(); }\n";
