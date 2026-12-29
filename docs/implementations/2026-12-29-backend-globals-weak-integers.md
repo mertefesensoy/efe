@@ -1,0 +1,88 @@
+# The native backend, increment 2, step 3: globals and weak integers
+
+- **Date:** 2026-12-29
+- **Status:** planned
+- **Scope:** `compiler/backend/`, `compiler/build.efe`, `runtime/`, `crates/efe_cli/`, `docs/self-hosting/backend.md` (section 12)
+
+## 1. Problem / Motivation
+
+Step 2 compiles whole numbers, `if`, `while`, `match` and `for`. A program with a global is refused, and so is a number that keeps no type
+of its own, as in `print(4)`. This is the third of the six steps of increment 2
+([What increment 2 needs](../self-hosting/backend.md#what-increment-2-needs)), row 11 of the list of work, decision 366.
+
+**New:** globals that are whole numbers, `bool`, `str`, `()` or a weak integer; weak integers in every op that a checked program can
+have them in; `adapt`; the check of the range of untyped constants.
+
+**The goal:** a native program gives the same stdout, stderr and exit status as `efe run`.
+
+**Still refused, with its place:** a float global, `{float}`, a weak integer that becomes a float (step 4), a global of type `range` and
+every range with an object (increment 3), and `{integer}` as a parameter, a function's result, a variable or the variable of a `for`. The
+checker makes no such program, but somebody could write such IR.
+
+## 2. What Changed
+
+Nothing yet but this plan.
+
+## 3. Implementation Approach
+
+**1. Globals.** Each global gets a function that computes it, its **initializer**, and a place in `.bss`. `_start` calls the initializers in
+the order of the IR, stores what they give, and then calls `main`. The backend adds the initializers to the program's functions as functions
+without parameters. So calls, blocks, stack, refusals and code need no second way.
+
+- *The names.* The place is `global.<name>`, as `assembly.md` says. The initializer is `fn.<name>$20$init`, which is the spelling
+  of `<name> init`. No IR name has a blank, so no function has this name.
+- *No place for `()`*, and no `.bss` lines without a global. The text of a program without globals stays the same, byte for byte.
+- *The call graph* has several roots: `main`, and each initializer. A limit holds from each root. The stack is the largest need of one root,
+  and not the largest frame plus the largest path of another one. `main` may also be called by an initializer.
+
+**2. Weak integers.** One is two words: a code and a payload ([section 4](../self-hosting/backend.md#4-values)). In the frame it has two
+homes, the code at the lower address. A constant has none.
+
+**3. The ops.** One scheme for all of them (backend-50 in section 5):
+
+1. *Widen:* the payload and a high word, which together are the exact number with a sign in 128 bits. The high word is 0 for code 18, and the
+   payload's sign for code 17. The lowest bit of the code tells the two apart, and the marks don't touch it.
+2. *Compute* in two words.
+3. *Classify:* 17 if the high word is the sign of the low one, else 18 if the high word is 0, else an error. That one names `i64` if the high word is below 0, and else `u64`.
+
+**4. Elsewhere.** `match`, the bounds of a range and the count of a shift compare the same two words.
+
+**Order.** (1) This plan. (2) Typed globals. (3) The two words, with `if`, `match`, `print`, `convert`, `adapt` and `global.get`. (4) The ops.
+(5) Weak numbers that are matched, that are bounds or counts. (6) The range of untyped constants. (7) What `efe build` says, and the documents.
+Each part is a commit that builds and passes its tests. An op without its part stays refused.
+
+**The instruction forms.** Everything that the scheme needs is in the assembler: `adc r,r`, `adc r,i`, `sbb r,r`, `sar r,i`, `neg`, `not`,
+`mul`, `div`, `setcc`, `and r,i`, `xor r,r`, `lea` of a global, and `mov` to `[rip + name]` and `[rcx + 8]`. *Checked:* a file with 36
+instructions assembled with `compiler/asm_check.efe`, run by a release build of a4b8649 on Windows. Its bytes weren't compared with LLVM's,
+which the assembler's own tests do for each form.
+
+**What the interpreter does** (run, release build of a4b8649, 32 small programs with every number behind a call, because the checker computes
+globals that it can):
+
+- `^` can overflow: -2^63 `^` 2^64 - 1 is -2^63 - 1, an error that names `i64`. `&`, `|`, `!` and `>>` can't.
+- `-3 ** 18446744073709551615` and `18446744073709551615 ** -3` show the sign of each side by itself.
+- A loop's bound that no `i64` holds is an error of the conversion, `` can't convert 18446744073709551615 to `i64` ``, also if the range is
+  empty: the IR has a `global.get` into `i64` there.
+- Every overflow of a weak op has the hint "no integer type holds it".
+
+## 4. Mathematical / Statistical Details
+
+Comes with the ops.
+
+## 5. Design Decisions
+
+- **backend-50. The widening is inline, and a call of the runtime gives one word.** Only `**` calls the runtime, which gives the payload. The sign of
+  a power is known from its sides, so the caller finds the code. *The other choice,* two result words, would be a new rule for every call of the runtime.
+
+## 6. Verification
+
+Each part gets its tests with it: native programs against `efe run`, goldens, refusals with their place, and planted faults.
+
+## 7. What is done, and what comes next
+
+Part 1. Next is part 2, typed globals.
+
+## 8. Related Docs
+
+- [`backend.md`](../self-hosting/backend.md), sections 3, 4, 6 to 10 and 12
+- [Step 1](2026-12-26-backend-whole-numbers.md) and [step 2](2026-12-28-backend-match-for-blocks.md)
