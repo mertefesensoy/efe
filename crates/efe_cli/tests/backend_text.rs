@@ -1348,6 +1348,7 @@ fn refuses_globals() {
 /// A constant or a pattern without a type at both ends of what two words hold, and one number beyond. The
 /// checker refuses that one, but somebody may write such IR.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_too_wide_numbers() {
     let src = "let G = 7;\nfn main() {\n    print(1 << 5, 5);\n    let r = 5..9; print(r, u8(5), G);\n    print(match G { 21 => \"a\", 33..44 => \"b\", 77.. => \"c\", _ => \"d\" });\n}\n";
     let with = |old: &str, new: &str| {
