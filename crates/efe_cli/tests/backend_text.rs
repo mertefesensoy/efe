@@ -1345,35 +1345,64 @@ fn refuses_globals() {
     );
 }
 
-/// A constant without a type at both ends of what two words hold, and one number beyond. The checker
-/// refuses that one, but somebody may write such IR.
+/// A constant or a pattern without a type at both ends of what two words hold, and one number beyond. The
+/// checker refuses that one, but somebody may write such IR.
 #[test]
 fn refuses_too_wide_numbers() {
-    let src = "let G = 7;\nfn main() {\n    print(1 << 5, 5);\n    let r = 5..9; print(r, u8(5), G);\n}\n";
-    let with = |old: &str, digits: &str| {
+    let src = "let G = 7;\nfn main() {\n    print(1 << 5, 5);\n    let r = 5..9; print(r, u8(5), G);\n    print(match G { 21 => \"a\", 33..44 => \"b\", 77.. => \"c\", _ => \"d\" });\n}\n";
+    let with = |old: &str, new: &str| {
         let mut other = program(src);
         assert!(other.ir.contains(old), "{old}: {}", other.ir);
-        other.ir = other.ir.replacen(old, &old.replace(['5', '7'], digits), 1);
+        other.ir = other.ir.replacen(old, new, 1);
         compile(&[other]).remove(0)
     };
-    for old in ["const 5 : {integer}", "const 7 : {integer}"] {
-        for fine in ["-9223372036854775808", "18446744073709551615", "0"] {
-            let got = with(old, fine);
-            assert!(!got.starts_with("error"), "{fine}: {got}");
-            assert_eq!(assemble(&got, None), "", "{fine}");
+    for (old, number, place) in [
+        ("const 5 : {integer}", "5", "3:16"),
+        ("const 7 : {integer}", "7", "1:9"),
+        ("21 =>", "21", "5:11"),
+        ("33..44 =>", "33", "5:11"),
+        ("33..44 =>", "44", "5:11"),
+        ("77.. =>", "77", "5:11"),
+    ] {
+        let with = |digits: &str| with(old, &old.replacen(number, digits, 1));
+        for fine in ["-9223372036854775808", "18446744073709551615"] {
+            let got = with(fine);
+            if number == "33" && !fine.starts_with('-') || number == "44" && fine.starts_with('-') {
+                // The reader refuses a range without a number in it.
+                assert!(
+                    got.contains("error") && !got.contains("native backend"),
+                    "{got}"
+                );
+                continue;
+            }
+            assert!(!got.starts_with("error"), "{old}, {fine}: {got}");
+            assert_eq!(assemble(&got, None), "", "{old}, {fine}");
         }
-        let place = if old.contains('7') { "1:9" } else { "3:16" };
         for digits in [
             "-9223372036854775809",
             "18446744073709551616",
             "-18446744073709551616",
             "340282366920938463463374607431768211456",
         ] {
+            let got = with(digits);
+            if old.ends_with("=>") {
+                // The reader has looked at the patterns before.
+                assert!(got.starts_with("error: main.ir:"), "{old}, {number}: {got}");
+                assert!(
+                    got.contains(digits) && got.contains("isn't a value of the type"),
+                    "{old}, {number}: {got}"
+                );
+                assert!(
+                    got.ends_with(&format!("it comes from main.efe:{place}")),
+                    "{old}, {number}: {got}"
+                );
+                continue;
+            }
             assert_eq!(
-                with(old, digits),
+                got,
                 format!(
                     "error: main.efe:{place}: the native backend can't compile a number that neither `i64` nor `u64` holds yet"
-                ),
+                )
             );
         }
     }
