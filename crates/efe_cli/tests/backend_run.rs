@@ -1145,6 +1145,58 @@ fn every_weak_op() {
     );
 }
 
+/// Random programs with numbers without a type (`weak.rs`). Only the interpreter says what has to come.
+///
+/// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run weak_programs` runs others.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn weak_programs() {
+    let chosen = std::env::var_os("EFE_SEEDS").is_some();
+    let seeds = if chosen { seeds() } else { (1..=12).collect() };
+    let ends = Mutex::new(std::collections::BTreeMap::new());
+    for few in seeds.chunks(4) {
+        std::thread::scope(|scope| {
+            for &seed in few {
+                let ends = &ends;
+                scope.spawn(move || {
+                    let src = weak::source(seed);
+                    let source = |which: &str| program(&format!("{src}{which}"));
+                    let cases = Cases::new(&format!("weak{seed}"), &source);
+                    for case in 0..weak::RANDOM_CASES {
+                        let got = cases.agree(case);
+                        let said = String::from_utf8(got.stderr).expect("UTF-8");
+                        let first = said.lines().next().unwrap_or("no error");
+                        // The words of the message, without the numbers.
+                        let kind: Vec<&str> = first
+                            .split_whitespace()
+                            .filter(|w| w.chars().all(|c| c.is_alphabetic() || c == '\''))
+                            .take(5)
+                            .collect();
+                        let mut ends = ends.lock().expect("no panic");
+                        *ends.entry(kind.join(" ")).or_insert(0) += 1;
+                    }
+                });
+            }
+        });
+    }
+    let ends = ends.into_inner().expect("no panic");
+    println!("{ends:?}");
+    if !chosen {
+        for part in [
+            "no error",
+            "overflows",
+            "convert",
+            "integer division",
+            "shift count",
+        ] {
+            assert!(
+                ends.keys().any(|k| k.contains(part)),
+                "no case with: {part}: {ends:?}"
+            );
+        }
+    }
+}
+
 /// A bit operation changes the hint of a later error. So an error shows whether an op handed the mark
 /// on: each does from both sides, but a shift only sets its own, and `abs` drops it.
 #[test]

@@ -7,6 +7,7 @@
 use std::fmt::Write;
 
 use super::flow::{STEPS, refused};
+use super::random::Dice;
 use super::whole::{Cases, Stop, TYPES, Type, main, not_converted, off};
 
 const HALF: i128 = 1 << 63;
@@ -414,4 +415,203 @@ pub fn flow(types: &[Type]) -> Cases {
     }
     out.source += &main(&all, &one);
     out
+}
+
+// ----- Random programs -----
+
+/// How many cases a random program has. In each one a global and a function may fail.
+pub const RANDOM_CASES: usize = 16;
+
+/// Writes random expressions without a type. **No op has two constants,** since the checker would compute
+/// it, and refuse one that has no result. What an expression gives isn't known here.
+struct Writer {
+    dice: Dice,
+    /// How many of the globals `G0` and so on may be read.
+    globals: usize,
+}
+
+impl Writer {
+    fn global(&mut self) -> String {
+        format!("G{}", self.dice.below(self.globals as u64))
+    }
+
+    /// A number near a limit, or a small one.
+    fn number(&mut self) -> i128 {
+        let near = i128::from(self.dice.below(4));
+        let shift = self.dice.below(65);
+        let n = match self.dice.below(8) {
+            0 => WEAK.low + near,
+            1 => WEAK.high - near,
+            2 => HALF + near - 2,
+            3 => (1 << shift) + near - 2,
+            4 => near - (1 << shift),
+            _ => i128::from(self.dice.below(40)) - 12,
+        };
+        n.clamp(WEAK.low, WEAK.high)
+    }
+
+    fn condition(&mut self, depth: u64) -> String {
+        let op = self.dice.pick(&["==", "!=", "<", ">", "<=", ">="]);
+        let left = self.expression(depth);
+        let right = self.right(depth);
+        format!("{left} {op} {right}")
+    }
+
+    /// A right side: also a constant.
+    fn right(&mut self, depth: u64) -> String {
+        if self.dice.percent(25) {
+            let n = self.number();
+            return if n < 0 {
+                format!("({n})")
+            } else {
+                n.to_string()
+            };
+        }
+        self.expression(depth)
+    }
+
+    fn expression(&mut self, depth: u64) -> String {
+        if depth == 0 || self.dice.percent(12) {
+            return self.global();
+        }
+        let depth = depth - 1;
+        let left = self.expression(depth);
+        match self.dice.below(20) {
+            0..=6 => {
+                let op = self.dice.pick(&["+", "-", "*", "&", "|", "^"]);
+                let right = self.right(depth);
+                format!("({left} {op} {right})")
+            }
+            7..=9 => {
+                let op = self.dice.pick(&["/", "%"]);
+                let right = self.expression(depth);
+                let odd = if self.dice.percent(70) { " | 1" } else { "" };
+                format!("({left} {op} ({right}{odd}))")
+            }
+            10 | 11 => {
+                // Mostly a power that fits, and a count that is one.
+                let right = self.expression(depth);
+                if self.dice.percent(80) {
+                    format!("(({left} % 50) ** (abs({right}) % 9))")
+                } else {
+                    format!("({left} ** {right})")
+                }
+            }
+            12..=14 => {
+                let op = self.dice.pick(&["<<", ">>"]);
+                let right = self.expression(depth);
+                if self.dice.percent(85) {
+                    format!("({left} {op} (abs({right}) % 64))")
+                } else {
+                    format!("({left} {op} {right})")
+                }
+            }
+            15 => format!("(-{left})"),
+            16 => format!("(!{left})"),
+            17 => format!("abs({left})"),
+            18 => {
+                let (c, right) = (self.condition(depth), self.expression(depth));
+                format!("(if {c} {{ {left} }} else {{ {right} }})")
+            }
+            _ => {
+                let value = self.expression(depth);
+                let at = self.number().min(WEAK.high - 9);
+                let (one, other) = (self.expression(depth), self.expression(depth));
+                format!(
+                    "(match {value} {{ {at} => {left}, {}..{} => {one}, _ => {other} }})",
+                    at + 1,
+                    at + 9
+                )
+            }
+        }
+    }
+
+    /// The statements of one case.
+    fn statements(&mut self, out: &mut String) {
+        for _ in 0..2 + self.dice.below(3) {
+            let t = TYPES[self.dice.below(10) as usize].name;
+            let e = self.expression(3);
+            let _ = match self.dice.below(8) {
+                0..=2 => {
+                    let other = self.expression(2);
+                    writeln!(out, "    print({e}, {other});")
+                }
+                3 => writeln!(out, "    print({t}({e}));"),
+                4 => {
+                    // Beside `x`, a constant inside of `e` would have to fit its type.
+                    let op = self.dice.pick(&["+", "-", "*", "/", "==", "<<", ">>"]);
+                    let right = if op.len() == 2 && op != "==" {
+                        e
+                    } else {
+                        self.global()
+                    };
+                    writeln!(out, "    print(x {op} {right});")
+                }
+                5 => {
+                    let c = self.condition(2);
+                    writeln!(
+                        out,
+                        "    if {c} {{ print(\"yes\"); }} else {{ print({e}); }}"
+                    )
+                }
+                6 => {
+                    let g = self.global();
+                    writeln!(
+                        out,
+                        "    print({g} {} x);",
+                        self.dice.pick(&["..", "<<", ">>"])
+                    )
+                }
+                _ => {
+                    let (a, b) = (self.global(), self.global());
+                    let (from, to) = match self.dice.below(4) {
+                        0 => (a.clone(), format!("{a} + 2")),
+                        1 => (format!("{a} % 4"), format!("{b} % 7")),
+                        2 => (a, "x".to_owned()),
+                        _ => (a, b),
+                    };
+                    writeln!(
+                        out,
+                        "    let r = {from}..{to};\n    print(r);\n    let mut n = 0_i64;\n    for i in r {{ print(i); n = n + 1; if n == 3 {{ return; }} }}"
+                    )
+                }
+            };
+        }
+    }
+}
+
+/// The program of a seed, without the function `which`.
+pub fn source(seed: u64) -> String {
+    let mut w = Writer {
+        dice: Dice(seed),
+        globals: 0,
+    };
+    let mut out = "fn yes(n: i64) -> bool { n > 0 }\n".to_owned();
+    for k in 0..6 {
+        let n = w.number();
+        let _ = writeln!(out, "let G{k} = if yes(1) {{ {n} }} else {{ 1 }};");
+    }
+    w.globals = 6;
+    // Each of these gets a number of an expression in one case, and else one that it had.
+    for k in 6..14 {
+        let (e, g) = (w.expression(3), w.global());
+        let _ = writeln!(
+            out,
+            "let G{k} = if which() % 8 == {} {{ {e} }} else {{ {g} }};",
+            k - 6
+        );
+        w.globals = k + 1;
+    }
+    let mut main =
+        "fn main() {\n    let c = which();\n    print(G6, G7, G8, G9, G10, G11, G12, G13);\n"
+            .to_owned();
+    for case in 0..RANDOM_CASES {
+        let t = TYPES[w.dice.below(9) as usize];
+        let _ = writeln!(out, "fn f{case}(x: {}) {{", t.name);
+        w.statements(&mut out);
+        out += "}\n";
+        let x = w.dice.pick(&["1", "3", "7"]);
+        let _ = writeln!(main, "    if c == {case} {{ f{case}({x}); }}");
+    }
+    out + &main + "    print(\"end\");\n}\n"
 }
