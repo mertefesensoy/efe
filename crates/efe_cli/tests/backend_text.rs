@@ -1169,10 +1169,6 @@ fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
         (
-            "match 3 { 3 => { } _ => { } }",
-            &format!("13: {NOT} `match` on `{{integer}}`"),
-        ),
-        (
             "match \"a\" { \"a\" => { } _ => { } }",
             &format!("13: {NOT} `match` on `str`"),
         ),
@@ -1217,7 +1213,7 @@ fn refuses_other_untyped_numbers() {
         // The conversion gives it a type, but not one that is covered.
         ("print(f32(3));", &format!("19: {NOT} `convert` on `f32`")),
     ]);
-    let fine = "fn main() { let n = 3; print(i8(n), u64(n), n, !15, 1 + 2, 4 == 4, 1 << n, abs(-4), i32(2 * 3)); let unused = 5; }";
+    let fine = "fn main() { let n = 3; print(i8(n), u64(n), n, !15, 1 + 2, 4 == 4, 1 << n, abs(-4), i32(2 * 3)); match n { 3 => { } _ => { } } for i in 0..n { } let unused = 5; }";
     assert!(!compile(&[program(fine)])[0].starts_with("error"));
 }
 
@@ -1417,6 +1413,7 @@ fn the_text_of_globals() {
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_untyped_numbers() {
     text_with_globals("weak");
+    text_with_globals("weak_ops");
 }
 
 /// Compares the functions of a program, `_start` and the places of its globals with a golden.

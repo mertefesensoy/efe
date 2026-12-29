@@ -165,6 +165,9 @@ fn shift(left: bool, of: m.Elem, count: m.Elem, right: str, first: i64) -> numbe
     } else {
         "  shr rax, cl\n"
     };
+    if number.is_count(right, number.width(of)) {
+        return number.plain(in_rcx(right) + move);
+    }
     let report = if number.is_signed(count) { "rt.fail.shift_i64" } else { "rt.fail.shift_u64" };
     let check = f"  cmp rcx, {number.width(of)}\n  jae .L{first}\n";
     number.one(in_rcx(right) + check + move, report, [number.Arg.Right, number.Arg.Code(n: number.code_of(of))])

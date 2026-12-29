@@ -402,3 +402,13 @@ pub fn weak_power(below: bool, base: u64, n: u64) {
 pub fn weak_negative_power(a_code: u64, a: u64, b_code: u64, b: u64) {
     raised(wide.below(a_code, a), wide.size_of(a_code, a), wide.size_of(b_code, b));
 }
+
+/// The loop's variable, of the type `to`, can't hold the first number.
+pub fn weak_first(code: u64, payload: u64, to: u64) {
+    variable(raw.text("this range starts at "), wide.below(code, payload), wide.size_of(code, payload), to);
+}
+
+/// It can't hold the last number, which is the end less 1.
+pub fn weak_last(code: u64, payload: u64, to: u64) {
+    variable(raw.text("this range goes to "), wide.below(code, payload), wide.size_of(code, payload), to);
+}

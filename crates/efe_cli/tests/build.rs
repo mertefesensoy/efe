@@ -202,26 +202,30 @@ fn a_number_for_an_i16_builds() {
     }
 }
 
-/// A suggestion that doesn't help is worse than none.
+/// A number without a type is covered, so nothing asks for one, also if the program is refused.
 #[test]
-fn a_note_suggests_only_what_helps() {
+fn a_number_needs_no_type() {
     let folder = Folder::new("helps");
-    let said = |src: &str| {
+    for (src, place) in [
+        (
+            "fn main() {\n    print(2 + 3);\n    print([1.0, 2.0]);\n}\n",
+            "app.efe:3:12",
+        ),
+        (
+            "fn main() {\n    match 3 { 3 => { } _ => { } }\n    for x in [1_i64, 2] { print(x); }\n}\n",
+            "app.efe:3:14",
+        ),
+    ] {
         folder.write("app.efe", src);
         let (status, said) = folder.build(&["app.efe"]);
         assert_eq!(status, Some(1), "{said}");
-        said
-    };
-    // The tensor stays, whatever type the number gets.
-    let tensor =
-        said("fn main() {\n    match 3 { 3 => { } _ => { } }\n    print([1.0, 2.0]);\n}\n");
-    let note = "= note: this number has no type yet, and `efe build` needs one. That isn't enough here: other parts of the program aren't covered either\n";
-    assert!(tensor.contains(note), "{tensor}");
-    // A type for the number wouldn't help the other loop.
-    let list = said(
-        "fn main() {\n    match 3 { 3 => { } _ => { } }\n    for x in [1_i64, 2] { print(x); }\n}\n",
-    );
-    assert!(list.contains(note), "{list}");
+        assert!(said.contains(&format!("--> {place}\n")), "{said}");
+        assert!(!said.contains("has no type yet"), "{said}");
+    }
+    let weak = "fn f(a: u8) -> u8 { a }\n\nfn main() {\n    let n = 5;\n    for i in 0..n { print(f(n), i, n); }\n}\n";
+    folder.write("app.efe", weak);
+    let (status, said) = folder.build(&["app.efe"]);
+    assert_eq!(status, Some(0), "{said}");
 }
 
 /// `efe build` covers `for` over a range, but not every range. The note says why it stops there.

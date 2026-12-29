@@ -1,0 +1,28 @@
+// Each kind of code that an op on numbers without a type has: with two that only the running program
+// knows, and with a constant.
+
+fn yes(n: i64) -> bool { n > 0 }
+
+let A = if yes(1) { 18446744073709551615 } else { 1 };
+let B = if yes(1) { -7 } else { 1 };
+
+fn sums() { print(A + B, A - 1, -B, abs(B)); }
+fn products() { print(B * B, A / B, A % B, B ** 3); }
+fn bits() { print(A & B, B | 1, B ^ B, !B); }
+fn shifts(n: i8) { print(1 << n, A >> 4, n << B * B - 48); }
+fn compares() { print(A == B, A < 5000000000, A >= B); }
+fn patterns() { print(match A { -7 => 1, 5000000000..18446744073709551615 => 2, _ => 3 }); }
+fn loops(n: u8) {
+    let r = B..n;
+    for i in r { print(i); }
+}
+
+fn main() {
+    sums();
+    products();
+    bits();
+    shifts(1);
+    compares();
+    patterns();
+    loops(1);
+}

@@ -345,7 +345,11 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             let after = f".L{first + len(arms)}";
             s.out.label = first + len(arms) + 1;
             s = home(s, o);
-            s.code = s.code + load("rax", s.values[value.n]);
+            s.code = s.code + if of == m.Elem.WeakInt {
+                weak.widened("rax", "rdx", side(s.values[value.n]))
+            } else {
+                load("rax", s.values[value.n])
+            };
             for i in 0..len(arms) {
                 for p in arms[i].patterns {
                     s = pattern(s, p, of, f".L{first + i}");
@@ -456,24 +460,33 @@ fn checked(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.Valu
 }
 
 /// Jumps to `arm` if the pattern `p` matches the number in `rax`, of the type `of`, and goes on below if
-/// not. `rax` stays as it is, for the next pattern, and `rcx` is lost.
+/// not. `rax` stays as it is, for the next pattern, and `rcx` is lost. A number without a type has its high
+/// word in `rdx`, which stays too.
 fn pattern(s0: State, p: m.Pattern, of: m.Elem, arm: str) -> State {
     let mut s = s0;
-    let signed = number.is_signed(of);
+    let untyped = of == m.Elem.WeakInt;
+    let signed = untyped || number.is_signed(of);
     let below = if signed { "jl" } else { "jb" };
     let from = if signed { "jge" } else { "jae" };
     match p {
-        m.Pattern.Int(digits) => { s.code = s.code + against(digits) + f"  je {arm}\n"; }
-        m.Pattern.Bool(value: v) => { s.code = s.code + against(if v { "1" } else { "0" }) + f"  je {arm}\n"; }
+        m.Pattern.Int(digits) => {
+            if untyped {
+                s.code = s.code + weak.equals(digits, arm, f".L{s.out.label}");
+                s.out.label = s.out.label + 1;
+            } else {
+                s.code = s.code + against(digits, untyped) + f"  je {arm}\n";
+            }
+        }
+        m.Pattern.Bool(value: v) => { s.code = s.code + against(if v { "1" } else { "0" }, false) + f"  je {arm}\n"; }
         m.Pattern.Range(start, end) => {
             if end == "" {
-                s.code = s.code + against(start) + f"  {from} {arm}\n";
+                s.code = s.code + against(start, untyped) + f"  {from} {arm}\n";
             } else if start == "" {
-                s.code = s.code + against(end) + f"  {below} {arm}\n";
+                s.code = s.code + against(end, untyped) + f"  {below} {arm}\n";
             } else {
                 let next = f".L{s.out.label}";
                 s.out.label = s.out.label + 1;
-                s.code = s.code + against(start) + f"  {below} {next}\n" + against(end) + f"  {below} {arm}\n{next}:\n";
+                s.code = s.code + against(start, untyped) + f"  {below} {next}\n" + against(end, untyped) + f"  {below} {arm}\n{next}:\n";
             }
         }
         m.Pattern.Any => { s.code = s.code + f"  jmp {arm}\n"; }
@@ -483,8 +496,11 @@ fn pattern(s0: State, p: m.Pattern, of: m.Elem, arm: str) -> State {
     s
 }
 
-/// Compares `rax` with a constant.
-fn against(digits: str) -> str {
+/// Compares `rax` with a constant, and `rdx` too for a number without a type.
+fn against(digits: str, untyped: bool) -> str {
+    if untyped {
+        return weak.against(digits);
+    }
     let right = operand(Where.Number(digits: digits));
     right.before + f"  cmp rax, {right.text}\n"
 }
@@ -527,7 +543,8 @@ fn loop(s0: State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.
     let after = f".L{s.out.label + 2}";
     s.out.label = s.out.label + 3;
 
-    if has_all(to, low.of) && has_all(to, high.of) {
+    let untyped = low.of == m.Elem.WeakInt || high.of == m.Elem.WeakInt;
+    if !untyped && has_all(to, low.of) && has_all(to, high.of) {
         // The number before is below the end, so adding 1 can't go past `to`.
         let right = operand(high.at);
         let test = right.before + f"  cmp rax, {right.text}\n";
@@ -548,24 +565,51 @@ fn loop(s0: State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.
     let begin = f".L{s.out.label}";
     let fits = f".L{s.out.label + 1}";
     s.out.label = s.out.label + 2;
-    s.code = s.code + load("rax", low.at) + load("rcx", high.at) + begins(low.of, high.of, begin, after) + begin + ":\n";
-    s = checked(s, o, conversion.bound(low.of, to, "first", s.out.label), l.item, l.item);
-    s.code = s.code + load("rax", high.at) + "  sub rax, 1\n";
-    if number.is_signed(low.of) && !number.is_signed(high.of) {
+    if untyped {
+        s.code = s.code + weak.ends(with_type(low), with_type(high), after);
+    } else {
+        s.code = s.code + load("rax", low.at) + load("rcx", high.at) + begins(low.of, high.of, begin, after) + begin + ":\n";
+    }
+    if low.of == m.Elem.WeakInt {
+        s.code = s.code + weak.loaded(side(low.at));
+        s = checked(s, o, weak.bound(to, "first", s.out.label), l.item, l.item);
+    } else {
+        if untyped {
+            s.code = s.code + load("rax", low.at);
+        }
+        s = checked(s, o, conversion.bound(low.of, to, "first", s.out.label), l.item, l.item);
+    }
+    if high.of == m.Elem.WeakInt {
+        s.code = s.code + weak.before(side(high.at), f".L{s.out.label}");
+        s.out.label = s.out.label + 1;
+    } else {
+        s.code = s.code + load("rax", high.at) + "  sub rax, 1\n";
+    }
+    if (low.of == m.Elem.WeakInt || number.is_signed(low.of)) && high.of != m.Elem.WeakInt && !number.is_signed(high.of) {
         // With an end of 0 this is -1, and it fits: the first number is no larger, and it fitted.
         s.code = s.code + f"  jb {fits}\n";
     }
-    s = checked(s, o, conversion.bound(high.of, to, "last", s.out.label), l.item, l.item);
+    let code = if high.of == m.Elem.WeakInt { weak.bound(to, "last", s.out.label) } else { conversion.bound(high.of, to, "last", s.out.label) };
+    s = checked(s, o, code, l.item, l.item);
     let last = free(s);
     s.homes = s.homes + 1;
     s.code = s.code + f"{fits}:\n  mov qword ptr [{last}], rax\n";
     s = open_block(s, o);
-    s.code = s.code + load("rax", low.at) + f"{step}:\n  mov qword ptr [{at}], rax\n";
+    // In this place a bound without a type is one of `to`, so its payload is enough.
+    s.code = s.code + number.moved("rax", with_type(low).payload) + f"{step}:\n  mov qword ptr [{at}], rax\n";
     // The variable may have no number after the last one.
     let again = f"{next}:\n  mov rax, qword ptr [{at}]\n  cmp rax, qword ptr [{last}]\n  je {after}\n  add rax, 1\n  jmp {step}\n";
     s.todo = push(s.todo, Todo.Lines(text: again + after + ":\n"));
     s.todo = push(s.todo, Todo.Region(id: l.body, next: 0, end: End(home: Where.Nothing, label: next)));
     s
+}
+
+/// A bound as the two words of `weak.efe`. The code of one with a type says only whether that has a sign.
+fn with_type(b: Bound) -> weak.Side {
+    match b.at {
+        Where.Home(at) => weak.Side(payload: f"qword ptr [{at}]", code: if number.is_signed(b.of) { "17" } else { "18" }),
+        _ => side(b.at),
+    }
 }
 
 /// Whether `to` has every number of `from`, which may be the same type.
@@ -594,6 +638,9 @@ fn begins(low: m.Elem, high: m.Elem, begin: str, after: str) -> str {
 fn bound_printed(s: State, module: m.Module, b: m.Body, v: Option[m.ValueId]) -> State {
     match v {
         Option.Some(v: x) => {
+            if number.elem(module, b.values[x.n]) == m.Elem.WeakInt {
+                return weak_printed(s, s.values[x.n]);
+            }
             let of = if number.is_signed(type_of_count(s, module, b, x)) { "rt.print.int" } else { "rt.print.uint" };
             call(s, of, [x])
         }
@@ -761,15 +808,7 @@ fn type_of_count(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> m.Elem 
 /// code is known: 17 if the type has a sign. (A `u64` below 2^63 has code 18 then, which no other number
 /// has. But only the report looks at it.)
 fn count_side(s: State, b: m.Body, v: m.ValueId) -> weak.Side {
-    let of = number.elem(s.module, b.values[v.n]);
-    match s.values[v.n] {
-        Where.Home(at) => if number.width(of) > 0 {
-            weak.Side(payload: f"qword ptr [{at}]", code: if number.is_signed(of) { "17" } else { "18" })
-        } else {
-            side(s.values[v.n])
-        },
-        _ => side(s.values[v.n]),
-    }
+    with_type(Bound(at: s.values[v.n], of: number.elem(s.module, b.values[v.n])))
 }
 
 /// The line that puts a value into the register `to`.

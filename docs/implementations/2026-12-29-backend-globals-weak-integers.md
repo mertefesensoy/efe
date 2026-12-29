@@ -95,6 +95,13 @@ Comes with the ops.
   type to a number without one, and no op takes a type away. The checker makes no other IR.
 - **backend-58. An op that can't fail has no check.** Those are `!`, `abs`, `&`, `|`, `%`, `<<`, `>>` and the comparisons, by the ranges of their two words.
   The table of all pairs of edges would show a number that doesn't fit, since its code would be wrong.
+- **backend-59. A constant count of a shift is checked while compiling** (the open question of backend-32). One that is in range needs no check in
+  the program, whether it has a type or not. One that isn't stays an error of the run at its place, and never a refusal: the interpreter prints what
+  comes before it, or never gets there. *The other choice,* a refusal, would stop programs that `efe run` runs.
+- **backend-60. A loop with a weak bound always compares in two words,** and then checks the first and the last number, as step 2 does for two types. So no
+  second kind of loop is needed. The variable itself always has a type.
+- **backend-61. The code of `build.rs`'s note "this number has no type yet" stays,** though no program gets it any more: `facts.efe` covers `{integer}` wherever
+  the checker leaves one. To remove it is a change of its own (see section 6).
 - **backend-54. A `global.get` of a typed global as another type is refused.** The checker makes none, but the reader of the IR lets it through.
 
 ## 6. Verification
@@ -109,11 +116,13 @@ Each part gets its tests with it: native programs against `efe run`, goldens, re
 - The list of ops in the unit test of `native.rs` has `global.get` and `adapt`.
 - `refuses_ops_that_are_not_covered` and `refuses_other_untyped_numbers` said that every bare number is refused, as in `print(4)`. It is covered now. They have what is still refused.
 - `PRIMES` in `build.rs` has another hash. The program has as many bytes as before. In `runtime/fail.efe`, `negative_power` shares its text with the new function for numbers without a type, so the functions behind it stand in other lines, and the program has the line numbers of the runtime in it.
+- `a_note_suggests_only_what_helps` in `build.rs` is `a_number_needs_no_type` now. Its programs with a bare number build. The two with something else are refused for that, and no note asks for a type.
+- The goldens `whole.s` and `for.s` changed: a constant count in range has no check, and a bound without a type is printed by `rt.print.weak`.
 - In `build.rs`, four tests used a bare number as an example of what isn't covered. `what_is_not_covered_yet_is_shown_in_plain_words` uses `len("abc")` now. `a_number_for_an_i16_builds` and `the_first_program_of_the_guide_builds` build their programs without a change.
 
 ## 7. What is done, and what comes next
 
-Parts 1 to 4. Next is part 5: `match` on a weak integer and ranges of them. Until then both are refused. Shift counts came with part 4, since a shift with one is an op on `{integer}`.
+Parts 1 to 5. Next is part 6, the range of untyped constants, which only IR written by hand can break.
 
 ## 8. Related Docs
 

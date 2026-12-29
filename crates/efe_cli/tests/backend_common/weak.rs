@@ -6,6 +6,7 @@
 
 use std::fmt::Write;
 
+use super::flow::{STEPS, refused};
 use super::whole::{Cases, Stop, TYPES, Type, main, not_converted, off};
 
 const HALF: i128 = 1 << 63;
@@ -203,12 +204,10 @@ pub fn arithmetic() -> Cases {
         format!("(match {i} {{ {}, _ => E0 }})", arms.join(", "))
     };
     let (left, right) = (arms("i"), arms("j"));
-    for (k, v) in edges.iter().enumerate() {
-        let _ = writeln!(out.source, "let E{k} = if yes(1) {{ {v} }} else {{ 1 }};");
-    }
+    out.source += &globals(&edges);
     let _ = write!(
         out.source,
-        "fn yes(n: i64) -> bool {{ n > 0 }}\nfn op(k: i64, i: i64, j: i64) {{\n    print({left}, {right});\n"
+        "fn op(k: i64, i: i64, j: i64) {{\n    print({left}, {right});\n"
     );
     let mut stops = Vec::new();
     for (k, op) in OPS.iter().enumerate() {
@@ -281,5 +280,138 @@ pub fn arithmetic() -> Cases {
         ),
         "    let m = n - 1;\n    op(m / 10000, m / 100 % 100, m % 100);\n",
     );
+    out
+}
+
+/// `let E0 = if yes(1) { … } else { 1 };` and so on, for numbers that only the running program knows.
+fn globals(numbers: &[i128]) -> String {
+    let mut out = "fn yes(n: i64) -> bool { n > 0 }\n".to_owned();
+    for (k, v) in numbers.iter().enumerate() {
+        let _ = writeln!(out, "let E{k} = if yes(1) {{ {v} }} else {{ 1 }};");
+    }
+    out
+}
+
+/// `match` on every edge and the numbers beside each pattern, and `for` over ranges with one or two bounds
+/// without a type. The other one is of each of `types`.
+pub fn flow(types: &[Type]) -> Cases {
+    let mut out = Cases::new("weak_flow");
+    let mut all = String::new();
+    // Three numbers that cut all of them into quarters. The last quarter starts above 2^63 - 1.
+    let [a, b, c] = [1, 2, 3].map(|k| WEAK.low + (WEAK.high - WEAK.low) / 4 * k);
+    let arms = [
+        vec![(WEAK.low, WEAK.low + 1), (a, a + 1)],
+        vec![(WEAK.low, a - 1)],
+        vec![(-1, 0), (0, 3)],
+        vec![(HALF, HALF + 1), (WEAK.high, WEAK.high + 1)],
+        vec![(HALF - 1, HALF + 2)],
+        vec![(c, WEAK.high + 1), (b, b + 5)],
+    ];
+    let mut numbers = vec![5];
+    for &(from, to) in arms.iter().flatten() {
+        numbers.extend([from - 1, from, from + 1, to - 1, to, to + 1]);
+    }
+    let edges = WEAK.of(&numbers);
+    out.source += &globals(&edges);
+    out.source += "fn arm(i: i64) -> i64 { match (match i { ";
+    for k in 0..edges.len() {
+        let _ = write!(out.source, "{k} => E{k}, ");
+    }
+    out.source += "_ => E0 }) { ";
+    for (k, arm) in arms.iter().enumerate() {
+        let texts: Vec<String> = arm
+            .iter()
+            .map(|&(from, to)| {
+                if to == from + 1 {
+                    from.to_string()
+                } else if from == WEAK.low {
+                    format!("..{to}")
+                } else if to > WEAK.high {
+                    format!("{from}..")
+                } else {
+                    format!("{from}..{to}")
+                }
+            })
+            .collect();
+        let _ = write!(out.source, "{} => {k}, ", texts.join(" | "));
+    }
+    out.source += "_ => 9 } }\n";
+    let _ = writeln!(
+        all,
+        "        for i in 0..{} {{ print(arm(i)); }}",
+        edges.len()
+    );
+    for &x in &edges {
+        let arm = arms
+            .iter()
+            .position(|arm| arm.iter().any(|p| p.0 <= x && x < p.1));
+        let _ = writeln!(out.fits, "{}", arm.unwrap_or(9));
+    }
+
+    // The bounds of loops: those that are near a limit of `i64`, which the variable is, or of the other type.
+    let place = |v: i128| edges.iter().position(|&e| e == v).map(|k| format!("E{k}"));
+    let mut loops: Vec<(String, i128, i128, String, String, String)> = Vec::new();
+    for &from in &edges {
+        for &to in &edges {
+            let near = to - from;
+            if (-1..=3).contains(&near) || [WEAK.low, WEAK.high].contains(&to) {
+                let names = (place(from).expect("an edge"), place(to).expect("an edge"));
+                loops.push((String::new(), from, to, names.0, names.1, String::new()));
+            }
+        }
+    }
+    for &t in types {
+        for &e in &edges {
+            let name = place(e).expect("an edge");
+            for other in t.of(&[e - 1, e, e + 1, e + 2, 0, t.low, t.high]) {
+                let of = format!("x: {}", t.name);
+                loops.push((
+                    of.clone(),
+                    e,
+                    other,
+                    name.clone(),
+                    "x".into(),
+                    other.to_string(),
+                ));
+                loops.push((of, other, e, "x".into(), name.clone(), other.to_string()));
+            }
+        }
+    }
+    let mut one = String::new();
+    // One function for each pair of bounds as they are written.
+    let mut functions: Vec<String> = Vec::new();
+    for (n, (of, from, to, low, high, x)) in loops.into_iter().enumerate() {
+        let function = format!(
+            "({of}) {{ let r = {low}..{high}; print(r); let mut n = 0_i64; for i in r {{ print(i); n = n + 1; if n == {STEPS} {{ return; }} }} }}"
+        );
+        let k = functions
+            .iter()
+            .position(|f| *f == function)
+            .unwrap_or_else(|| {
+                functions.push(function);
+                functions.len() - 1
+            });
+        let call = format!("over_{k}({x});");
+        if let Some((which, v, why)) = refused(I64, from, to) {
+            let case = n + 1;
+            let _ = writeln!(one, "    if n == {case} {{ {call} }}");
+            out.stops.push(Stop {
+                case,
+                group: format!("{of} {which} {}", low == "x"),
+                off: off(I64, v),
+                why,
+            });
+        } else {
+            let _ = writeln!(all, "        {call}");
+            let _ = writeln!(out.fits, "{from}..{to}");
+            for i in (from..to).take(STEPS) {
+                let _ = writeln!(out.fits, "{i}");
+            }
+        }
+    }
+    for (k, function) in functions.iter().enumerate() {
+        let _ = writeln!(out.source, "fn over_{k}{function}");
+    }
+    out.source += &main(&all, &one);
     out
 }

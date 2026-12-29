@@ -74,7 +74,7 @@ pub let PROGRAM_OPS = concat(
 /// What a number without a type is covered for.
 let UNTYPED_OPS = [
     "const", "global.get", "if", "print", "convert", "adapt", "neg", "not", "abs", "add", "sub", "mul", "div", "rem", "pow",
-    "bitand", "bitor", "bitxor", "shl", "shr", "eq", "ne", "lt", "gt", "le", "ge",
+    "bitand", "bitor", "bitxor", "shl", "shr", "eq", "ne", "lt", "gt", "le", "ge", "match", "range",
 ];
 
 /// Each op with each type, like `add i8`.
@@ -234,48 +234,45 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 }
             }
             let ranges = in_the_frame(f.body);
-            // The runtime has none, so that `scalar.can_fail` needs to know nothing of them.
-            let constants = given_a_type(f.body, types, role == names.Role.Program);
             for op in f.body.ops {
-                if !is_constant(op, constants) {
-                    let name = op_name(op.kind);
-                    let on = looked_at(op, f.body, constants);
-                    let before = len(out);
-                    if name == "range" && !is_one(op, ranges) {
-                        out = push(out, cannot(f.label, op.loc, "a `range` that needs an object"));
-                    }
-                    if len(on) == 0 && !has(known_ops, name) {
-                        // `print()` prints no value, so it has no type that could be covered.
-                        let what = if name == "print" { "`print` without a value" } else { f"`{name}`" };
+                let name = op_name(op.kind);
+                let on = works_on(op, f.body);
+                let before = len(out);
+                if name == "range" && !is_one(op, ranges) {
+                    out = push(out, cannot(f.label, op.loc, "a `range` that needs an object"));
+                }
+                if len(on) == 0 && !has(known_ops, name) {
+                    // `print()` prints no value, so it has no type that could be covered.
+                    let what = if name == "print" { "`print` without a value" } else { f"`{name}`" };
+                    out = push(out, cannot(f.label, op.loc, what));
+                }
+                for t in on {
+                    if !has(known_ops, f"{name} {types[t.n]}") {
+                        // Only an op that is covered for another type is named with its type.
+                        let what = if has(known_ops, name + " ") { f"`{name}` on `{types[t.n]}`" } else { f"`{name}`" };
                         out = push(out, cannot(f.label, op.loc, what));
                     }
-                    for t in on {
-                        if !has(known_ops, f"{name} {types[t.n]}") {
-                            // Only an op that is covered for another type is named with its type.
-                            let what = if has(known_ops, name + " ") { f"`{name}` on `{types[t.n]}`" } else { f"`{name}`" };
-                            out = push(out, cannot(f.label, op.loc, what));
-                        }
-                    }
-                    if len(out) == before && name == "match" && !has(known_ops, "if " + types[op.ty.n]) {
-                        // Its arms give a value as those of an `if` do. `match i64` stands for a value
-                        // that is matched, so that entry says nothing of this.
-                        out = push(out, cannot(f.label, op.loc, f"`match` on `{types[op.ty.n]}`"));
-                    }
-                    if len(out) == before && name == "for" && !has(known_ops, "range " + types[item(op, f.body).n]) {
-                        // The IR of a program that was checked has no such loop.
-                        out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{types[item(op, f.body).n]}`"));
-                    }
-                    let source = source_type(op, f.body, module, types);
-                    if len(out) == before && source != "" && source != types[op.ty.n] && source != UNTYPED {
-                        // The checker makes no such line, but somebody may write it.
-                        out = push(out, cannot(f.label, op.loc, f"`{name}` of `{source}` as `{types[op.ty.n]}`"));
-                    }
-                    if len(out) == before && computes_one(op) && (types[on[0].n] == UNTYPED) != (types[op.ty.n] == UNTYPED) {
-                        out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` as `{types[op.ty.n]}`"));
-                    }
-                    if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
-                        out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
-                    }
+                }
+                if len(out) == before && name == "match" && !has(known_ops, "if " + types[op.ty.n]) {
+                    // Its arms give a value as those of an `if` do. `match i64` stands for a value
+                    // that is matched, so that entry says nothing of this.
+                    out = push(out, cannot(f.label, op.loc, f"`match` on `{types[op.ty.n]}`"));
+                }
+                let variable = types[item(op, f.body).n];
+                if len(out) == before && name == "for" && (variable == UNTYPED || !has(known_ops, "range " + variable)) {
+                    // The IR of a program that was checked has no such loop.
+                    out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{variable}`"));
+                }
+                let source = source_type(op, f.body, module, types);
+                if len(out) == before && source != "" && source != types[op.ty.n] && source != UNTYPED {
+                    // The checker makes no such line, but somebody may write it.
+                    out = push(out, cannot(f.label, op.loc, f"`{name}` of `{source}` as `{types[op.ty.n]}`"));
+                }
+                if len(out) == before && computes_one(op) && (types[on[0].n] == UNTYPED) != (types[op.ty.n] == UNTYPED) {
+                    out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` as `{types[op.ty.n]}`"));
+                }
+                if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
+                    out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
                 }
             }
             if a_range && len(out) == first {
@@ -371,78 +368,8 @@ fn is_shift(op: m.BinOp) -> bool {
     op == m.BinOp.Shl || op == m.BinOp.Shr
 }
 
-// ----- Untyped constants -----
-
-/// For each value of `b`, whether it is an untyped constant that needs no type of its own: every use
-/// converts it, or has it as the count of a shift or a bound of a range. The constant itself needs no
-/// code then. One with any other use is refused where it stands, as every other untyped number is,
-/// and so is each one if `allowed` is false.
-fn given_a_type(b: m.Body, types: list[str], allowed: bool) -> list[bool] {
-    let mut out: list[bool] = [];
-    for t in b.values {
-        out = push(out, false);
-    }
-    for op in b.ops {
-        match op.kind {
-            m.Kind.Const(..) => {
-                match op.result {
-                    Option.Some(v) => { out[v.n] = allowed && types[op.ty.n] == UNTYPED; }
-                    Option.None => {}
-                }
-            }
-            _ => {}
-        }
-    }
-    for op in b.ops {
-        let used = operands(op.kind);
-        for k in 0..len(used) {
-            if !gives_a_type(op, b, types, k) {
-                out[used[k].n] = false;
-            }
-        }
-    }
-    out
-}
-
-/// Whether `op` may have an untyped constant as its operand `k`.
-fn gives_a_type(op: m.Op, b: m.Body, types: list[str], k: i64) -> bool {
-    match op.kind {
-        m.Kind.Convert(..) | m.Kind.Adapt(..) => types[op.ty.n] != UNTYPED,
-        m.Kind.Range(..) => true,
-        m.Kind.Binary(op: what, a, ..) => is_shift(what) && k == 1 && types[b.values[a.n].n] != UNTYPED,
-        _ => false,
-    }
-}
-
-/// Whether `op` is one of the constants that `given_a_type` found.
-fn is_constant(op: m.Op, constants: list[bool]) -> bool {
-    match op.result {
-        Option.Some(v) => constants[v.n] && op_name(op.kind) == "const",
-        Option.None => false,
-    }
-}
-
-/// `works_on` without the types of those constants.
-fn looked_at(op: m.Op, b: m.Body, constants: list[bool]) -> list[m.TypeId] {
-    match op.kind {
-        m.Kind.Convert(a) => if constants[a.n] { [op.ty] } else { works_on(op, b) },
-        m.Kind.Adapt(a) => if constants[a.n] { [op.ty] } else { works_on(op, b) },
-        m.Kind.Range(start, end) => {
-            let mut out: list[m.TypeId] = [];
-            for v in concat(given(start), given(end)) {
-                if !constants[v.n] {
-                    out = push(out, b.values[v.n]);
-                }
-            }
-            out
-        }
-        m.Kind.Binary(op: what, a, b: c) => if is_shift(what) && constants[c.n] { [b.values[a.n]] } else { works_on(op, b) },
-        _ => works_on(op, b),
-    }
-}
-
-/// Every value that an op uses. **No kind may be left out here,** or an untyped constant could
-/// get through where the op needs a type. So the last arm isn't `_`.
+/// Every value that an op uses. **No kind may be left out here,** or a range could get through where the op
+/// needs an object. So the last arm isn't `_`.
 fn operands(k: m.Kind) -> list[m.ValueId] {
     match k {
         m.Kind.Neg(a) => [a],

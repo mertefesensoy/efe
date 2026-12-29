@@ -313,7 +313,7 @@ end.8:
 fn.shown:
   push rbp
   mov rbp, rsp
-  sub rsp, 16
+  sub rsp, 32
   mov dword ptr [rbp - 4], 0
   # 12:33 range
   # 12:39 range
@@ -349,8 +349,11 @@ fn.shown:
   lea rax, [rip + str.4]
   mov qword ptr [rsp], rax
   call rt.print.text
-  mov qword ptr [rsp], -3
-  call rt.print.int
+  mov rax, 17
+  mov qword ptr [rsp], rax
+  mov rax, -3
+  mov qword ptr [rsp + 8], rax
+  call rt.print.weak
   lea rax, [rip + str.2]
   mov qword ptr [rsp], rax
   call rt.print.text

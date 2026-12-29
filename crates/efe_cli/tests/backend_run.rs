@@ -1104,6 +1104,13 @@ fn weak_numbers() {
     }
 }
 
+/// The program of the golden `weak_ops.s`.
+#[test]
+fn weak_ops() {
+    let ran = agrees("weak_ops", &program(&text(&file("weak_ops.efe"))));
+    assert_eq!(ran.status.code(), Some(0), "{}", show(&ran));
+}
+
 /// Into each type, from both sides of its limits.
 #[test]
 fn weak_conversions() {
@@ -1117,12 +1124,23 @@ fn weak_arithmetic() {
     whole_cases("weak_arithmetic", &[weak::arithmetic()], false);
 }
 
+/// `match` on them, and ranges with one or two of them.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn weak_flow() {
+    whole_cases("weak_flow", &[weak::flow(&flow::FOUR)], false);
+}
+
 #[test]
 #[ignore = "takes minutes in a debug build"]
 fn every_weak_op() {
     whole_cases(
         "every_weak_op",
-        &[weak::arithmetic(), weak::conversions()],
+        &[
+            weak::arithmetic(),
+            weak::conversions(),
+            weak::flow(&flow::FOUR),
+        ],
         true,
     );
 }

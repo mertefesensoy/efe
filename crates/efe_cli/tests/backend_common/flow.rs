@@ -123,11 +123,11 @@ fn any(x: str) -> str { match x { _ => x } }
 pub const FOUR: [Type; 4] = [TYPES[1], TYPES[6], TYPES[7], TYPES[8]];
 
 /// How many steps a loop of these programs takes at most.
-const STEPS: usize = 3;
+pub const STEPS: usize = 3;
 
 /// The error of a loop over `a..b` whose variable is an `item`, or none: `first` or `last`, the
 /// number, and the text.
-fn refused(item: Type, a: i128, b: i128) -> Option<(&'static str, i128, String)> {
+pub fn refused(item: Type, a: i128, b: i128) -> Option<(&'static str, i128, String)> {
     if a >= b {
         return None;
     }

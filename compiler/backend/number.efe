@@ -124,8 +124,18 @@ pub fn below_zero(of: m.Elem) -> str {
 
 /// The line that puts an operand into the register `to`: a number, or what stands in memory.
 pub fn moved(to: str, from: str) -> str {
-    let is_number = from[0] == 45 || from[0] >= 48 && from[0] <= 57;
-    if is_number && !is_short(from) { f"  movabs {to}, {from}\n" } else { f"  mov {to}, {from}\n" }
+    if is_digits(from) && !is_short(from) { f"  movabs {to}, {from}\n" } else { f"  mov {to}, {from}\n" }
+}
+
+/// True for the text of a number, and not of a place in memory or a register.
+pub fn is_digits(text: str) -> bool {
+    text[0] == 45 || text[0] >= 48 && text[0] <= 57
+}
+
+/// True for a number that is a count for a shift of `width` bits. Then the program needs no check. One
+/// that isn't stays an error of the run, and not of the compiler, since the run may never get there.
+pub fn is_count(text: str, width: i64) -> bool {
+    is_digits(text) && is_short(text) && parse_i64(text) >= 0 && parse_i64(text) < width
 }
 
 /// True if an instruction can hold the number: it has 32 bits with a sign.

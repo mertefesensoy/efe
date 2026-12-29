@@ -39,13 +39,22 @@ pub fn loaded(s: Side) -> str {
 
 // ----- Around each op -----
 
-/// `s` as two words: its payload in `low`, and the high word in `high`. `r10` is lost.
-fn widened(low: str, high: str, s: Side) -> str {
-    if is_known(s) {
-        let above = if s.code == "17" && s.payload[0] == 45 { "-1" } else { "0" };
-        return number.moved(low, s.payload) + f"  mov {high}, {above}\n";
+/// `s` as two words: its payload in `low`, and the high word in `high`. `r10` is lost. `s` may also be a
+/// number with a type, whose code says only whether that has a sign (`with_type`).
+pub fn widened(low: str, high: str, s: Side) -> str {
+    let start = number.moved(low, s.payload);
+    if s.code == "18" {
+        return start + f"  mov {high}, 0\n";
+    }
+    if s.code == "17" {
+        return start + if number.is_digits(s.payload) { f"  mov {high}, {above(s.payload)}\n" } else { f"  mov {high}, {low}\n  sar {high}, 63\n" };
     }
     number.moved(low, s.payload) + f"  mov {high}, {s.code}\n" + signs(low, high)
+}
+
+/// The high word of a constant.
+fn above(digits: str) -> str {
+    if conversion.is_negative(digits) { "-1" } else { "0" }
 }
 
 /// Makes the high word of the code in `high`. Code 17 becomes -1, which keeps the sign of the payload, and
@@ -192,9 +201,11 @@ fn divided(op: m.BinOp, a: Side, b: Side, both: str, first: i64) -> number.Code 
 /// `<<` and `>>`, in the type of the left side: an `i64` for code 17, and a `u64` for code 18. Only the
 /// left side gives its marks.
 fn shifted(left: bool, a: Side, b: Side, first: i64) -> number.Code {
-    // A count below 0 is a very large number without its sign.
-    let start = marks([a], BITS) + number.moved("rcx", b.payload) + f"  cmp rcx, 64\n  jae .L{first}\n";
-    let fails = [count_error(b, number.Arg.Word(at: a.code))];
+    // A count below 0 is a very large number without its sign. A constant is checked here.
+    let is_fine = number.is_count(b.payload, 64);
+    let check = if is_fine { "" } else { f"  cmp rcx, 64\n  jae .L{first}\n" };
+    let start = marks([a], BITS) + number.moved("rcx", b.payload) + check;
+    let fails = if is_fine { [] } else { [count_error(b, number.Arg.Word(at: a.code))] };
     if left {
         // The highest bit is a sign for code 17. For 18 it says that the result is above 2^63 - 1 again.
         let code = start + number.moved("rax", a.payload) + "  shl rax, cl\n"
@@ -204,7 +215,7 @@ fn shifted(left: bool, a: Side, b: Side, first: i64) -> number.Code {
     }
     // With the bits turned around, zeros come in at the top of a number below 0 too.
     let code = start + widened("rax", "rdx", a) + "  xor rax, rdx\n  shr rax, cl\n  xor rax, rdx\n";
-    number.Code(missing: false, text: code + coded("", f".L{first + 1}"), fails: fails, labels: 1)
+    number.Code(missing: false, text: code + coded("", f".L{first + len(fails)}"), fails: fails, labels: 1)
 }
 
 /// The report for the count `b` of a shift. `of` is the code of the left side's type.
@@ -217,6 +228,48 @@ pub fn count_error(b: Side, of: number.Arg) -> number.Fail {
 pub fn power_coded(a: Side, b: Side) -> str {
     let sign = number.moved("r10", a.payload) + f"  shr r10, 63\n  and r10, {a.code}\n" + number.moved("rcx", b.payload) + "  and r10, rcx\n  xor r10, 1\n";
     marks([a, b], 0) + sign + "  mov rdx, rax\n  shr rdx, 63\n  and rdx, r10\n  add rdx, 17\n  add rdx, r9\n"
+}
+
+// ----- Patterns and bounds -----
+
+/// Compares the number in `rax` and `rdx` with a constant, for `jl` and `jge`. Both words stay as they are.
+/// `rcx` and `r10` are lost.
+pub fn against(digits: str) -> str {
+    let right = short(digits);
+    right.before + f"  cmp rax, {right.text}\n  mov r10, rdx\n  sbb r10, {above(digits)}\n"
+}
+
+/// Jumps to `arm` if the number in `rax` and `rdx` is this constant. `next` is a free label.
+pub fn equals(digits: str, arm: str, next: str) -> str {
+    let right = short(digits);
+    right.before + f"  cmp rax, {right.text}\n  jne {next}\n  cmp rdx, {above(digits)}\n  je {arm}\n{next}:\n"
+}
+
+/// A constant as an instruction takes it, and the line that goes before.
+struct Short { before: str; text: str; }
+
+fn short(digits: str) -> Short {
+    if number.is_short(digits) { Short(before: "", text: digits) } else { Short(before: number.moved("rcx", digits), text: "rcx") }
+}
+
+/// Jumps to `after` if the bound `low` of a loop isn't below the bound `high`.
+pub fn ends(low: Side, high: Side, after: str) -> str {
+    widened("rax", "rdx", low) + widened("rcx", "r8", high) + f"  cmp rax, rcx\n  sbb rdx, r8\n  jge {after}\n"
+}
+
+/// The number before `s` in `rax`, with its code in `rdx`. There is one, since a loop starts below `s`.
+pub fn before(s: Side, free: str) -> str {
+    widened("rax", "rdx", s) + "  sub rax, 1\n  sbb rdx, 0\n  mov r9, 0\n" + coded("", free)
+}
+
+/// The check that a loop's variable of the type `to` can hold the number in `rax`, with its code in `rdx`.
+/// `which` is `first` or `last`, for the report.
+pub fn bound(to: m.Elem, which: str, first: i64) -> number.Code {
+    let code = convert(to, first);
+    if code.missing || len(code.fails) == 0 {
+        return code;
+    }
+    number.one(code.text, "rt.fail.weak_" + which, code.fails[0].args)
 }
 
 // ----- As a number with a type -----
