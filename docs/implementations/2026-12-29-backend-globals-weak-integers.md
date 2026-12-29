@@ -1,7 +1,7 @@
 # The native backend, increment 2, step 3: globals and weak integers
 
 - **Date:** 2026-12-29
-- **Status:** planned
+- **Status:** done, and waits for an independent check
 - **Scope:** `compiler/backend/`, `compiler/build.efe`, `runtime/`, `crates/efe_cli/`, `docs/self-hosting/backend.md` (section 12)
 
 ## 1. Problem / Motivation
@@ -21,16 +21,18 @@ checker makes no such program, but somebody could write such IR.
 
 ## 2. What Changed
 
-Filled in part by part; the whole table comes with part 7.
-
 | File | Change |
 |---|---|
 | `compiler/backend/globals.efe` | New: the initializers as functions, what `_start` does with them, and the places |
+| `compiler/backend/weak.efe` | New: numbers without a type. How one stands in two words, its ops, and how it gets a type |
 | `compiler/backend/graph.efe` | Several roots. Each bound is the largest one over the roots |
-| `compiler/backend/facts.efe` | Looks at the initializers instead of refusing each global, and covers `global.get` |
-| `compiler/backend/weak.efe` | New: numbers without a type. How one stands in two words, and how it gets a type |
+| `compiler/backend/facts.efe` | Looks at the initializers instead of refusing each global, covers `{integer}`, `global.get` and `adapt`, and refuses a constant that no two words hold |
+| `compiler/backend/body.efe` | `global.get`, `adapt`, weak numbers in `match`, loops, shifts, `print` and results |
+| `compiler/backend/number.efe`, `scalar.efe`, `calls.efe`, `names.efe`, `program.efe`, `compiler/build.efe` | A constant count without a check, the reports, `global.<name>`, and the program with its initializers |
 | `runtime/fail.efe`, `print.efe`, `wide.efe`, `power.efe` | The reports of numbers without a type, printing one, and `**` on two |
-| `compiler/backend/body.efe`, `names.efe`, `program.efe`, `compiler/build.efe` | `global.get`, `global.<name>`, and the program with its initializers |
+| `crates/efe_cli/src/native.rs`, `toolchain.rs` | What `efe build` says that it covers, and the two new files |
+| `crates/efe_cli/tests/` | The tests of section 6, and `backend_common/weak.rs`, which computes what has to come and writes random programs |
+| `docs/self-hosting/backend.md`, `docs/reference.md`, `release/start/common.txt`, `CHANGELOG.md`, the four READMEs | What is covered now. `main` can build 7 of the 37 programs, 2 more than before |
 
 ## 3. Implementation Approach
 
@@ -76,7 +78,21 @@ globals that it can):
 
 ## 4. Mathematical / Statistical Details
 
-Comes with the ops.
+Let *n* be a weak number, *p* its payload read without a sign, and *c* its code without marks. Then *n* = *p* for *c* = 18, and
+*n* = *p* - 2^64 * (the top bit of *p*) for *c* = 17. In two words with a sign, the low one is *p*, and the high one is 0 or -1.
+
+- **Finding the code.** The result *r* has the words *low* and *high*. It fits `i64` exactly if *high* is 64 times the top bit of *low*. Else it
+  fits `u64` exactly if *high* is 0. Else the sign of *high* is the sign of *r*, and says whether the error names `i64` or `u64`.
+- **`+`, `-`, unary `-`:** both sides are from -2^63 to 2^64 - 1, so the result is far inside of 128 bits.
+- **`*`:** `mul` gives *p* times *q*. If *n* is below 0, *p* is 2^64 too large, so the product is 2^64 * *q* too large. So *q* is taken off the high word, and
+  the same for the other side. The part with 2^128 falls away. The result is right between -2^127 and 2^127 - 1. Only two sides above 0 can
+  give more, at most (2^64 - 1)^2. There the top bit of *high* is set though no side is below 0, which is the check.
+- **`/` and `%`:** the sizes are at most 2^64 - 1, so one `div` is enough. A quotient gets its sign from both sides, and a remainder that of the left one.
+  Only a quotient can fail to fit, as in (2^64 - 1) / -1. A remainder is not larger than either side.
+- **`&`, `|`, `^`:** on two words with a sign they give the exact result. `^` of a number below 0 and one with code 18 can be below -2^63.
+- **`<<` and `>>`** go by the type of the left side. For `>>`, the bits are turned around below 0, shifted with zeros, and turned back. That is a shift with the sign.
+- **`**`:** the runtime computes the size and refuses what doesn't fit. The result is below 0 exactly if the left side is and the exponent is odd. Any other one with the top bit has code 18.
+- **Comparisons** subtract in two words, which can't overflow. So `jl` and `jge` are right for every pair.
 
 ## 5. Design Decisions
 
@@ -103,12 +119,81 @@ Comes with the ops.
 - **backend-61. The code of `build.rs`'s note "this number has no type yet" stays,** though no program gets it any more: `facts.efe` covers `{integer}` wherever
   the checker leaves one. To remove it is a change of its own (see section 6).
 - **backend-62. An untyped constant below -2^63 or above 2^64 - 1 is refused where it stands,** also where a conversion would give the error of the run.
-  Only IR that somebody wrote has one. The digits are compared as text, so the check itself can't overflow.
+  Only IR that somebody wrote has one. The digits are compared as text, so the check itself can't overflow. The reader of the IR already refuses such a pattern.
 - **backend-54. A `global.get` of a typed global as another type is refused.** The checker makes none, but the reader of the IR lets it through.
 
 ## 6. Verification
 
 Each part gets its tests with it: native programs against `efe run`, goldens, refusals with their place, and planted faults.
+
+Everything here ran on one laptop with Windows 11, in a release build with overflow checks, unless the table says debug.
+
+| Test | What it does |
+|---|---|
+| `weak_numbers`, `weak_conversions` | Numbers at the edges out of an `if` in a global, into each type. **Rust computes what has to come,** and the interpreter runs the same program |
+| `weak_ops`, `weak_arithmetic`, `every_weak_op` | Each op on pairs of edges, with its errors. `every_weak_op` runs every error, by hand and in CI |
+| `weak_flow` | `match`, loops, bounds and shift counts with weak numbers, also beside a number with a type |
+| `marks_of_a_bit_operation`, `codes_with_marks` | The marks. The second one uses a changed runtime that prints the whole code, because no program shows the mark of `/` yet |
+| `globals`, `a_global_of_another_module_fails`, `limits_of_globals` | The order of initializers that print, an error after output, 1,000 and 1,001 calls, 5,000 and 5,001 blocks in an initializer, and an initializer that calls `main` |
+| `weak_programs` | 12 random programs with 16 cases each, against the interpreter. The test doesn't know the results |
+| `the_text_of_globals`, goldens `weak.s`, `weak_ops.s` | The text that comes out. I read `globals.s` and the start of `weak.s` at the end, not every line of the others |
+| `refuses_globals`, `refuses_untyped_places`, `refuses_too_wide_numbers` | Refusals with their places, and constants and patterns at both ends and one beyond. A pattern beyond is refused by the reader of the IR |
+| `bounds_of_several_roots` | The call graph with several roots |
+
+**Results:**
+
+| Command | Result |
+|---|---|
+| `cargo test --release -p efe_cli`, all test files, at 5e316af | No test failed. `backend_run` 47 passed and 9 ignored, `backend_text` 57 and 1, `build` 9, `docs` 6 and 1, the unit tests of `efe` 12 |
+| CI's release step in two parts, at 6909cb6: the 9 ignored tests of `backend_run`, and all of `backend_text` and `docs` | 9, 58 and 7 passed |
+| `cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader` | 7, 5 and 10 passed |
+| `cargo test --workspace` in debug, in pieces | No test failed. Of `backend_run` 14 ran and 42 are left to the release step, of `backend_text` 6 and 52. `build` 9, `docs` 6. All crates but `efe_cli`: 1,281 passed, 2 ignored |
+| `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo doc` with warnings denied | Clean |
+| `cargo +1.85 check --workspace --all-targets` | No error, and one warning in `efe_interp`, which this step doesn't touch. The tests ran only with 1.95.0 |
+| `weak_programs` by hand, with the seeds 100 to 189 | 90 programs with 1,440 cases, and all agree. 269 of them end without an error |
+
+**Not checked:** Linux and macOS, and the CI. No test ran with Rust 1.85. The range of constants that *have* a type isn't checked by the backend. IR written by hand can still have one that its type can't hold.
+The mark of `/` was seen only with the changed runtime.
+
+**What the random programs don't have:** patterns beyond `i64` and `u64` or without a bound, a global of another type than a weak integer, loops of more than three steps, and calls below an initializer that are deeper than one. The tables have the patterns.
+Most cases end with an error, so what stands behind it in the function doesn't run.
+
+**Faults planted in the compiler and the runtime.** 27, one at a time, with an exact undo. `git status` was clean after the run. When the fault of the power's code ran a second time, only the new pair in `weak.rs` was changed. Only the tests that I chose for each fault ran.
+
+| The fault | Seen by |
+|---|---|
+| The two words of a global swapped | `weak_numbers` |
+| A code compared with its marks, in a conversion | `weak_programs` |
+| The same in the runtime | `marks_of_a_bit_operation`, `weak_programs` |
+| No mark of a bit operation | `codes_with_marks`, `marks_of_a_bit_operation` |
+| No mark of `/` | `codes_with_marks` |
+| A sum loses the marks | `codes_with_marks`, `marks_of_a_bit_operation` |
+| A shift takes the marks of its count too | `codes_with_marks` |
+| `abs` keeps the marks | `codes_with_marks`, `marks_of_a_bit_operation` |
+| An overflow names `i64` instead of `u64` | `weak_arithmetic` |
+| A shift count's error names the other type | `weak_arithmetic` |
+| A product without the correction for the sign | `weak_arithmetic` |
+| A product past 2^127 - 1 not seen | `weak_arithmetic` |
+| A high word above 0 passes | `weak_arithmetic` |
+| A power's code taken only from the sign of its left side | `weak_arithmetic`, after a pair was added |
+| A pattern compared by the payload alone | `weak_flow` |
+| The last number of a loop without the borrow | `weak_flow` |
+| An end of 0 after a weak start | `weak_flow` |
+| A bound with a type loses its sign | `weak_flow` |
+| A constant count of 64 passes | `untyped_counts` |
+| The last initializer is no root | `refuses_globals`, `the_text_of_globals` |
+| Initializers in another order | `globals`, `limits_of_globals` |
+| -2^63 refused as a constant | `refuses_too_wide_numbers` |
+| -2^63 - 1 passes | `refuses_too_wide_numbers` |
+| 2^64 - 1 refused | `refuses_too_wide_numbers` |
+| 2^64 passes | `refuses_too_wide_numbers` |
+| A parameter without a type passes | `refuses_untyped_places` |
+| A loop's variable without a type passes | `refuses_untyped_places` |
+
+The fault of the power's code was **not** found at first. The table had no number below 0 whose square is above 2^63 - 1. It has -3037000500 now, and the fault is seen.
+
+**Code that no program reaches any more** (backend-61): in `native.rs` the note about a number without a type, with `untyped_number`, `is_number`, `ON_UNTYPED`, `clean`
+and `still_checks`, and `simple` in `compiler/build.efe`. The unit tests of these still pass. I tried 38 small programs, such as `f32(G)`, `round(4)` and `[G, G]`. None that `efe build` refused got such a note. I recommend to remove both in a change of its own, since this one shouldn't remove tests.
 
 **Changed tests, with the reason:**
 
@@ -120,11 +205,12 @@ Each part gets its tests with it: native programs against `efe run`, goldens, re
 - `PRIMES` in `build.rs` has another hash. The program has as many bytes as before. In `runtime/fail.efe`, `negative_power` shares its text with the new function for numbers without a type, so the functions behind it stand in other lines, and the program has the line numbers of the runtime in it.
 - `a_note_suggests_only_what_helps` in `build.rs` is `a_number_needs_no_type` now. Its programs with a bare number build. The two with something else are refused for that, and no note asks for a type.
 - The goldens `whole.s` and `for.s` changed: a constant count in range has no check, and a bound without a type is printed by `rt.print.weak`.
+- `the_message_says_what_the_backend_covers` and `what_is_not_covered_yet_is_shown_in_plain_words` have the new list of what is covered.
 - In `build.rs`, four tests used a bare number as an example of what isn't covered. `what_is_not_covered_yet_is_shown_in_plain_words` uses `len("abc")` now. `a_number_for_an_i16_builds` and `the_first_program_of_the_guide_builds` build their programs without a change.
 
 ## 7. What is done, and what comes next
 
-Parts 1 to 6. Next is part 7: what `efe build` says, and the documents.
+All seven parts. Next is an independent check, and then step 4 (`f32` and `f64`), which waits for the owner.
 
 ## 8. Related Docs
 
