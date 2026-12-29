@@ -29,7 +29,7 @@ executable writer, the assembler, its check against `llvm-mc`, increment 1 of th
 instructions, steps 1 to 3 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
 a type), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 367. 344 to 346 are reserved for the toolchain's next PRs.
+number is 368, since 367 belongs to the pull request of `docs/roadmap.md`. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
