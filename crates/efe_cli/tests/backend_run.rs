@@ -1237,7 +1237,7 @@ fn float_ops() {
 fn float_bits() {
     let chosen = std::env::var_os("EFE_SEEDS").is_some();
     for seed in if chosen { seeds() } else { vec![1] } {
-        let first = (seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let first = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         float_table(
             &format!("float_bits{seed}"),
             &floats::random_bits(first, 1000),
@@ -1305,7 +1305,7 @@ fn float_programs() {
         std::thread::scope(|scope| {
             for &seed in few {
                 scope.spawn(move || {
-                    let program = program(&floats::source(seed as u64));
+                    let program = program(&floats::source(seed));
                     let folder = folder(&format!("float{seed}"));
                     write(&folder, &program);
                     let want = output(&mut interpreter(&folder, &program));

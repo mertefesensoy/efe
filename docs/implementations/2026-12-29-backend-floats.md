@@ -38,6 +38,7 @@ What has to print a float waits for step 5.
 | `a_number_needs_no_type` (`build.rs`) | The place is the list, not the number in it | The number is covered |
 | `a_decimal_number_is_explained` (`build.rs`) | Other programs, and one note for each reason | The old note said that `f32` and `f64` aren't covered |
 | The message for something that isn't covered (`build.rs`) | The new list of what is covered | The same |
+| `goes_through_every_golden` (`backend_text.rs`) | `f32`, `f64` and `{float}` are on the list of covered globals. Two programs more, with a tensor and an `f16` as a global | They are covered. The only golden file with a `main` and a global that was refused was one with a `{float}`, so the check needed new ones |
 | `the_message_says_what_the_backend_covers` (`native.rs`) | Two types and four functions more | The same |
 | `a_number_gets_the_first_type_that_fits`, `a_number_gets_the_type_of_the_parameter` (`native.rs`) | Replaced by `a_number_gets_an_f32_around_it` | Decision 371: the hint suggests `f32(…)` now, and no longer looks for a whole type |
 
@@ -117,6 +118,10 @@ compiler instead, and each native program was compared with `efe run`, with all 
 | `left >= 12` for `left >= 11`, and `p = 1` left out for a remainder of 0 | The same result in more steps. `4096` for `2048` is noticed |
 | `from_bits` to an `f32` without its own narrowing | The `u32` that it takes has zeros there already |
 | `>=` for `>` in `floor` | The backend refused the runtime. Written as `!(n < x)`, it is noticed |
+
+**The independent check,** by an agent that wrote none of this: 71 random programs of its own and about 25 written by hand, all as under `efe run`; about 15
+refusals; and `f32(…)` around 215 marked places in 60 programs, with the same output each time. It found no wrong code. It found the two tests that failed in the
+first run of CI (`goes_through_every_golden` and `a_decimal_number_is_explained`), three complaints of `clippy`, and a comment that was too strong.
 
 **In CI:** the whole suite. To run it: `cargo test --release -p efe_cli`, and `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run float_` for
 other random programs.

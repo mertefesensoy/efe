@@ -431,8 +431,9 @@ fn decimal(why: &str) -> Option<&'static str> {
     }
 }
 
-/// The note for a number without a type at `mark`, which becomes an `f32`. `f32(…)` around it gives the
-/// same result, and is covered. A type where the number is declared could change results, or be wrong for
+/// The note for a number without a type at `mark`, which becomes an `f32`. `f32(…)` around it is
+/// covered, and gives the same result, but for a number beyond the range of an `f32`: there `efe run` stops with an
+/// error without it, and has an infinity with it. A type where the number is declared could change results, or be wrong for
 /// another use. The note suggests it only if the program is still right with it, which `clean` says. `simple`
 /// says that nothing else is missing.
 fn untyped_number(

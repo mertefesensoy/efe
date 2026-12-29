@@ -406,7 +406,7 @@ pub fn from_whole() -> Table {
     )
     .unwrap();
     for (k, &v) in numbers.iter().enumerate() {
-        if v < -(1 << 63) || v >= 1 << 64 {
+        if !(-(1 << 63)..1 << 64).contains(&v) {
             continue;
         }
         // Known only while the program runs, and as a constant.

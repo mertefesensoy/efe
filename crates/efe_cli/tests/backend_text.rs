@@ -2283,7 +2283,7 @@ fn shows_a_module_as_the_interpreter_does() {
 // ----- Every IR golden -----
 
 /// The types that a global may have.
-const COVERED_GLOBALS: [&str; 13] = [
+const COVERED_GLOBALS: [&str; 16] = [
     "()",
     "bool",
     "str",
@@ -2296,7 +2296,10 @@ const COVERED_GLOBALS: [&str; 13] = [
     "u16",
     "u32",
     "u64",
+    "f32",
+    "f64",
     "{integer}",
+    "{float}",
 ];
 
 /// Every IR file of the seed's tests gives a text or a refusal, and no op stops the
@@ -2315,8 +2318,11 @@ fn goes_through_every_golden() {
             }
         }
     }
+    // No file has both a `main` and a first global of a type that isn't covered.
+    args.push(program("let XS = [1_i64, 2];\nfn main() { }").ir);
+    args.push(program("fn main() { }\nlet G: f16 = 1.5;").ir);
     let count = args.len() - 2;
-    assert!(count > 40, "only {count} files");
+    assert!(count > 42, "only {count} files");
     let got = backend_common::results(&tool("sweep"), &args);
     assert_eq!(got.len(), count);
     let (mut without_main, mut globals, mut refused) = (0, 0, 0);
@@ -2356,7 +2362,7 @@ fn goes_through_every_golden() {
         assert_ne!(list, "0\n", "{ir}");
     }
     assert!(
-        without_main > 10 && globals > 5 && refused > 0,
+        without_main > 10 && globals > 7 && refused == 2,
         "{without_main} {globals} {refused}"
     );
 }

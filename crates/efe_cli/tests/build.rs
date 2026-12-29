@@ -283,7 +283,9 @@ fn a_decimal_number_is_explained() {
         ("fn f(a: list[f32]) { }\n\nfn main() { f([]); }\n", "1:1"),
     ] {
         let said = said(src, place);
-        assert!(!said.contains("decimal"), "{said}");
+        for note in [types, print, whole, power] {
+            assert!(!said.contains(note), "{said}");
+        }
     }
 }
 
