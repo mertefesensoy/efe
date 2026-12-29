@@ -1,0 +1,47 @@
+import math.parts;
+import math.tables;
+
+/// The hyperbolic tangent of `x`, computed to within 2^-53 of itself and rounded once to an
+/// `f32`. The record says for which arguments that is known to be the nearest one. A NaN gives
+/// the NaN 0x7FC00000, and -0 gives -0.
+///
+/// With |x| = s: below 1/16 it is s plus a series. From there on, e^(2 s) = p + g, where p is a
+/// power of 2 with a multiple of 1/32 as its exponent and g is small, as in `exp32`, and
+/// tanh s = (p + g - 1) / (p + g + 1) = (p - 1) / (p + 1) + 2 g / ((p + 1) (p + g + 1)).
+pub fn tanh32(x: f32) -> f32 {
+    let b = to_bits(x);
+    // From 10 on the result is 1. A NaN takes 10 too.
+    let size = f64(f32_from_bits(b & 0x7FFF_FFFF));
+    let within = parts.mask(size <= 10.0);
+    let s = f64_from_bits((to_bits(size) & within) | (to_bits(10.0_f64) & !within));
+    // tanh s - s, up to s^13
+    let z = s .* s;
+    let end = tables.TANH9 + z .* (z .* tables.TANH13 - tables.TANH11);
+    let series = (s .* z) .* (z .* (tables.TANH5 + z .* (z .* end - tables.TANH7)) - tables.PART3);
+    // p and g, by the steps of `exp32`
+    let d = s + s;
+    let sum = d .* tables.EXP_SCALE + 6755399441055744.0;
+    let n = to_bits(sum);
+    let count = sum - 6755399441055744.0;
+    let r = (d - count .* tables.EXP_STEP_HI) - count .* tables.EXP_STEP_LO;
+    let i = n & 31;
+    let p = f64_from_bits(wrapping_add(parts.at(tables.EXP_POWER, i), (n >> 5) << 52));
+    let y = r .* r;
+    let e1 = 0.5 + r .* tables.FACT3;
+    let e2 = tables.FACT4 + r .* tables.FACT5;
+    let e3 = tables.FACT6 + r .* tables.FACT7;
+    let g = p .* (r + (f64_from_bits(parts.at(tables.EXP_REST, i)) + y .* (e1 + y .* (e2 + y .* e3))));
+    // (p - 1) / (p + 1): its first 26 bits, `q`, and what is left over of p - 1, exactly.
+    let above = p + 1.0;
+    let above_rest = 1.0 - (above - p);
+    let above_head = f64_from_bits(to_bits(above) & 0xFFFF_FFFF_F800_0000);
+    let below = p - 1.0;
+    let q = f64_from_bits(to_bits(below / above) & 0xFFFF_FFFF_F800_0000);
+    let left = (below - q .* above_head) - q .* ((above - above_head) + above_rest);
+    let more = (left + (g + g) / (above + g)) / above;
+    let small = parts.mask(s < 0.0625);
+    let high = f64_from_bits((to_bits(s) & small) | (to_bits(q) & !small));
+    let low = f64_from_bits((to_bits(series) & small) | (to_bits(more) & !small));
+    let result = to_bits(parts.round32(high, low)) ^ (b & 0x8000_0000);
+    parts.nan32(x != x, f32_from_bits(result))
+}

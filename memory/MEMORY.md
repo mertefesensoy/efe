@@ -27,7 +27,7 @@ there: `match`, `for` and the block counter (decision 351). Start with section 7
 `docs/implementations/2026-12-26-backend-whole-numbers.md`. The first nine rows are done: the documents,
 the fix of F19, packed `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`,
 increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
-numbers. The math functions (row 15) are unfinished on the branch `track/math`, whose own record says
+numbers. The math functions (row 15) are written and tested in `runtime/math`, and their own record says
 what is left. Each row is a draft PR of its own into `main` (decision 321). The next free decision
 number is 363. 344 to 346 are reserved for the toolchain's next PRs.
 
@@ -2583,6 +2583,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   static build with glibc inside (`+crt-static`): the outside reviewer tried it on Ubuntu 24.04 with glibc
   2.39. None of 28,000 results differed, the speed was about the same, and 1,481 tests passed. The owner didn't
   choose it for 0.1.0, because of the duties of glibc's licence, the LGPL.
+365. **`pow64` gets one more term, and its comment promises 0.68 ulp,** the owner, 2026-12-29. `**` in `f64` was off by up to 0.6414
+     ulp near `x` = 1.0078, where the comment promised 0.62. The series of the logarithm now goes up to `r^10/10`. The largest
+     error found since is 0.5905, and 0.68 is proven by hand. The owner's limit for `f64` stays 1 ulp. Record: math-14 in
+     `docs/implementations/2026-12-24-runtime-math.md`. The next free number is 366.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.

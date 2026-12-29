@@ -89,6 +89,10 @@ result:
   tolerance gets wider.
 - **After it, all three systems must print the same,** so a test may compare their bits.
 
+**The math functions of row 15 are written** ([record](../implementations/2026-12-24-runtime-math.md)). The five in `f32` give the nearest
+result for every argument, and `**` in `f16` and `bf16` is checked for every pair. In `f64` they are within 0.55 ulp, `tanh` within 0.65 and `**` within 0.68. The
+interpreter doesn't use them yet: that is row 16.
+
 ### Version 0.1.0
 
 The owner's decision 352: a preview, with the checker and the interpreter for Windows, Linux and macOS, and

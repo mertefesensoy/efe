@@ -1,0 +1,86 @@
+import math.parts;
+import math.parts64;
+import math.tables;
+
+/// The sine of `size` plus `quarter` 64ths of a turn, for a finite `size` from 0 on, less than
+/// 0.55 ulp from the exact value. `quarter` is 0, or 16 for a cosine.
+///
+/// As in sincos.efe: the angle is a, one of 64 points of the turn, plus r with |r| <= pi/64,
+/// and sin(a + r) = sin a + cos a r + sin a (cos r - 1) + cos a (sin r - r).
+fn turned(size: f64, quarter: u64) -> f64 {
+    let b = to_bits(size);
+    // An angle below 1/32 is its own r. The rest divide by the whole turn first.
+    let small = parts.mask(size < 0.03125);
+    let e = ((b >> 52) & !small) | (1018 & small);
+    let m = (b & 0xF_FFFF_FFFF_FFFF) | 0x10_0000_0000_0000;
+    // size / (2 pi) = m 2^(e - 1075) / (2 pi), and its whole part doesn't matter. So of the bits
+    // of 1 / (2 pi) only 192 from the one with the weight 2^(1074 - e) on count.
+    let from = e - 1011;
+    let j = from >> 6;
+    let k = from & 63;
+    let t0 = parts.at(tables.TURN64, j);
+    let t1 = parts.at(tables.TURN64, j + 1);
+    let t2 = parts.at(tables.TURN64, j + 2);
+    let t3 = parts.at(tables.TURN64, j + 3);
+    let w0 = (t0 << k) | ((t1 >> 1) >> (63 - k));
+    let w1 = (t1 << k) | ((t2 >> 1) >> (63 - k));
+    let w2 = (t2 << k) | ((t3 >> 1) >> (63 - k));
+    // The first 128 bits of the fraction of m times that: `turn`, and 64 bits in `more`.
+    let product = wrapping_mul(m, w1);
+    let more = wrapping_add(product, parts64.high_product(m, w2));
+    let carry = u64(more < product);
+    let turn = wrapping_add(wrapping_add(wrapping_mul(m, w0), parts64.high_product(m, w1)), carry);
+    // The nearest point, and what is left of the turn, in units of 2^-64: four pieces of 32 bits,
+    // added up as v + v_rest. Each sum so far is 0 or not below the next piece, so what a sum
+    // loses is found exactly.
+    let near = wrapping_add(turn, 0x0200_0000_0000_0000) >> 58;
+    let left = i64_from_bits(wrapping_sub(turn, near << 58));
+    let v0 = f64(left >> 32) .* 4294967296.0;
+    let v1 = f64(left & 0xFFFF_FFFF);
+    let v2 = f64(more >> 32) .* tables.UNIT32;
+    let v3 = f64(more & 0xFFFF_FFFF) .* tables.UNIT64;
+    let sum1 = v0 + v1;
+    let sum2 = sum1 + v2;
+    let v = sum2 + v3;
+    let v_rest = ((v0 - sum1) + v1) + (((sum1 - sum2) + v2) + ((sum2 - v) + v3));
+    // Times 2 pi: `first` is exact, and `second` below 2^-24 of it.
+    let v_head = parts64.head(v);
+    let first = v_head .* tables.TAU_HI;
+    let second = v_head .* tables.TAU_LO + ((v - v_head) + v_rest) .* tables.TAU;
+    let whole = parts64.head(first + second);
+    // r = r0 + r1, where r0 has 26 bits
+    let size_head = parts64.head(size);
+    let r0 = parts64.pick(small, size_head, whole);
+    let r1 = parts64.pick(small, size - size_head, (first - whole) + second);
+    let r = r0 + r1;
+    let i = (near & !small) + quarter;
+    let sin0 = f64_from_bits(parts.at(tables.SIN_HI, i & 63));
+    let sin1 = f64_from_bits(parts.at(tables.SIN_LO, i & 63));
+    let cos0 = f64_from_bits(parts.at(tables.SIN_HI, (i + 16) & 63));
+    let cos1 = f64_from_bits(parts.at(tables.SIN_LO, (i + 16) & 63));
+    // cos r - 1 up to r^8 / 8!, and sin r - r up to r^9 / 9!
+    let z = r .* r;
+    let bend = z .* (z .* (tables.FACT4 + z .* (z .* tables.FACT8 - tables.FACT6)) - 0.5);
+    let fall = (r .* z) .* (z .* (tables.FACT5 + z .* (z .* tables.FACT9 - tables.FACT7)) - tables.FACT3);
+    // `step` is exact, and `sin0` is 0 or larger. So `lost` is all that `high` lacks of the sum.
+    let step = cos0 .* r0;
+    let high = sin0 + step;
+    let lost = (sin0 - high) + step;
+    let curve = (sin0 + sin1) .* bend + (cos0 + cos1) .* fall;
+    high + (lost + ((cos0 .* r1 + cos1 .* r) + (sin1 + curve)))
+}
+
+/// The sine of `x`, an angle in radians of any size. An infinity and a NaN give the NaN
+/// 0x7FF8000000000000, and -0 gives -0.
+pub fn sin64(x: f64) -> f64 {
+    let b = to_bits(x);
+    let size = b & 0x7FFF_FFFF_FFFF_FFFF;
+    let y = to_bits(turned(f64_from_bits(size), 0)) ^ (b & 0x8000_0000_0000_0000);
+    parts64.nan64(size >= 0x7FF0_0000_0000_0000, f64_from_bits(y))
+}
+
+/// The cosine of `x`, as `sin64`.
+pub fn cos64(x: f64) -> f64 {
+    let size = to_bits(x) & 0x7FFF_FFFF_FFFF_FFFF;
+    parts64.nan64(size >= 0x7FF0_0000_0000_0000, turned(f64_from_bits(size), 16))
+}
