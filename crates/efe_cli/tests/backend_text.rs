@@ -263,7 +263,7 @@ fn the_driver() {
     let want = compile(std::slice::from_ref(&good)).remove(0);
     assert_eq!(text(&folder.join("app.s")), want);
 
-    let why = "main.efe:1:19: the native backend can't compile `const` on `f64` yet\n";
+    let why = "main.efe:1:13: the native backend can't compile `print` on `f64` yet\n";
     assert_eq!(run(&bad, real_runtime()), (Some(4), why.to_owned()));
 
     // Broken IR. The names are those of the files, and the program's error comes first.
@@ -914,7 +914,7 @@ fn the_third_net_on_the_runtime() {
     assert_eq!(got[0], first);
     assert_eq!(
         got[1],
-        "error: main.efe:1:19: the native backend can't compile `const` on `f64` yet"
+        "error: main.efe:1:13: the native backend can't compile `print` on `f64` yet"
     );
 }
 
@@ -1177,13 +1177,42 @@ fn refuses_ops_that_are_not_covered() {
             &format!("21: {NOT} `match` on `range`"),
         ),
         (
-            "let x = match f() { 1 => 0.5_f32, _ => 1.5_f32 };",
-            &format!("21: {NOT} `match` on `f32`"),
+            "let x = match f() { 1 => 0.5_f16, _ => 1.5_f16 };",
+            &format!("21: {NOT} `match` on `f16`"),
         ),
         ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
         ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
-        ("print(1.5_f64);", &format!("19: {NOT} `const` on `f64`")),
-        ("print(f64(f()));", &format!("19: {NOT} `convert` on `f64`")),
+        ("print(1.5_f16);", &format!("19: {NOT} `const` on `f16`")),
+        (
+            "print(bf16(f()));",
+            &format!("19: {NOT} `convert` on `bf16`"),
+        ),
+        // What would show a float comes with its digits.
+        ("print(1.5);", &format!("13: {NOT} `print` on `{{float}}`")),
+        ("print(1.5_f64);", &format!("13: {NOT} `print` on `f64`")),
+        ("print(f32(f()));", &format!("13: {NOT} `print` on `f32`")),
+        // So does an error that shows one.
+        (
+            "print(i64(f64(f())));",
+            &format!("19: {NOT} `convert` of `f64` as `i64`"),
+        ),
+        (
+            "print(u8(f32(f())));",
+            &format!("19: {NOT} `convert` of `f32` as `u8`"),
+        ),
+        (
+            "print(i32(2.5));",
+            &format!("19: {NOT} `convert` of `{{float}}` as `i32`"),
+        ),
+        (
+            "let n = 1.0; let m = n / 3.0; print(to_bits(m + 0.5_f32));",
+            &format!("57: {NOT} `adapt` of `{{float}}` as `f32`"),
+        ),
+        (
+            "print(f64(f()) ** 2.0 > 1.0);",
+            &format!("19: {NOT} `pow` on `f64`"),
+        ),
+        ("print(exp(f64(f())) > 1.0);", &format!("19: {NOT} `exp`")),
         // A range that needs an object: in a variable that can change, given by an arm, or taken by
         // another function. The place is that of the range, or of what gives it.
         (
@@ -1211,7 +1240,7 @@ fn refuses_other_untyped_numbers() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
         // The conversion gives it a type, but not one that is covered.
-        ("print(f32(3));", &format!("19: {NOT} `convert` on `f32`")),
+        ("print(f16(3));", &format!("19: {NOT} `convert` on `f16`")),
     ]);
     let fine = "fn main() { let n = 3; print(i8(n), u64(n), n, !15, 1 + 2, 4 == 4, 1 << n, abs(-4), i32(2 * 3)); match n { 3 => { } _ => { } } for i in 0..n { } let unused = 5; }";
     assert!(!compile(&[program(fine)])[0].starts_with("error"));
@@ -1286,8 +1315,8 @@ fn refuses_types_that_are_not_covered() {
             &format!("main.efe:1:1: {NOT} `@std.Option[i64]` yet"),
         ),
         (
-            "fn main() { let mut s = 1_f32; s = 2_f32; }",
-            &format!("main.efe:1:1: {NOT} `f32` yet"),
+            "fn main() { let mut s = 1_f16; s = 2_f16; }",
+            &format!("main.efe:1:1: {NOT} `f16` yet"),
         ),
         (
             "fn f[type T](x: i64, y: T) { }\nfn main() { f(1, \"a\"); }",
@@ -1304,12 +1333,12 @@ fn refuses_globals() {
     const NOT: &str = "the native backend can't compile";
     refused(&[
         (
-            "fn main() { print(\"ran\"); }\n\nlet G: f32 = 1.5;",
-            &format!("main.efe:3:1: {NOT} `f32` yet"),
+            "fn main() { print(\"ran\"); }\n\nlet G: f16 = 1.5;",
+            &format!("main.efe:3:1: {NOT} `f16` yet"),
         ),
         (
-            "let G = 1.5;\nfn main() { print(\"ran\"); }",
-            &format!("main.efe:1:1: {NOT} `{{float}}` yet"),
+            "let G = 1.5;\nfn main() { print(to_bits(G + 1_f32)); }",
+            &format!("main.efe:2:27: {NOT} `global.get` of `{{float}}` as `f32` yet"),
         ),
         (
             "fn end() -> i64 { 3 }\nlet R = 0..end();\nfn main() { for i in R { print(i); } }",
@@ -1461,6 +1490,79 @@ fn refuses_untyped_places() {
             "{new}"
         );
     }
+}
+
+/// The same for floats: one has other bits in another type, so no line may give it one without a `convert`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn refuses_floats_as_another_type() {
+    const NOT: &str = "the native backend can't compile";
+    let src = "let G = 1.5;\nfn f(a: f32, b: f64) -> f32 { -a + sqrt(a) }\nfn main() {\n    let n = 2.5;\n    print(to_bits(f(n, 1.0)), G > 1.0, G + 0.5 > 1.0);\n}\n";
+    assert!(!compile(&[program(src)])[0].starts_with("error"));
+    for (old, new, place, what) in [
+        (
+            "(%a: f32, %b: f64)",
+            "(%a: {float}, %b: f64)",
+            "2:1",
+            "`{float}`",
+        ),
+        (
+            "neg %a : f32",
+            "neg %a : f64",
+            "2:31",
+            "`neg` on `f32` as `f64`",
+        ),
+        (
+            "sqrt %a : f32",
+            "sqrt %a : {float}",
+            "2:36",
+            "`sqrt` on `f32` as `{float}`",
+        ),
+        (
+            "sqrt %a : f32",
+            "sqrt %b : f32",
+            "2:36",
+            "`sqrt` on `f64` as `f32`",
+        ),
+        (
+            "neg %a : f32",
+            "neg %a : i32",
+            "2:31",
+            "`neg` on `f32` as `i32`",
+        ),
+        // An `f32` would be an infinity here. In a run, that is an error.
+        (
+            "const 2.5 : {float}",
+            "const 1e39 : {float}",
+            "5:21",
+            "`adapt` of `{float}` as `f32`",
+        ),
+    ] {
+        let mut other = program(src);
+        assert_eq!(other.ir.matches(old).count(), 1, "{old}: {}", other.ir);
+        other.ir = other.ir.replace(old, new);
+        assert_eq!(
+            compile(&[other])[0],
+            format!("error: main.efe:{place}: {NOT} {what} yet"),
+            "{new}"
+        );
+    }
+}
+
+/// The code for floats.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn the_text_of_floats() {
+    text_with_globals("floats");
+}
+
+/// `round`, `floor`, `ceil` and `%` of the runtime against the built-in ones, in the interpreter. So this
+/// runs on every system.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn rounding_in_the_runtime() {
+    let tool = compile_tool_in("runtime", &text(&file("tools/rounding.efe")));
+    assert_eq!(run(&tool, &[]), "0 wrong of 26844\n");
 }
 
 /// The names, the places, the initializers and `_start` of a program with globals. A `()` has no place.

@@ -1,0 +1,70 @@
+// For the tests: `round`, `floor`, `ceil` and `%` of the runtime against the built-in ones, on special values
+// and on random bits. All NaNs count as equal. Each difference is a line, and the last line counts them.
+
+import floats;
+
+fn special() -> list[u64] { [
+    0, 1, 2, 0x000FFFFFFFFFFFFF, 0x0010000000000000, 0x0010000000000001, 0x3FDFFFFFFFFFFFFF, 0x3FE0000000000000, 0x3FE0000000000001,
+    0x3FF0000000000000, 0x3FF8000000000000, 0x4000000000000000, 0x4004000000000000, 0x4008000000000000, 0x400C000000000000,
+    0x432FFFFFFFFFFFFF, 0x4330000000000000, 0x4330000000000001, 0x4340000000000000, 0x7FEFFFFFFFFFFFFF, 0x7FF0000000000000, 0x7FF8000000000000, 0x7FF0000000000001,
+    0x36A0000000000000, 0x3810000000000000, 0x380FFFFFC0000000, 0x47EFFFFFE0000000, 0x416FFFFFE0000000, 0x4160000000000000,
+] }
+
+fn same(a: f64, b: f64) -> bool { to_bits(a) == to_bits(b) || a != a && b != b }
+fn same32(a: f32, b: f32) -> bool { to_bits(a) == to_bits(b) || a != a && b != b }
+
+fn one(x: f64) -> i64 {
+    let mut bad = 0;
+    if !same(floats.near(x), round(x)) { bad = bad + 1; print("round", to_bits(x)); }
+    if !same(floats.down(x), floor(x)) { bad = bad + 1; print("floor", to_bits(x)); }
+    if !same(floats.up(x), ceil(x)) { bad = bad + 1; print("ceil", to_bits(x)); }
+    bad
+}
+fn one32(x: f32) -> i64 {
+    let mut bad = 0;
+    if !same32(f32(floats.near(f64(x))), round(x)) { bad = bad + 1; print("round32", to_bits(x)); }
+    if !same32(f32(floats.down(f64(x))), floor(x)) { bad = bad + 1; print("floor32", to_bits(x)); }
+    if !same32(f32(floats.up(f64(x))), ceil(x)) { bad = bad + 1; print("ceil32", to_bits(x)); }
+    bad
+}
+fn two(x: f64, y: f64) -> i64 { if same(floats.rem(x, y), x % y) { 0 } else { print("rem", to_bits(x), to_bits(y)); 1 } }
+fn two32(x: f32, y: f32) -> i64 { if same32(f32(floats.rem(f64(x), f64(y))), x % y) { 0 } else { print("rem32", to_bits(x), to_bits(y)); 1 } }
+
+fn next(s: u64) -> u64 { let a = s ^ (s << 13); let b = a ^ (a >> 7); b ^ (b << 17) }
+
+fn main() {
+    let mut bad = 0;
+    let mut n = 0;
+    for p in special() {
+        for q in [0_u64, 0x8000000000000000] {
+            let x = f64_from_bits(p | q);
+            bad = bad + one(x) + one32(f32(x));
+            n = n + 2;
+            for r in special() {
+                for t in [0_u64, 0x8000000000000000] {
+                    let y = f64_from_bits(r | t);
+                    bad = bad + two(x, y) + two32(f32(x), f32(y));
+                    n = n + 2;
+                }
+            }
+        }
+    }
+    let mut s: u64 = 0x9E3779B97F4A7C15;
+    for i in 0..2000 {
+        s = next(s);
+        let a = s;
+        s = next(s);
+        let b = s;
+        // Any bits, sizes near 1 to 2^60, two of like size, the least numbers, and halves.
+        let any = f64_from_bits(a);
+        let near = a & 0x800FFFFFFFFFFFFF | (0x3F0 + b % 80) << 52;
+        let half = f64(i64(a % 2000001) - 1000000) / 2.0;
+        bad = bad + one(any) + one(f64_from_bits(near)) + one(half);
+        bad = bad + one32(f32_from_bits(u32(a >> 32))) + one32(f32(f64_from_bits(near))) + one32(f32(half));
+        bad = bad + two(any, f64_from_bits(b)) + two(f64_from_bits(near), f64_from_bits(near ^ b & 0x03FFFFFFFFFFFFFF));
+        bad = bad + two(f64_from_bits(a % 0x0040000000000000), f64_from_bits(b % 0x0020000000000000));
+        bad = bad + two32(f32_from_bits(u32(a >> 32)), f32_from_bits(u32(b >> 32)));
+        n = n + 10;
+    }
+    print(bad, "wrong of", n);
+}
