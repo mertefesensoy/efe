@@ -194,6 +194,8 @@ assembly choice separate from GPU instruction or source format.
 
 ## ML library and parallel execution
 
+Plans that nobody works on yet, such as pretrained weights, lists of layers and text tools, are in [the roadmap](../roadmap.md).
+
 | Work | First deliverable | Required demonstration before relying on it |
 |---|---|---|
 | Save and load | Versioned metadata for named parameters, buffers, shapes, dtypes, byte order and payload lengths. Distinguish inference weights from resumable state. | Load in a fresh process. Reject incompatible names, invalid sizes, truncation and corrupted data without partially updating a live model. |

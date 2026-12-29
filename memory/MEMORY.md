@@ -29,7 +29,7 @@ executable writer, the assembler, its check against `llvm-mc`, increment 1 of th
 instructions, steps 1 to 3 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
 a type), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 368, since 367 belongs to the pull request of `docs/roadmap.md`. 344 to 346 are reserved for the toolchain's next PRs.
+number is 368. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2599,6 +2599,9 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 366. **Step 3 of the backend's increment 2 may start,** the owner, 2026-12-29, after merging rows 10 (#71) and 15 (#70): globals and
      weak integers (row 11), with the check of untyped constants that step 2 left for it. The rest of 362 still holds. Step 4
      and row 16 wait for the owner.
+367. **The order of the plans in `docs/roadmap.md`,** the owner, 2026-12-29: items 1 and 2 together (parsing that can fail gently,
+     `assert` and an own message), then 12 (lists of layers), then 11 with "Save and load" (pretrained weights), then 5 (file
+     permissions). The other eight have no order. All of it comes after the steps that are planned now, and 362 still holds.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
@@ -2874,6 +2877,7 @@ constants as patterns, unreachable arms, and the example.
 
 ## Likely next steps
 
+- **Later plans,** which nobody works on yet: [the roadmap](../docs/roadmap.md).
 - **v2 TODOs**, recorded in the README and the parser record:
   - struct literals (`Config { d: 512 }`): choose Rust's header rule or a new
     literal syntax;
