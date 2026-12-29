@@ -177,6 +177,8 @@ pub fn arithmetic() -> Cases {
         -HALF,
         -HALF + 1,
         -(1 << 32),
+        // Its square is above 2^63, and so is that of the opposite.
+        -3_037_000_500,
         -3,
         -2,
         -1,
