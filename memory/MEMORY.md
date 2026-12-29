@@ -29,7 +29,7 @@ executable writer, the assembler, its check against `llvm-mc`, increment 1 of th
 instructions, steps 1 to 3 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
 a type), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 368. 344 to 346 are reserved for the toolchain's next PRs.
+number is 369. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2602,6 +2602,13 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 367. **The order of the plans in `docs/roadmap.md`,** the owner, 2026-12-29: items 1 and 2 together (parsing that can fail gently,
      `assert` and an own message), then 12 (lists of layers), then 11 with "Save and load" (pretrained weights), then 5 (file
      permissions). The other eight have no order. All of it comes after the steps that are planned now, and 362 still holds.
+368. **The hint "this number has no type yet" of `efe build` goes, unless step 4 needs it,** the owner, 2026-12-29, after merging
+     step 3 (#74). It does: step 4 still refuses an untyped `1.5` that becomes an `f32` while the program runs, and there a type
+     helps. So it stays until step 5, and step 4 has to teach it floats. The message for `let F = 1.5;` says that decimal numbers aren't
+     covered. Record: `2026-12-29-decimal-numbers-message.md`.
+- **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
+  IR written by hand can have one. A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
+  owner left it for later on 2026-12-29.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.

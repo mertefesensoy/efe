@@ -3103,6 +3103,8 @@ product of two `u32` has `small_u64`, and `**` is a function of the runtime that
   `weak_zero`, `weak_shift`, `weak_power`, `weak_negative_power`, `weak_first` and `weak_last`, all in `rt.fail`.
 - An untyped constant that is less than -2^63 or more than 2^64 - 1 is refused with its place. Only IR written by hand has one.
 - The mark of `/` is computed, but no program can show it before step 4, since only a float looks at it.
+- The hint of `efe build` for a number without a type has no use after step 3, but step 4 needs it for a float that becomes an `f32` while the
+  program runs. [What step 4 has to change in it](../implementations/2026-12-29-decimal-numbers-message.md#5-design-decisions).
 
 **The hint of an overflow** depends on the type T and the exact number N. These rules replace the table
 of increment 1, and agree with it for its types:

@@ -195,6 +195,9 @@ The fault of the power's code was **not** found at first. The table had no numbe
 **Code that no program reaches any more** (backend-61): in `native.rs` the note about a number without a type, with `untyped_number`, `is_number`, `ON_UNTYPED`, `clean`
 and `still_checks`, and `simple` in `compiler/build.efe`. The unit tests of these still pass. I tried 38 small programs, such as `f32(G)`, `round(4)` and `[G, G]`. None that `efe build` refused got such a note. I recommend to remove both in a change of its own, since this one shouldn't remove tests.
 
+**Decided later** (decision 368): it stays, because step 4 needs it for numbers like `1.5`. The message for `let F = 1.5;` says now what isn't covered. See
+[the record](2026-12-29-decimal-numbers-message.md).
+
 **The independent check,** by an agent that wrote none of this, on the same laptop: no program behaved differently from `efe run`, and no refusal was
 wrong. It compared output, errors and exit status.
 

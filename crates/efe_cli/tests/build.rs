@@ -229,6 +229,40 @@ fn a_number_needs_no_type() {
     assert_eq!(status, Some(0), "{said}");
 }
 
+/// Constants outside functions are in the list of what is covered, so the message for `let F = 1.5;` says
+/// that the number is what is missing.
+#[test]
+fn a_decimal_number_is_explained() {
+    let folder = Folder::new("decimal");
+    let note = "= note: decimal numbers aren't covered yet: `f32`, `f64` and the other float types, and numbers without a type such as `1.5`\n";
+    let said = |src: &str, place: &str| {
+        folder.write("app.efe", src);
+        let (status, said) = folder.build(&["app.efe"]);
+        assert_eq!(status, Some(1), "{src}\n{said}");
+        assert!(said.contains(&format!("--> app.efe:{place}\n")), "{said}");
+        said
+    };
+    for (src, place) in [
+        ("let F = 1.5;\n\nfn main() { print(F > 1.0); }\n", "1:1"),
+        ("let F: f64 = 1.5;\n\nfn main() { }\n", "1:1"),
+        ("fn main() { print(1.5); }\n", "1:19"),
+        ("fn main() { let x: f32 = 1; print(x > 0); }\n", "1:26"),
+        ("fn main() { print(bf16(3) > 1); }\n", "1:19"),
+        ("fn f(a: f32) { }\n\nfn main() { f(1.5); }\n", "1:1"),
+    ] {
+        let said = said(src, place);
+        assert!(said.contains(note), "{said}");
+    }
+    // What isn't covered here isn't a decimal number.
+    for (src, place) in [
+        ("let L = [1_i64, 2];\n\nfn main() { }\n", "1:1"),
+        ("fn f(a: list[f32]) { }\n\nfn main() { f([]); }\n", "1:1"),
+    ] {
+        let said = said(src, place);
+        assert!(!said.contains("decimal"), "{said}");
+    }
+}
+
 /// `efe build` covers `for` over a range, but not every range. The note says why it stops there.
 #[test]
 fn a_range_that_is_not_covered_is_explained() {
