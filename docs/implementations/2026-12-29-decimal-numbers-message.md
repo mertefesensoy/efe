@@ -49,11 +49,18 @@ None. Only a message changed.
   | `let F = 1.5;` | `global.get @F : f32`, where `@F` is a `{float}` | Refused |
   | `let F: f32 = 1.5;` | `global.get @F : f32`, where `@F` is an `f32` | Nothing that step 4 refuses |
 
+  Such a conversion can fail while the program runs, with an error that shows a float, and step 4 can't print one yet. With
+  `let F = if yes() { 1e300 } else { 1.5 };`, `half(F)` gives ``runtime error: can't convert 1e300 to `f32`, whose largest finite value is
+  3.4028235e38`` (run). For a plain `let F = 1.5;` the checker already knows that it fits, but the plan refuses the whole kind of op.
+
   A `let n = 1.5;` inside a function gives an `adapt` of a constant to `f32`. A type takes that away too.
 - **Its code doesn't work for floats as it is.** Step 4 has to change this:
   - `ON_UNTYPED` in `native.rs` only knows `{integer}`, and so does `simple` in `compiler/build.efe`.
   - `simple` also looks for ``compile `adapt` yet``. Since step 3 covers `adapt` for whole numbers, the backend names it with a type,
     as in ``compile `adapt` on `f32` yet``.
+  - Where a `global.get` changes the type, `facts.efe` probably words the refusal as ``compile `global.get` of `{float}` as `f32` yet``,
+    and an `adapt` the same way. Both would need the hint. `print(1.5)` and a float that becomes a whole number must not get it, since
+    step 4 refuses them with a type too.
   - `WHOLE` has no float type, `is_number` says no to `1.5`, and the advice is `let x: i64 = 5`.
   - The refused place is where the number is used, such as `F` in `half(F)`, and not the number. So the advice to give the *variable* a type counts.
 - **Step 5 covers what step 4 refuses here.** The hint, with its tests, can go then.
@@ -68,10 +75,12 @@ cargo test --release -p efe_cli --test build --test docs --bin efe
 cargo clippy --release -p efe_cli --all-targets -- -D warnings
 ```
 
-- **The new test,** `a_decimal_number_is_explained` in `build.rs`, has six programs with the note: constants outside functions with and without a type,
-  a bare number, a whole number for an `f32`, a conversion to `bf16` and a parameter. Two programs with lists don't get it.
+- **The new test,** `a_decimal_number_is_explained` in `build.rs`, has nine programs with the note: constants outside functions with and without a type,
+  a bare number, a whole number for an `f32`, a conversion to each of the four narrow types and a parameter. Two programs with lists don't get it.
 - **Planted faults:** without `{float}`, without `bf16`, and with a type anywhere in the reason instead of at its end. The test noticed each.
 - **No test was removed or changed.** Those of the hint stay with it.
+- **The independent check,** by an agent that didn't write this: about 90 small programs, and no note was wrong or missing. It found that the list for
+  step 4 lacked the `global.get`, and that the test lacked three of the narrow types. Both are in now.
 - **Not tested:** that a place in the library gets no such note. No function of the library is refused for a decimal number today.
 - **Not tried:** the hint with floats. Step 4 isn't started, so the table of section 5 rests on the IR and the plan.
 

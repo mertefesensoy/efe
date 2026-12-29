@@ -248,6 +248,9 @@ fn a_decimal_number_is_explained() {
         ("fn main() { print(1.5); }\n", "1:19"),
         ("fn main() { let x: f32 = 1; print(x > 0); }\n", "1:26"),
         ("fn main() { print(bf16(3) > 1); }\n", "1:19"),
+        ("fn main() { print(f16(3) > 1); }\n", "1:19"),
+        ("fn main() { print(f8e4m3(3) > 1); }\n", "1:19"),
+        ("fn main() { print(f8e5m2(3) > 1); }\n", "1:19"),
         ("fn f(a: f32) { }\n\nfn main() { f(1.5); }\n", "1:1"),
     ] {
         let said = said(src, place);

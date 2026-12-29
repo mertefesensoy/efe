@@ -2607,7 +2607,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      helps. So it stays until step 5, and step 4 has to teach it floats. The message for `let F = 1.5;` says that decimal numbers aren't
      covered. Record: `2026-12-29-decimal-numbers-message.md`.
 - **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
-  IR written by hand can have one. A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
+  IR written by hand can have one: `ir_check.efe` and the backend accept it (run). A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
   owner left it for later on 2026-12-29.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
