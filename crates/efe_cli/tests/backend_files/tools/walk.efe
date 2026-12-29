@@ -1,12 +1,19 @@
 // For the tests: the bounds for calls, blocks and stack, on call graphs that are given as
 // numbers. Each argument is a graph: for each function its deepest block and the bytes of its
 // frame, as in `3/64`, and then the number of the function and the depth of each call, as in
-// `3/64 1:2 2:0;0/32;7/32`. Function 0 is `main`.
+// `3/64 1:2 2:0;0/32;7/32`. Function 0 is `main`, and the only root. Other roots stand in front,
+// as in `0 2|3/64 1:2;0/32;7/32`. The bound of the stack comes for each root, as in `64/0`.
 
 import backend.graph;
 
 fn main(args: list[str]) {
-    for text in args {
+    for arg in args {
+        let sides = split(arg, "|");
+        let text = sides[len(sides) - 1];
+        let mut roots: list[i64] = [];
+        for r in split(if len(sides) == 1 { "0" } else { sides[0] }, " ") {
+            roots = push(roots, parse_i64(r));
+        }
         let mut nodes: list[graph.Node] = [];
         let mut frames: list[i64] = [];
         for f in split(text, ";") {
@@ -20,8 +27,12 @@ fn main(args: list[str]) {
             nodes = push(nodes, graph.Node(calls: calls, deepest: parse_i64(own[0])));
             frames = push(frames, parse_i64(own[1]));
         }
-        let g = graph.graph(nodes, 0);
-        print(graph.counts_calls(g), graph.blocks(g), graph.stack(g, frames), graph.counts_blocks(g));
+        let g = graph.graph(nodes, roots);
+        let mut stacks = "";
+        for s in graph.stacks(g, frames) {
+            stacks = if stacks == "" { f"{s}" } else { f"{stacks}/{s}" };
+        }
+        print(graph.counts_calls(g), graph.blocks(g), stacks, graph.counts_blocks(g));
     }
 }
 

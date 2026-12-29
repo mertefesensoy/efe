@@ -9,6 +9,9 @@
 //     [rbp - 16] …      the homes, one after another downwards, those of variables first
 //     [rsp + 8k]        argument k of a call that this function makes
 //
+// A number without a type has two homes next to each other, its code at the lower address
+// (`weak.efe`). Its result comes in `rax`, and the code in `rdx`.
+//
 // The runtime is compiled by the same code, with two differences: it stores no place, so a
 // report skips its frames, and a failed check in it is an internal error (section 9).
 
@@ -20,6 +23,7 @@ import backend.graph;
 import backend.names;
 import backend.number;
 import backend.scalar;
+import backend.weak;
 import ir.module as m;
 
 /// What goes on from one function to the next.
@@ -53,6 +57,8 @@ enum Where {
     Nothing,
     /// In memory, at the address between the brackets.
     Home(at: str),
+    /// The two homes of a number without a type: its payload and its code.
+    Pair(at: str, code: str),
     /// A constant, and so is the next one: the text `str.<n>`.
     Number(digits: str),
     Text(n: i64),
@@ -68,13 +74,13 @@ enum Todo {
     Lines(text: str),
 }
 
-/// Where the `yield` of a region leaves its value, or "" if it has none, and the label it
-/// jumps to.
-struct End { home: str; label: str; }
+/// Where the `yield` of a region leaves its value, if it has one, and the label it jumps to.
+struct End { home: Where; label: str; }
 
 /// The function at hand.
 struct State {
     out: Out;
+    module: m.Module;
     role: names.Role;
     /// The module that its places are in.
     label: str;
@@ -97,8 +103,8 @@ struct State {
 /// Adds the function `f` of `module`. Everything in it is covered: `facts.uncovered` has
 /// looked at it. Its frame has at least `least` bytes.
 pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func, least: i64) -> Out {
-    let first = Todo.Region(id: m.RegionId(n: 0), next: 0, end: End(home: "", label: ""));
-    let mut s = State(out: out0, role: role, label: f.label, code: "", cold: "", values: [], slots: [], todo: [first], depths: graph.depths(f.body), depth: 0, homes: 0, most: 0);
+    let first = Todo.Region(id: m.RegionId(n: 0), next: 0, end: End(home: Where.Nothing, label: ""));
+    let mut s = State(out: out0, module: module, role: role, label: f.label, code: "", cold: "", values: [], slots: [], todo: [first], depths: graph.depths(f.body), depth: 0, homes: 0, most: 0);
     for i in 0..len(f.body.values) {
         // The first values are the parameters.
         s.values = push(s.values, if i < len(f.params) { Where.Home(at: f"rbp + {16 + 8 * i}") } else { Where.Nothing });
@@ -213,40 +219,67 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
     s.code = s.code + f"  # {o.loc.line}:{o.loc.col} {facts.op_name(o.kind)}\n";
     match o.kind {
         m.Kind.Const(value) => constant(s, o, value),
+        m.Kind.GlobalGet(global) => {
+            let place = names.global(module.globals[global.n].name);
+            if number.elem(module, module.globals[global.n].ty) == m.Elem.WeakInt {
+                // A name takes no offset, so the payload needs two instructions.
+                s.code = s.code + f"  mov rdx, qword ptr [rip + {place}]\n  lea rax, [rip + {place}]\n  mov rax, qword ptr [rax + 8]\n";
+                return typed(s, o);
+            }
+            if o.ty.n != m.UNIT {
+                s.code = s.code + load("rax", Where.Home(at: "rip + " + place));
+            }
+            store(s, o)
+        }
         m.Kind.Binary(op: what, a, b: c) => {
+            if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {
+                let left = side(s.values[a.n]);
+                let right = count_side(s, b, c);
+                if what == m.BinOp.Pow {
+                    return weak_power(s, o, left, right);
+                }
+                return computed(s, o, weak.binary(what, left, right, s.out.label), a, c);
+            }
             if what == m.BinOp.Pow {
                 return power(s, o, number.elem(module, b.values[a.n]), a, c);
             }
             let right = operand(s.values[c.n]);
             s.code = s.code + load("rax", s.values[a.n]) + right.before;
-            let code = scalar.binary(what, number.elem(module, b.values[a.n]), type_of_count(s, module, b, c), right.text, s.out.label);
+            let of = number.elem(module, b.values[a.n]);
+            let untyped_count = number.elem(module, b.values[c.n]) == m.Elem.WeakInt && untyped(s, module, b, c) == "";
+            // The check is the same for every count, and only the report reads one of two words.
+            let count = if untyped_count { m.Elem.U64 } else { type_of_count(s, module, b, c) };
+            let mut code = scalar.binary(what, of, count, right.text, s.out.label);
+            if untyped_count && len(code.fails) == 1 {
+                code.fails[0] = weak.count_error(side(s.values[c.n]), number.Arg.Code(n: number.code_of(of)));
+            }
             computed(s, o, code, a, c)
         }
         m.Kind.Neg(a) => {
+            if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {
+                return computed(s, o, weak.negative(side(s.values[a.n]), s.out.label), a, a);
+            }
             s.code = s.code + load("rax", s.values[a.n]);
             computed(s, o, scalar.negative(number.elem(module, b.values[a.n]), s.out.label), a, a)
         }
         m.Kind.Not(a) => {
+            if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {
+                return computed(s, o, weak.inverted(side(s.values[a.n])), a, a);
+            }
             s.code = s.code + load("rax", s.values[a.n]);
             computed(s, o, scalar.inverted(number.elem(module, b.values[a.n])), a, a)
         }
-        m.Kind.Convert(a) => {
-            let to = number.elem(module, o.ty);
-            let digits = untyped(s, module, b, a);
-            if digits != "" {
-                // Checked here, so that the program has only the number or the error.
-                let value = conversion.constant(digits, to);
-                return if value == "" {
-                    computed(s, o, conversion.no_constant(digits, to, s.out.label), a, a)
-                } else {
-                    stands(s, o, Where.Number(digits: value))
-                };
-            }
-            s.code = s.code + load("rax", s.values[a.n]);
-            computed(s, o, conversion.convert(number.elem(module, b.values[a.n]), to, s.out.label), a, a)
-        }
+        m.Kind.Convert(a) => converted(s, b, o, a),
+        m.Kind.Adapt(a) => converted(s, b, o, a),
         m.Kind.Builtin(name, args, ..) => {
             let of = number.elem(module, b.values[args[0].n]);
+            if of == m.Elem.WeakInt {
+                return if name == m.Builtin.Abs {
+                    computed(s, o, weak.absolute(side(s.values[args[0].n]), s.out.label), args[0], args[0])
+                } else {
+                    missing(s, o)
+                };
+            }
             s.code = s.code + load("rax", s.values[args[0].n]);
             match name {
                 m.Builtin.Abs => computed(s, o, scalar.absolute(of, s.out.label), args[0], args[0]),
@@ -312,7 +345,11 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             let after = f".L{first + len(arms)}";
             s.out.label = first + len(arms) + 1;
             s = home(s, o);
-            s.code = s.code + load("rax", s.values[value.n]);
+            s.code = s.code + if of == m.Elem.WeakInt {
+                weak.widened("rax", "rdx", side(s.values[value.n]))
+            } else {
+                load("rax", s.values[value.n])
+            };
             for i in 0..len(arms) {
                 for p in arms[i].patterns {
                     s = pattern(s, p, of, f".L{first + i}");
@@ -346,8 +383,8 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             s.out.label = s.out.label + 2;
             s.code = s.code + again + ":\n";
             s.todo = push(s.todo, Todo.Lines(text: after + ":\n"));
-            s.todo = push(s.todo, Todo.Region(id: inner, next: 0, end: End(home: "", label: again)));
-            s.todo = push(s.todo, Todo.Region(id: cond, next: 0, end: End(home: "", label: after)));
+            s.todo = push(s.todo, Todo.Region(id: inner, next: 0, end: End(home: Where.Nothing, label: again)));
+            s.todo = push(s.todo, Todo.Region(id: cond, next: 0, end: End(home: Where.Nothing, label: after)));
             s
         }
         m.Kind.Condition(value) => {
@@ -369,9 +406,11 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
         m.Kind.Yield(value) => {
             match value {
                 Option.Some(v: x) => {
-                    if end.home != "" {
-                        s.code = s.code + load("rax", s.values[x.n]) + f"  mov qword ptr [{end.home}], rax\n";
-                    }
+                    s.code = s.code + match end.home {
+                        Where.Home(at) => load("rax", s.values[x.n]) + f"  mov qword ptr [{at}], rax\n",
+                        Where.Pair(..) => weak.loaded(side(s.values[x.n])) + kept(end.home),
+                        _ => "",
+                    };
                 }
                 Option.None => {}
             }
@@ -380,7 +419,11 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
         }
         m.Kind.Return(value) => {
             let v = match value {
-                Option.Some(v: x) => load("rax", s.values[x.n]),
+                Option.Some(v: x) => if number.elem(module, b.values[x.n]) == m.Elem.WeakInt {
+                    weak.loaded(side(s.values[x.n]))
+                } else {
+                    load("rax", s.values[x.n])
+                },
                 Option.None => "",
             };
             let count = if is_counted(s) { "  sub dword ptr [rip + rt.raw.calls], 1\n" } else { "" };
@@ -417,24 +460,33 @@ fn checked(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.Valu
 }
 
 /// Jumps to `arm` if the pattern `p` matches the number in `rax`, of the type `of`, and goes on below if
-/// not. `rax` stays as it is, for the next pattern, and `rcx` is lost.
+/// not. `rax` stays as it is, for the next pattern, and `rcx` is lost. A number without a type has its high
+/// word in `rdx`, which stays too.
 fn pattern(s0: State, p: m.Pattern, of: m.Elem, arm: str) -> State {
     let mut s = s0;
-    let signed = number.is_signed(of);
+    let untyped = of == m.Elem.WeakInt;
+    let signed = untyped || number.is_signed(of);
     let below = if signed { "jl" } else { "jb" };
     let from = if signed { "jge" } else { "jae" };
     match p {
-        m.Pattern.Int(digits) => { s.code = s.code + against(digits) + f"  je {arm}\n"; }
-        m.Pattern.Bool(value: v) => { s.code = s.code + against(if v { "1" } else { "0" }) + f"  je {arm}\n"; }
+        m.Pattern.Int(digits) => {
+            if untyped {
+                s.code = s.code + weak.equals(digits, arm, f".L{s.out.label}");
+                s.out.label = s.out.label + 1;
+            } else {
+                s.code = s.code + against(digits, untyped) + f"  je {arm}\n";
+            }
+        }
+        m.Pattern.Bool(value: v) => { s.code = s.code + against(if v { "1" } else { "0" }, false) + f"  je {arm}\n"; }
         m.Pattern.Range(start, end) => {
             if end == "" {
-                s.code = s.code + against(start) + f"  {from} {arm}\n";
+                s.code = s.code + against(start, untyped) + f"  {from} {arm}\n";
             } else if start == "" {
-                s.code = s.code + against(end) + f"  {below} {arm}\n";
+                s.code = s.code + against(end, untyped) + f"  {below} {arm}\n";
             } else {
                 let next = f".L{s.out.label}";
                 s.out.label = s.out.label + 1;
-                s.code = s.code + against(start) + f"  {below} {next}\n" + against(end) + f"  {below} {arm}\n{next}:\n";
+                s.code = s.code + against(start, untyped) + f"  {below} {next}\n" + against(end, untyped) + f"  {below} {arm}\n{next}:\n";
             }
         }
         m.Pattern.Any => { s.code = s.code + f"  jmp {arm}\n"; }
@@ -444,8 +496,11 @@ fn pattern(s0: State, p: m.Pattern, of: m.Elem, arm: str) -> State {
     s
 }
 
-/// Compares `rax` with a constant.
-fn against(digits: str) -> str {
+/// Compares `rax` with a constant, and `rdx` too for a number without a type.
+fn against(digits: str, untyped: bool) -> str {
+    if untyped {
+        return weak.against(digits);
+    }
     let right = operand(Where.Number(digits: digits));
     right.before + f"  cmp rax, {right.text}\n"
 }
@@ -488,7 +543,8 @@ fn loop(s0: State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.
     let after = f".L{s.out.label + 2}";
     s.out.label = s.out.label + 3;
 
-    if has_all(to, low.of) && has_all(to, high.of) {
+    let untyped = low.of == m.Elem.WeakInt || high.of == m.Elem.WeakInt;
+    if !untyped && has_all(to, low.of) && has_all(to, high.of) {
         // The number before is below the end, so adding 1 can't go past `to`.
         let right = operand(high.at);
         let test = right.before + f"  cmp rax, {right.text}\n";
@@ -500,7 +556,7 @@ fn loop(s0: State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.
         s.code = s.code + f"{step}:\n  mov qword ptr [{at}], rax\n";
         let again = f"{next}:\n  mov rax, qword ptr [{at}]\n  add rax, 1\n" + test + f"  {below} {step}\n";
         s.todo = push(s.todo, Todo.Lines(text: again + after + ":\n"));
-        s.todo = push(s.todo, Todo.Region(id: l.body, next: 0, end: End(home: "", label: next)));
+        s.todo = push(s.todo, Todo.Region(id: l.body, next: 0, end: End(home: Where.Nothing, label: next)));
         return s;
     }
 
@@ -509,24 +565,51 @@ fn loop(s0: State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.
     let begin = f".L{s.out.label}";
     let fits = f".L{s.out.label + 1}";
     s.out.label = s.out.label + 2;
-    s.code = s.code + load("rax", low.at) + load("rcx", high.at) + begins(low.of, high.of, begin, after) + begin + ":\n";
-    s = checked(s, o, conversion.bound(low.of, to, "first", s.out.label), l.item, l.item);
-    s.code = s.code + load("rax", high.at) + "  sub rax, 1\n";
-    if number.is_signed(low.of) && !number.is_signed(high.of) {
+    if untyped {
+        s.code = s.code + weak.ends(with_type(low), with_type(high), after);
+    } else {
+        s.code = s.code + load("rax", low.at) + load("rcx", high.at) + begins(low.of, high.of, begin, after) + begin + ":\n";
+    }
+    if low.of == m.Elem.WeakInt {
+        s.code = s.code + weak.loaded(side(low.at));
+        s = checked(s, o, weak.bound(to, "first", s.out.label), l.item, l.item);
+    } else {
+        if untyped {
+            s.code = s.code + load("rax", low.at);
+        }
+        s = checked(s, o, conversion.bound(low.of, to, "first", s.out.label), l.item, l.item);
+    }
+    if high.of == m.Elem.WeakInt {
+        s.code = s.code + weak.before(side(high.at), f".L{s.out.label}");
+        s.out.label = s.out.label + 1;
+    } else {
+        s.code = s.code + load("rax", high.at) + "  sub rax, 1\n";
+    }
+    if (low.of == m.Elem.WeakInt || number.is_signed(low.of)) && high.of != m.Elem.WeakInt && !number.is_signed(high.of) {
         // With an end of 0 this is -1, and it fits: the first number is no larger, and it fitted.
         s.code = s.code + f"  jb {fits}\n";
     }
-    s = checked(s, o, conversion.bound(high.of, to, "last", s.out.label), l.item, l.item);
+    let code = if high.of == m.Elem.WeakInt { weak.bound(to, "last", s.out.label) } else { conversion.bound(high.of, to, "last", s.out.label) };
+    s = checked(s, o, code, l.item, l.item);
     let last = free(s);
     s.homes = s.homes + 1;
     s.code = s.code + f"{fits}:\n  mov qword ptr [{last}], rax\n";
     s = open_block(s, o);
-    s.code = s.code + load("rax", low.at) + f"{step}:\n  mov qword ptr [{at}], rax\n";
+    // In this place a bound without a type is one of `to`, so its payload is enough.
+    s.code = s.code + number.moved("rax", with_type(low).payload) + f"{step}:\n  mov qword ptr [{at}], rax\n";
     // The variable may have no number after the last one.
     let again = f"{next}:\n  mov rax, qword ptr [{at}]\n  cmp rax, qword ptr [{last}]\n  je {after}\n  add rax, 1\n  jmp {step}\n";
     s.todo = push(s.todo, Todo.Lines(text: again + after + ":\n"));
-    s.todo = push(s.todo, Todo.Region(id: l.body, next: 0, end: End(home: "", label: next)));
+    s.todo = push(s.todo, Todo.Region(id: l.body, next: 0, end: End(home: Where.Nothing, label: next)));
     s
+}
+
+/// A bound as the two words of `weak.efe`. The code of one with a type says only whether that has a sign.
+fn with_type(b: Bound) -> weak.Side {
+    match b.at {
+        Where.Home(at) => weak.Side(payload: f"qword ptr [{at}]", code: if number.is_signed(b.of) { "17" } else { "18" }),
+        _ => side(b.at),
+    }
 }
 
 /// Whether `to` has every number of `from`, which may be the same type.
@@ -555,6 +638,9 @@ fn begins(low: m.Elem, high: m.Elem, begin: str, after: str) -> str {
 fn bound_printed(s: State, module: m.Module, b: m.Body, v: Option[m.ValueId]) -> State {
     match v {
         Option.Some(v: x) => {
+            if number.elem(module, b.values[x.n]) == m.Elem.WeakInt {
+                return weak_printed(s, s.values[x.n]);
+            }
             let of = if number.is_signed(type_of_count(s, module, b, x)) { "rt.print.int" } else { "rt.print.uint" };
             call(s, of, [x])
         }
@@ -576,10 +662,23 @@ fn printed(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> State {
         m.Type.Unit => print_text(s, "()"),
         _ => {
             let e = number.elem(module, t);
+            if e == m.Elem.WeakInt {
+                return weak_printed(s, s.values[v.n]);
+            }
             let of = if e == m.Elem.Bool { "rt.print.boolean" } else if number.is_signed(e) { "rt.print.int" } else { "rt.print.uint" };
             call(s, of, [v])
         }
     }
+}
+
+/// Prints a number without a type, which stands at `w`.
+fn weak_printed(s0: State, w: Where) -> State {
+    let mut s = s0;
+    let at = side(w);
+    s.code = s.code + number.moved("rax", at.code) + f"  mov qword ptr [{slot(0)}], rax\n" + number.moved("rax", at.payload) + f"  mov qword ptr [{slot(1)}], rax\n";
+    s = calling(s, "rt.print.weak", 2);
+    s.code = s.code + "  call rt.print.weak\n";
+    s
 }
 
 /// Prints a text that isn't a value of the program.
@@ -613,6 +712,61 @@ fn constant(s0: State, o: m.Op, c: m.Const) -> State {
         _ => Where.Nothing,
     };
     stands(s, o, is)
+}
+
+/// The value `a` as one of the type of `o`, for a `convert` and an `adapt`.
+fn converted(s0: State, b: m.Body, o: m.Op, a: m.ValueId) -> State {
+    let mut s = s0;
+    let to = number.elem(s.module, o.ty);
+    if to == m.Elem.WeakInt {
+        // `facts` lets only such a number through here, and it stays what it is.
+        return stands(s, o, s.values[a.n]);
+    }
+    let digits = untyped(s, s.module, b, a);
+    if digits != "" {
+        // Checked here, so that the program has only the number or the error.
+        let value = conversion.constant(digits, to);
+        return if value == "" {
+            computed(s, o, conversion.no_constant(digits, to, s.out.label), a, a)
+        } else {
+            stands(s, o, Where.Number(digits: value))
+        };
+    }
+    if number.elem(s.module, b.values[a.n]) == m.Elem.WeakInt {
+        s.code = s.code + weak.loaded(side(s.values[a.n]));
+        return typed(s, o);
+    }
+    s.code = s.code + load("rax", s.values[a.n]);
+    computed(s, o, conversion.convert(number.elem(s.module, b.values[a.n]), to, s.out.label), a, a)
+}
+
+/// The number without a type in `rax`, with its code in `rdx`, becomes the result of `o`, which may have a type.
+fn typed(s: State, o: m.Op) -> State {
+    let to = number.elem(s.module, o.ty);
+    if to == m.Elem.WeakInt {
+        return store(s, o);
+    }
+    let nothing = m.ValueId(n: 0);
+    computed(s, o, weak.convert(to, s.out.label), nothing, nothing)
+}
+
+/// The two words of a number without a type.
+fn side(w: Where) -> weak.Side {
+    match w {
+        Where.Pair(at, code) => weak.Side(payload: f"qword ptr [{at}]", code: f"qword ptr [{code}]"),
+        Where.Number(digits) => weak.Side(payload: digits, code: weak.code_of(digits)),
+        // No such number is anywhere else. The assembler stops at this.
+        _ => weak.Side(payload: "no payload", code: "no code"),
+    }
+}
+
+/// The lines that store the result of an op, or nothing for a `()`.
+fn kept(w: Where) -> str {
+    match w {
+        Where.Home(at) => f"  mov qword ptr [{at}], rax\n",
+        Where.Pair(at, code) => f"  mov qword ptr [{code}], rdx\n  mov qword ptr [{at}], rax\n",
+        _ => "",
+    }
 }
 
 /// The result of `o` stands at `is`, and needs no home.
@@ -650,16 +804,25 @@ fn type_of_count(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> m.Elem 
     }
 }
 
+/// The right side of an op whose left side has no type. The count of a shift may have one, and then its
+/// code is known: 17 if the type has a sign. (A `u64` below 2^63 has code 18 then, which no other number
+/// has. But only the report looks at it.)
+fn count_side(s: State, b: m.Body, v: m.ValueId) -> weak.Side {
+    with_type(Bound(at: s.values[v.n], of: number.elem(s.module, b.values[v.n])))
+}
+
 /// The line that puts a value into the register `to`.
 fn load(to: str, w: Where) -> str {
     match w {
         Where.Nothing => "",
         Where.Home(at) => f"  mov {to}, qword ptr [{at}]\n",
-        Where.Number(digits) => if is_short(digits) { f"  mov {to}, {digits}\n" } else { f"  movabs {to}, {digits}\n" },
+        Where.Number(digits) => number.moved(to, digits),
         Where.Text(n) => f"  lea {to}, [rip + str.{n}]\n",
         // A `for` and a `print` take the two bounds instead. A `match` on a range does come here, but
         // all its patterns are `_`, so nothing looks at the register.
         Where.Range(..) => "",
+        // `side` has both of its words. One alone would be a wrong number.
+        Where.Pair(..) => "  one word of two\n",
     }
 }
 
@@ -669,18 +832,11 @@ struct Operand { before: str; text: str; }
 fn operand(w: Where) -> Operand {
     match w {
         Where.Home(at) => Operand(before: "", text: f"qword ptr [{at}]"),
-        Where.Number(digits) => if is_short(digits) { Operand(before: "", text: digits) } else { Operand(before: load("rcx", w), text: "rcx") },
+        Where.Number(digits) => if number.is_short(digits) { Operand(before: "", text: digits) } else { Operand(before: load("rcx", w), text: "rcx") },
+        // The count of a shift. It is below 0 or 64 and more by its payload alone.
+        Where.Pair(at, ..) => Operand(before: "", text: f"qword ptr [{at}]"),
         _ => Operand(before: load("rcx", w), text: "rcx"),
     }
-}
-
-/// True if an instruction can hold the number: it has 32 bits with a sign.
-fn is_short(digits: str) -> bool {
-    if len(digits) > 11 {
-        return false;
-    }
-    let n = parse_i64(digits);
-    n >= -2147483648 && n <= 2147483647
 }
 
 /// The next home that nothing has yet.
@@ -693,7 +849,12 @@ fn home(s0: State, o: m.Op) -> State {
     let mut s = s0;
     match o.result {
         Option.Some(v) => {
-            if o.ty.n != m.UNIT {
+            if number.elem(s.module, o.ty) == m.Elem.WeakInt {
+                let at = free(s);
+                s.homes = s.homes + 1;
+                s.values[v.n] = Where.Pair(at: at, code: free(s));
+                s.homes = s.homes + 1;
+            } else if o.ty.n != m.UNIT {
                 s.values[v.n] = Where.Home(at: free(s));
                 s.homes = s.homes + 1;
             }
@@ -703,24 +864,18 @@ fn home(s0: State, o: m.Op) -> State {
     s
 }
 
-/// The home of the result of `o`, or "".
-fn address(s: State, o: m.Op) -> str {
+/// Where the result of `o` has its home, if it has one.
+fn address(s: State, o: m.Op) -> Where {
     match o.result {
-        Option.Some(v) => match s.values[v.n] {
-            Where.Home(at) => at,
-            _ => "",
-        },
-        Option.None => "",
+        Option.Some(v) => s.values[v.n],
+        Option.None => Where.Nothing,
     }
 }
 
-/// Gives the result of `o` a home, and stores `rax` there.
+/// Gives the result of `o` a home, and stores it there: `rax`, and `rdx` too for a number without a type.
 fn store(s0: State, o: m.Op) -> State {
     let mut s = home(s0, o);
-    let at = address(s, o);
-    if at != "" {
-        s.code = s.code + f"  mov qword ptr [{at}], rax\n";
-    }
+    s.code = s.code + kept(address(s, o));
     s
 }
 
@@ -733,7 +888,7 @@ fn slot(k: i64) -> str {
 fn pass(k: i64, w: Where) -> str {
     let to = slot(k);
     let direct = match w {
-        Where.Number(digits) => if is_short(digits) { digits } else { "" },
+        Where.Number(digits) => if number.is_short(digits) { digits } else { "" },
         _ => "",
     };
     if direct == "" {
@@ -792,6 +947,19 @@ fn power(s0: State, o: m.Op, of: m.Elem, a: m.ValueId, b: m.ValueId) -> State {
     store(s, o)
 }
 
+/// The same for two numbers without a type. The runtime gives back the payload, since the code can be
+/// found from the sides.
+fn weak_power(s0: State, o: m.Op, a: weak.Side, b: weak.Side) -> State {
+    let mut s = placed(s0, o);
+    let words = [a.code, a.payload, b.code, b.payload];
+    for k in 0..4 {
+        s.code = s.code + number.moved("rax", words[k]) + f"  mov qword ptr [{slot(k)}], rax\n";
+    }
+    s = calling(s, "rt.power.weak", 4);
+    s.code = s.code + "  call rt.power.weak\n" + weak.power_coded(a, b);
+    store(s, o)
+}
+
 /// Remembers a call of the function `name` with `words` words of arguments.
 fn calling(s0: State, name: str, words: i64) -> State {
     let mut s = s0;
@@ -818,24 +986,30 @@ fn failure(s0: State, o: m.Op, label: i64, fail: number.Fail, left: m.ValueId, r
     }
     s.cold = s.cold + f"  mov dword ptr [rbp - 4], {place}\n";
     s = calling(s, fail.report, len(fail.args));
-    // `rax` first, because the other arguments may go through it.
+    // `rax` and `rdx` first, because the other arguments may go through `rax`.
     for k in 0..len(fail.args) {
-        if fail.args[k] == number.Arg.Result {
-            s.cold = s.cold + f"  mov qword ptr [{slot(k)}], rax\n";
+        match fail.args[k] {
+            number.Arg.Result => { s.cold = s.cold + f"  mov qword ptr [{slot(k)}], rax\n"; }
+            number.Arg.Second => { s.cold = s.cold + f"  mov qword ptr [{slot(k)}], rdx\n"; }
+            _ => {}
         }
     }
     for k in 0..len(fail.args) {
         let value = match fail.args[k] {
             number.Arg.Left => s.values[left.n],
             number.Arg.Right => s.values[right.n],
-            number.Arg.Result => Where.Nothing,
+            number.Arg.Result | number.Arg.Second => Where.Nothing,
+            number.Arg.Word(at) => {
+                s.cold = s.cold + number.moved("rax", at) + f"  mov qword ptr [{slot(k)}], rax\n";
+                Where.Nothing
+            }
             number.Arg.Text(text) => {
                 s.out.data = data.text(s.out.data, text);
                 Where.Text(n: s.out.data.got)
             }
             number.Arg.Code(n) => Where.Number(digits: f"{n}"),
         };
-        if fail.args[k] != number.Arg.Result {
+        if value != Where.Nothing {
             s.cold = s.cold + pass(k, value);
         }
     }

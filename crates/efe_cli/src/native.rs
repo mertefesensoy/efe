@@ -40,8 +40,9 @@ const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` 
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
-const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `match`, \
-                       `while` loops, `for` loops over a range and printing";
+const COVERED: &str = "whole numbers of every type, `bool`, constants outside functions, \
+                       functions, `if`, `match`, `while` loops, `for` loops over a range and \
+                       printing";
 
 /// The types that a number without one can get, in the order in which a note tries them. The
 /// widest come first, because a program that needs none of them does best with `i64`.
@@ -497,7 +498,7 @@ mod tests {
         let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
                    local.set call print if while condition yield return unreachable match range \
                    for pow bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
-                   from_bits";
+                   from_bits global.get adapt";
         assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");

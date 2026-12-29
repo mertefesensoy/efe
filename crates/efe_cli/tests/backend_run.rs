@@ -20,6 +20,7 @@ use backend_common::blocks::Seed;
 use backend_common::flow;
 use backend_common::nested;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
+use backend_common::weak;
 use backend_common::whole::{self, Stop};
 use backend_common::{
     FRAMES, Program, assemble, compile, compile_all, compile_with, file, functions, modules,
@@ -1081,6 +1082,236 @@ fn untyped_counts() {
     }
 }
 
+/// Numbers without a type: globals of them, and errors where one gets a type.
+#[test]
+fn weak_numbers() {
+    let src = text(&file("weak.efe"));
+    assert_eq!(src.matches(WHICH).count(), 1);
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("weak_numbers", &source);
+    assert_eq!(cases.agree(0).status.code(), Some(0));
+    // In an initializer, for a global of the type `i8`.
+    for case in [1, 2] {
+        let text = show(&cases.agree(case));
+        let want = "status Some(3)\nruntime error: can't convert 200 to `i8`, which holds -128 to 127\n  --> main.efe:16:13\n";
+        assert!(text.starts_with(want), "{text}");
+    }
+    // In a function whose result has a type, called by `main`.
+    for (case, line) in [(3, 24), (4, 29), (5, 30)] {
+        let text = show(&cases.agree(case));
+        assert!(text.starts_with("status Some(3)\n12 "), "{text}");
+        assert!(text.contains(&format!("--> main.efe:{line}:")), "{text}");
+    }
+}
+
+/// The program of the golden `weak_ops.s`.
+#[test]
+fn weak_ops() {
+    let ran = agrees("weak_ops", &program(&text(&file("weak_ops.efe"))));
+    assert_eq!(ran.status.code(), Some(0), "{}", show(&ran));
+}
+
+/// Into each type, from both sides of its limits.
+#[test]
+fn weak_conversions() {
+    whole_cases("weak_conversions", &[weak::conversions()], false);
+}
+
+/// The table of the weak ops in section 10 of `backend.md`: every op on every pair of edges.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn weak_arithmetic() {
+    whole_cases("weak_arithmetic", &[weak::arithmetic()], false);
+}
+
+/// `match` on them, and ranges with one or two of them.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn weak_flow() {
+    whole_cases("weak_flow", &[weak::flow(&flow::FOUR)], false);
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_weak_op() {
+    whole_cases(
+        "every_weak_op",
+        &[
+            weak::arithmetic(),
+            weak::conversions(),
+            weak::flow(&flow::FOUR),
+        ],
+        true,
+    );
+}
+
+/// Random programs with numbers without a type (`weak.rs`). Only the interpreter says what has to come.
+///
+/// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run weak_programs` runs others.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn weak_programs() {
+    let chosen = std::env::var_os("EFE_SEEDS").is_some();
+    let seeds = if chosen { seeds() } else { (1..=12).collect() };
+    let ends = Mutex::new(std::collections::BTreeMap::new());
+    for few in seeds.chunks(4) {
+        std::thread::scope(|scope| {
+            for &seed in few {
+                let ends = &ends;
+                scope.spawn(move || {
+                    let src = weak::source(seed);
+                    let source = |which: &str| program(&format!("{src}{which}"));
+                    let cases = Cases::new(&format!("weak{seed}"), &source);
+                    for case in 0..weak::RANDOM_CASES {
+                        let got = cases.agree(case);
+                        let said = String::from_utf8(got.stderr).expect("UTF-8");
+                        let first = said.lines().next().unwrap_or("no error");
+                        // The words of the message, without the numbers.
+                        let kind: Vec<&str> = first
+                            .split_whitespace()
+                            .filter(|w| w.chars().all(|c| c.is_alphabetic() || c == '\''))
+                            .take(5)
+                            .collect();
+                        let mut ends = ends.lock().expect("no panic");
+                        *ends.entry(kind.join(" ")).or_insert(0) += 1;
+                    }
+                });
+            }
+        });
+    }
+    let ends = ends.into_inner().expect("no panic");
+    println!("{ends:?}");
+    if !chosen {
+        for part in [
+            "no error",
+            "overflows",
+            "convert",
+            "integer division",
+            "shift count",
+        ] {
+            assert!(
+                ends.keys().any(|k| k.contains(part)),
+                "no case with: {part}: {ends:?}"
+            );
+        }
+    }
+}
+
+/// A bit operation changes the hint of a later error. So an error shows whether an op handed the mark
+/// on: each does from both sides, but a shift only sets its own, and `abs` drops it.
+#[test]
+fn marks_of_a_bit_operation() {
+    let kept = [
+        "M",
+        "!0 - 9",
+        "-M",
+        "M + 0",
+        "0 + M",
+        "M - 0",
+        "0 - M",
+        "M * 1",
+        "1 * M",
+        "M / 1",
+        "9000 / N",
+        "M % 5000",
+        "9000 % (M + 1)",
+        "M ** 1",
+        "(300 + S) ** N",
+        "M & 511",
+        "M | 1",
+        "1 ^ M",
+        "(300 + S) << 0",
+        "(300 + S) >> 0",
+        "if S == 0 { M } else { 0 }",
+        "300 + S & 511",
+    ];
+    let dropped = [
+        "abs(M)",
+        "300 + S",
+        "(300 + S) / 1",
+        "if S == 1 { M } else { 300 }",
+        "abs(-M)",
+    ];
+    let mut src = format!(
+        "{WHICH}let S = if which() < 0 {{ 1 }} else {{ 0 }};\nlet M = if S == 0 {{ 300 ^ S }} else {{ 1 }};\nlet N = M / 300;\nfn main() {{\n"
+    );
+    let all: Vec<&str> = kept.into_iter().chain(dropped).collect();
+    for (k, op) in all.iter().enumerate() {
+        src += &format!("    if which() == {k} {{ print(u8({op})); }}\n");
+    }
+    src += "}\n";
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("marks_of_a_bit_operation", &source);
+    for (k, op) in all.iter().enumerate() {
+        let got = show(&cases.agree(k));
+        assert!(got.contains("can't convert "), "{op}: {got}");
+        let hint = got.contains("= help: an untyped bit operation works on 64 bits");
+        assert_eq!(hint, k < kept.len(), "{op}: {got}");
+    }
+}
+
+/// No program can show the mark of `/` yet, since that needs a float. So here the runtime prints the
+/// code itself. What has to come is from section 4 of `backend.md`.
+#[test]
+fn codes_with_marks() {
+    let cases = [
+        ("7", 17),
+        ("S", 17),
+        ("LARGE", 18),
+        ("D", 17 + 32),
+        ("LARGE / 1", 18 + 32),
+        ("B", 17 + 64),
+        ("LARGE ^ 0", 18 + 64),
+        ("D + B", 17 + 96),
+        ("B - D", 17 + 96),
+        ("D * 1", 17 + 32),
+        ("1 * D", 17 + 32),
+        ("S % D", 17 + 32),
+        ("D ** 1", 17 + 32),
+        ("2 ** D", 17 + 32),
+        ("2 ** (D + 60)", 18 + 32),
+        ("-D", 17 + 32),
+        ("!D", 17 + 96),
+        ("!S", 17 + 64),
+        ("D & S", 17 + 96),
+        ("S | D", 17 + 96),
+        // The count of a shift gives no mark.
+        ("D << S", 17 + 96),
+        ("S << D", 17 + 64),
+        ("S >> D", 17 + 64),
+        ("D >> S", 17 + 96),
+        ("LARGE >> D", 17 + 64),
+        ("LARGE << (D - D)", 18 + 64),
+        ("abs(D)", 17),
+        ("abs(-B)", 17),
+        ("abs(LARGE / 1)", 18),
+        ("if S == 0 { D } else { S }", 17 + 32),
+        ("D - D", 17 + 32),
+    ];
+    let values: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let src = format!(
+        "fn yes(n: i64) -> bool {{ n > 0 }}\nlet S = if yes(1) {{ 0 }} else {{ 1 }};\nlet LARGE = if yes(1) {{ 18446744073709551615 }} else {{ 1 }};\nlet D = if yes(1) {{ (S + 7) / 2 }} else {{ 1 }};\nlet B = if yes(1) {{ S ^ 5 }} else {{ 1 }};\nfn main() {{ print({}); }}\n",
+        values.join(", ")
+    );
+    let shown = "output.number(wide.size_of(code, payload));";
+    let got = run_with_fault(
+        "codes_with_marks",
+        &src,
+        &[("print.efe", shown, "output.number(code);")],
+    );
+    let got = show(&got);
+    let got: Vec<&str> = got
+        .split_whitespace()
+        .skip(2)
+        .map(|w| w.trim_start_matches('-'))
+        .collect();
+    let want: Vec<String> = cases.iter().map(|c| c.1.to_string()).collect();
+    for ((op, want), got) in cases.iter().zip(&want).zip(&got) {
+        assert_eq!(want, got, "{}", op.0);
+    }
+    assert_eq!(got.len(), want.len());
+}
+
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,
 /// and a carriage return ends one of its lines. A tab follows a character of two bytes,
 /// because the blanks under a line would else be right even if they were counted in bytes.
@@ -1174,6 +1405,103 @@ fn reports_from_two_files() {
         "from main.efe:11:",
     ] {
         assert!(report.contains(place), "no {place} in\n{report}");
+    }
+}
+
+// ----- Globals -----
+
+/// Every global is computed before `main`, in the order of the text, also one that nothing uses. An
+/// error in one ends the program, and what was printed before stays.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn globals() {
+    let ran = agrees("globals", &program(&text(&file("globals.efe"))));
+    assert_eq!(
+        show(&ran),
+        "status Some(0)\nfirst\na text 7 200 true\n() 8 a text\n"
+    );
+
+    // Each type, at the limits of its numbers.
+    let mut src = String::new();
+    let mut all = Vec::new();
+    for t in whole::TYPES[..9].iter() {
+        for (k, n) in [t.low, t.high].into_iter().enumerate() {
+            let name = format!("{}_{k}", t.name.to_uppercase());
+            src += &format!("let {name}: {} = id_{}({n});\n", t.name, t.name);
+            all.push(name);
+        }
+        src += &format!("fn id_{0}(n: {0}) -> {0} {{ n }}\n", t.name);
+    }
+    src += &format!(
+        "let SUM = I64_1 - 1_i64 + i64(U8_1 / 255_u8);\nfn main() {{ print({}, SUM); }}\n",
+        all.join(", ")
+    );
+    let ran = agrees("globals_of_each_type", &program(&src));
+    assert_eq!(ran.status.code(), Some(0), "{}", show(&ran));
+}
+
+/// An error in the initializer of another module, below a call, after both modules have printed.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn a_global_of_another_module_fails() {
+    let main = "import geo;\n\nfn say(n: i64) -> i64 { print(\"main\", n); n }\nlet A = say(1);\nlet B = say(geo.LAST);\nfn main() { print(\"never\", A, B); }\n";
+    let geo = "fn grow(n: i64) -> i64 {\n    print(\"geo\", n);\n    n + 9223372036854775800\n}\n\npub let FIRST = grow(1);\npub let LAST = grow(FIRST);\n";
+    let stopped = agrees(
+        "a_global_fails",
+        &modules("main.efe", main, &[("geo", geo)]),
+    );
+    assert_eq!(stopped.status.code(), Some(3));
+    let report = String::from_utf8(stopped.stderr).expect("UTF-8");
+    for place in ["--> .\\geo.efe:3:", "from .\\geo.efe:7:"] {
+        assert!(report.contains(place), "no {place} in\n{report}");
+    }
+    assert!(!report.contains("main.efe:"), "{report}");
+}
+
+/// The limits hold for each initializer as they do for `main`, and nothing of one is left for the next:
+/// 1,000 calls and one more, and 5,000 blocks and one more. One initializer calls `main`, which counts as
+/// a call there.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn limits_of_globals() {
+    let blocks = |n: usize, inside: &str| "if b { ".repeat(n) + inside + &" }".repeat(n);
+    // Each of the 24 calls of `deep` is 200 blocks deep, and the last one has a block of its own. So with
+    // 199 blocks around it that is 5,000. The initializer has one more block than `blocks` says.
+    let around = |n: usize| format!("let b = B; {} 0", blocks(n, "deep(24, b);"));
+    let source = |which: &str| {
+        program(&format!(
+            "{which}\
+             fn yes() -> bool {{ true }}\n\
+             let B = yes();\n\
+             fn f(n: i64) -> i64 {{ if n > 0 {{ f(n - 1) + 1 }} else {{ 0 }} }}\n\
+             fn deep(n: i64, b: bool) {{ if n > 0 {{ {} }} else {{ }} }}\n\
+             fn from_main(n: i64) -> i64 {{ if n > 0 {{ from_main(n - 1); }} else {{ main(); }} n }}\n\
+             let ONE: i64 = f(if which() == 1 {{ 1000 }} else {{ 999 }});\n\
+             let TWO: i64 = f(if which() == 2 {{ 1000 }} else {{ 999 }});\n\
+             let THREE: i64 = if which() == 3 {{ {} }} else {{ {} }};\n\
+             let FOUR: i64 = if which() == 4 {{ {} }} else {{ {} }};\n\
+             let FIVE: i64 = from_main(if which() == 5 {{ 997 }} else {{ 996 }});\n\
+             fn main() {{ print(\"main\", f(1)); }}\n",
+            blocks(199, "deep(n - 1, b);"),
+            around(199),
+            around(198),
+            around(199),
+            around(198),
+        ))
+    };
+    let cases = Cases::new("limits_of_globals", &source);
+    let all = cases.agree(0);
+    assert_eq!(show(&all), "status Some(0)\nmain 1\nmain 1\n");
+    for case in 1..=5 {
+        let stopped = cases.agree(case);
+        assert_eq!(stopped.status.code(), Some(3), "case {case}");
+        let report = String::from_utf8_lossy(&stopped.stderr).into_owned();
+        let want = if case == 3 || case == 4 {
+            "too deeply nested: more than 5000 blocks"
+        } else {
+            "too many nested calls: the limit is 1000"
+        };
+        assert!(report.contains(want), "case {case}: {report}");
     }
 }
 

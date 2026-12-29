@@ -70,3 +70,18 @@ fn largest(code: u64) -> u64 {
     if code == 9 { return 4294967295; }
     18446744073709551615
 }
+
+/// `a ** b` for two numbers without a type, each as its code and its payload. Gives the payload of the result.
+pub fn weak(a_code: u64, a: u64, b_code: u64, b: u64) -> u64 {
+    if wide.below(b_code, b) {
+        fail.weak_negative_power(a_code, a, b_code, b);
+    }
+    let base = wide.size_of(a_code, a);
+    let below = wide.below(a_code, a);
+    let negative = below && b % 2 == 1;
+    let size = one_word(base, b);
+    if size == 0 && base != 0 || negative && size > 9223372036854775808 {
+        fail.weak_power(below, base, b);
+    }
+    if negative { 18446744073709551615 - size + 1 } else { size }
+}

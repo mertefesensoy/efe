@@ -1387,14 +1387,12 @@ end.28:
 fn.by_constants:
   push rbp
   mov rbp, rsp
-  sub rsp, 64
+  sub rsp, 48
   mov dword ptr [rbp - 4], 0
   # 37:46 const
   # 37:41 shl
   mov rax, qword ptr [rbp + 16]
   mov rcx, 3
-  cmp rcx, 32
-  jae .L1051
   shl rax, cl
   movsxd rax, eax
   mov qword ptr [rbp - 16], rax
@@ -1402,28 +1400,22 @@ fn.by_constants:
   # 37:49 shr
   mov rax, qword ptr [rbp + 16]
   mov rcx, 31
-  cmp rcx, 32
-  jae .L1052
   sar rax, cl
   mov qword ptr [rbp - 24], rax
   # 37:63 const
   # 37:58 shl
   mov rax, qword ptr [rbp + 24]
   mov rcx, 63
-  cmp rcx, 64
-  jae .L1053
   shl rax, cl
   mov qword ptr [rbp - 32], rax
   # 37:72 const
   # 37:67 shr
   mov rax, qword ptr [rbp + 24]
   mov rcx, 0
-  cmp rcx, 64
-  jae .L1054
   shr rax, cl
   mov qword ptr [rbp - 40], rax
   # 37:35 print
-  mov dword ptr [rbp - 4], 65
+  mov dword ptr [rbp - 4], 61
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rsp], rax
   call rt.print.int
@@ -1444,30 +1436,6 @@ fn.by_constants:
   lea rsp, [rbp]
   pop rbp
   ret
-.L1051:
-  mov dword ptr [rbp - 4], 61
-  mov qword ptr [rsp], 3
-  mov qword ptr [rsp + 8], 5
-  call rt.fail.shift_u64
-  int3
-.L1052:
-  mov dword ptr [rbp - 4], 62
-  mov qword ptr [rsp], 31
-  mov qword ptr [rsp + 8], 5
-  call rt.fail.shift_u64
-  int3
-.L1053:
-  mov dword ptr [rbp - 4], 63
-  mov qword ptr [rsp], 63
-  mov qword ptr [rsp + 8], 10
-  call rt.fail.shift_u64
-  int3
-.L1054:
-  mov dword ptr [rbp - 4], 64
-  mov qword ptr [rsp], 0
-  mov qword ptr [rsp + 8], 10
-  call rt.fail.shift_u64
-  int3
 end.29:
 .p2align 4, 0xcc
 fn.size:
@@ -1478,37 +1446,37 @@ fn.size:
   # 38:48 abs
   mov rax, qword ptr [rbp + 16]
   cmp rax, 0
-  jge .L1056
+  jge .L1052
   neg rax
   cmp rax, -8
-  jl .L1055
+  jl .L1051
   cmp rax, 7
-  jg .L1055
-.L1056:
+  jg .L1051
+.L1052:
   mov qword ptr [rbp - 16], rax
   # 38:56 abs
   mov rax, qword ptr [rbp + 24]
   cmp rax, 0
-  jge .L1058
+  jge .L1054
   neg rax
   movsxd rcx, eax
   cmp rcx, rax
-  jne .L1057
-.L1058:
+  jne .L1053
+.L1054:
   mov qword ptr [rbp - 24], rax
   # 38:64 abs
   mov rax, qword ptr [rbp + 32]
   cmp rax, 0
-  jge .L1060
+  jge .L1056
   neg rax
-  jo .L1059
-.L1060:
+  jo .L1055
+.L1056:
   mov qword ptr [rbp - 32], rax
   # 38:72 abs
   mov rax, qword ptr [rbp + 40]
   mov qword ptr [rbp - 40], rax
   # 38:42 print
-  mov dword ptr [rbp - 4], 69
+  mov dword ptr [rbp - 4], 65
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rsp], rax
   call rt.print.int
@@ -1529,24 +1497,24 @@ fn.size:
   lea rsp, [rbp]
   pop rbp
   ret
-.L1055:
-  mov dword ptr [rbp - 4], 66
+.L1051:
+  mov dword ptr [rbp - 4], 62
   mov qword ptr [rsp + 8], rax
   lea rax, [rip + str.6]
   mov qword ptr [rsp], rax
   mov qword ptr [rsp + 16], 2
   call rt.fail.small
   int3
-.L1057:
-  mov dword ptr [rbp - 4], 67
+.L1053:
+  mov dword ptr [rbp - 4], 63
   mov qword ptr [rsp + 8], rax
   lea rax, [rip + str.6]
   mov qword ptr [rsp], rax
   mov qword ptr [rsp + 16], 5
   call rt.fail.small
   int3
-.L1059:
-  mov dword ptr [rbp - 4], 68
+.L1055:
+  mov dword ptr [rbp - 4], 64
   lea rax, [rip + str.6]
   mov qword ptr [rsp], rax
   call rt.fail.edge_i64
@@ -1581,7 +1549,7 @@ fn.wrap:
   imul rax, rcx
   mov qword ptr [rbp - 40], rax
   # 39:41 print
-  mov dword ptr [rbp - 4], 70
+  mov dword ptr [rbp - 4], 66
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rsp], rax
   call rt.print.int
@@ -1631,7 +1599,7 @@ fn.bits:
   mov rax, qword ptr [rbp + 48]
   mov qword ptr [rbp - 56], rax
   # 40:49 print
-  mov dword ptr [rbp - 4], 71
+  mov dword ptr [rbp - 4], 67
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rsp], rax
   call rt.print.uint
@@ -1668,7 +1636,7 @@ fn.powers:
   sub rsp, 64
   mov dword ptr [rbp - 4], 0
   # 41:49 pow
-  mov dword ptr [rbp - 4], 72
+  mov dword ptr [rbp - 4], 68
   mov rax, qword ptr [rbp + 16]
   mov qword ptr [rsp], rax
   mov rax, qword ptr [rbp + 24]
@@ -1677,7 +1645,7 @@ fn.powers:
   call rt.power.signed
   mov qword ptr [rbp - 16], rax
   # 41:57 pow
-  mov dword ptr [rbp - 4], 73
+  mov dword ptr [rbp - 4], 69
   mov rax, qword ptr [rbp + 32]
   mov qword ptr [rsp], rax
   mov rax, qword ptr [rbp + 40]
@@ -1687,7 +1655,7 @@ fn.powers:
   mov qword ptr [rbp - 24], rax
   # 41:70 const
   # 41:65 pow
-  mov dword ptr [rbp - 4], 74
+  mov dword ptr [rbp - 4], 70
   mov rax, qword ptr [rbp + 16]
   mov qword ptr [rsp], rax
   mov qword ptr [rsp + 8], 2
@@ -1695,7 +1663,7 @@ fn.powers:
   call rt.power.signed
   mov qword ptr [rbp - 32], rax
   # 41:43 print
-  mov dword ptr [rbp - 4], 75
+  mov dword ptr [rbp - 4], 71
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rsp], rax
   call rt.print.int
@@ -1730,7 +1698,7 @@ fn.untyped:
   # 45:70 const
   # 45:65 convert
   # 45:5 print
-  mov dword ptr [rbp - 4], 76
+  mov dword ptr [rbp - 4], 72
   mov qword ptr [rsp], 300
   call rt.print.int
   call rt.print.space
@@ -1750,29 +1718,29 @@ fn.untyped:
   # 46:5 if
   mov rax, qword ptr [rbp + 16]
   test rax, rax
-  je .L1061
+  je .L1057
   # 46:21 const
   # 46:18 convert
-  jmp .L1063
+  jmp .L1059
   mov qword ptr [rbp - 16], rax
   # 46:12 print
-  mov dword ptr [rbp - 4], 78
+  mov dword ptr [rbp - 4], 74
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rsp], rax
   call rt.print.int
   call rt.print.line
   # 46:10 yield
-  jmp .L1062
-.L1061:
+  jmp .L1058
+.L1057:
   # 46:5 yield
-  jmp .L1062
-.L1062:
+  jmp .L1058
+.L1058:
   # 46:5 return
   lea rsp, [rbp]
   pop rbp
   ret
-.L1063:
-  mov dword ptr [rbp - 4], 77
+.L1059:
+  mov dword ptr [rbp - 4], 73
   mov qword ptr [rsp], 300
   mov qword ptr [rsp + 8], 3
   call rt.fail.convert_u64
@@ -1787,7 +1755,7 @@ fn.main:
   # 50:12 const
   # 50:15 const
   # 50:5 call
-  mov dword ptr [rbp - 4], 79
+  mov dword ptr [rbp - 4], 75
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.add_i4
@@ -1795,7 +1763,7 @@ fn.main:
   # 51:12 const
   # 51:15 const
   # 51:5 call
-  mov dword ptr [rbp - 4], 80
+  mov dword ptr [rbp - 4], 76
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.add_i8
@@ -1803,7 +1771,7 @@ fn.main:
   # 52:13 const
   # 52:16 const
   # 52:5 call
-  mov dword ptr [rbp - 4], 81
+  mov dword ptr [rbp - 4], 77
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.add_i16
@@ -1811,7 +1779,7 @@ fn.main:
   # 53:13 const
   # 53:16 const
   # 53:5 call
-  mov dword ptr [rbp - 4], 82
+  mov dword ptr [rbp - 4], 78
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.add_i32
@@ -1819,7 +1787,7 @@ fn.main:
   # 54:13 const
   # 54:16 const
   # 54:5 call
-  mov dword ptr [rbp - 4], 83
+  mov dword ptr [rbp - 4], 79
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.add_u16
@@ -1827,7 +1795,7 @@ fn.main:
   # 55:13 const
   # 55:16 const
   # 55:5 call
-  mov dword ptr [rbp - 4], 84
+  mov dword ptr [rbp - 4], 80
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.add_u32
@@ -1835,7 +1803,7 @@ fn.main:
   # 56:13 const
   # 56:16 const
   # 56:5 call
-  mov dword ptr [rbp - 4], 85
+  mov dword ptr [rbp - 4], 81
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.sub_u32
@@ -1843,7 +1811,7 @@ fn.main:
   # 57:13 const
   # 57:16 const
   # 57:5 call
-  mov dword ptr [rbp - 4], 86
+  mov dword ptr [rbp - 4], 82
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.mul_i32
@@ -1851,7 +1819,7 @@ fn.main:
   # 58:13 const
   # 58:16 const
   # 58:5 call
-  mov dword ptr [rbp - 4], 87
+  mov dword ptr [rbp - 4], 83
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.mul_u32
@@ -1859,7 +1827,7 @@ fn.main:
   # 59:12 const
   # 59:15 const
   # 59:5 call
-  mov dword ptr [rbp - 4], 88
+  mov dword ptr [rbp - 4], 84
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.div_i8
@@ -1867,7 +1835,7 @@ fn.main:
   # 60:12 const
   # 60:15 const
   # 60:5 call
-  mov dword ptr [rbp - 4], 89
+  mov dword ptr [rbp - 4], 85
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.rem_i8
@@ -1875,38 +1843,38 @@ fn.main:
   # 61:13 const
   # 61:16 const
   # 61:5 call
-  mov dword ptr [rbp - 4], 90
+  mov dword ptr [rbp - 4], 86
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.div_u16
   mov qword ptr [rbp - 104], rax
   # 62:12 const
   # 62:5 call
-  mov dword ptr [rbp - 4], 91
+  mov dword ptr [rbp - 4], 87
   mov qword ptr [rsp], 1
   call fn.neg_i4
   mov qword ptr [rbp - 112], rax
   # 63:13 const
   # 63:5 call
-  mov dword ptr [rbp - 4], 92
+  mov dword ptr [rbp - 4], 88
   mov qword ptr [rsp], 0
   call fn.neg_u32
   mov qword ptr [rbp - 120], rax
   # 64:12 const
   # 64:5 call
-  mov dword ptr [rbp - 4], 93
+  mov dword ptr [rbp - 4], 89
   mov qword ptr [rsp], 1
   call fn.not_i4
   mov qword ptr [rbp - 128], rax
   # 65:13 const
   # 65:5 call
-  mov dword ptr [rbp - 4], 94
+  mov dword ptr [rbp - 4], 90
   mov qword ptr [rsp], 1
   call fn.not_u16
   mov qword ptr [rbp - 136], rax
   # 66:13 const
   # 66:5 call
-  mov dword ptr [rbp - 4], 95
+  mov dword ptr [rbp - 4], 91
   mov qword ptr [rsp], 1
   call fn.not_u32
   mov qword ptr [rbp - 144], rax
@@ -1915,7 +1883,7 @@ fn.main:
   # 67:19 const
   # 67:22 const
   # 67:5 call
-  mov dword ptr [rbp - 4], 96
+  mov dword ptr [rbp - 4], 92
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 2
   mov qword ptr [rsp + 16], 3
@@ -1924,7 +1892,7 @@ fn.main:
   # 68:13 const
   # 68:16 const
   # 68:5 call
-  mov dword ptr [rbp - 4], 97
+  mov dword ptr [rbp - 4], 93
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 0
   call fn.numbers
@@ -1932,32 +1900,32 @@ fn.main:
   # 69:14 const
   # 69:17 const
   # 69:5 call
-  mov dword ptr [rbp - 4], 98
+  mov dword ptr [rbp - 4], 94
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 2
   mov qword ptr [rsp + 16], 3
   call fn.wider
   # 70:14 const
   # 70:5 call
-  mov dword ptr [rbp - 4], 99
+  mov dword ptr [rbp - 4], 95
   mov qword ptr [rsp], 1
   call fn.from_u64
   # 71:14 const
   # 71:5 call
-  mov dword ptr [rbp - 4], 100
+  mov dword ptr [rbp - 4], 96
   mov qword ptr [rsp], 1
   call fn.from_i64
   # 72:16 const
   # 72:19 const
   # 72:5 call
-  mov dword ptr [rbp - 4], 101
+  mov dword ptr [rbp - 4], 97
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 2
   call fn.same_width
   # 73:11 const
   # 73:14 const
   # 73:5 call
-  mov dword ptr [rbp - 4], 102
+  mov dword ptr [rbp - 4], 98
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.truth
@@ -1966,7 +1934,7 @@ fn.main:
   # 74:18 const
   # 74:21 const
   # 74:5 call
-  mov dword ptr [rbp - 4], 103
+  mov dword ptr [rbp - 4], 99
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 2
   mov qword ptr [rsp + 16], 3
@@ -1979,7 +1947,7 @@ fn.main:
   # 75:29 const
   # 75:32 const
   # 75:5 call
-  mov dword ptr [rbp - 4], 104
+  mov dword ptr [rbp - 4], 100
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   mov qword ptr [rsp + 16], 1
@@ -1993,7 +1961,7 @@ fn.main:
   # 76:28 const
   # 76:31 const
   # 76:5 call
-  mov dword ptr [rbp - 4], 105
+  mov dword ptr [rbp - 4], 101
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   mov qword ptr [rsp + 16], 1
@@ -2006,7 +1974,7 @@ fn.main:
   # 77:24 const
   # 77:27 const
   # 77:5 call
-  mov dword ptr [rbp - 4], 106
+  mov dword ptr [rbp - 4], 102
   mov qword ptr [rsp], -8
   mov qword ptr [rsp + 8], 255
   mov qword ptr [rsp + 16], -1
@@ -2016,7 +1984,7 @@ fn.main:
   # 78:18 const
   # 78:21 const
   # 78:5 call
-  mov dword ptr [rbp - 4], 107
+  mov dword ptr [rbp - 4], 103
   mov qword ptr [rsp], 1
   mov qword ptr [rsp + 8], 1
   call fn.by_constants
@@ -2025,7 +1993,7 @@ fn.main:
   # 79:18 const
   # 79:22 const
   # 79:5 call
-  mov dword ptr [rbp - 4], 108
+  mov dword ptr [rbp - 4], 104
   mov qword ptr [rsp], -1
   mov qword ptr [rsp + 8], -1
   mov qword ptr [rsp + 16], -1
@@ -2036,7 +2004,7 @@ fn.main:
   # 80:18 const
   # 80:30 const
   # 80:5 call
-  mov dword ptr [rbp - 4], 109
+  mov dword ptr [rbp - 4], 105
   mov qword ptr [rsp], 127
   mov qword ptr [rsp + 8], 1
   movabs rax, 4294967295
@@ -2049,7 +2017,7 @@ fn.main:
   # 81:23 const
   # 81:27 const
   # 81:5 call
-  mov dword ptr [rbp - 4], 110
+  mov dword ptr [rbp - 4], 106
   mov qword ptr [rsp], -1
   mov qword ptr [rsp + 8], 255
   mov qword ptr [rsp + 16], -1
@@ -2061,7 +2029,7 @@ fn.main:
   # 82:19 const
   # 82:23 const
   # 82:5 call
-  mov dword ptr [rbp - 4], 111
+  mov dword ptr [rbp - 4], 107
   mov qword ptr [rsp], -2
   mov qword ptr [rsp + 8], 7
   mov qword ptr [rsp + 16], 10
@@ -2069,7 +2037,7 @@ fn.main:
   call fn.powers
   # 83:13 const
   # 83:5 call
-  mov dword ptr [rbp - 4], 112
+  mov dword ptr [rbp - 4], 108
   mov qword ptr [rsp], 0
   call fn.untyped
   # 49:11 return

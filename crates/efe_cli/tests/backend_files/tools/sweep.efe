@@ -4,6 +4,7 @@
 
 import backend.data as data;
 import backend.facts;
+import backend.globals;
 import backend.names;
 import backend.program;
 import ir.parse;
@@ -18,11 +19,12 @@ fn main(args: list[str]) {
             Result.Ok(..) => { print("text"); }
             Result.Err(e) => { print("error:", e); }
         }
+        let app = globals.with_initializers(module);
         let mut every: list[bool] = [];
-        for f in module.funcs {
+        for f in app.funcs {
             every = push(every, true);
         }
-        print(len(facts.uncovered(module, facts.type_texts(module), names.Role.Program, every)));
+        print(len(facts.uncovered(app, facts.type_texts(app), names.Role.Program, every)));
         print("--");
     }
 }

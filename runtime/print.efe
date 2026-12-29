@@ -34,3 +34,11 @@ pub fn space() {
 pub fn line() {
     output.line();
 }
+
+/// A number without a type, by its code and its payload. The marks of the code don't show.
+pub fn weak(code: u64, payload: u64) {
+    if wide.below(code, payload) {
+        output.byte(45);
+    }
+    output.number(wide.size_of(code, payload));
+}

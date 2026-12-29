@@ -1,0 +1,74 @@
+// The globals of a program (`backend.md`, sections 9 and 11): where each one is, and the function
+// that computes it.
+//
+// That function is the global's **initializer.** It has no parameters, gives the value, and is one of
+// the program's functions like any other. `_start` calls each of them once, in the order of the
+// IR, and stores the value before it calls the next one.
+
+import backend.names;
+import backend.number;
+import ir.module as m;
+
+/// `module` with its initializers behind its own functions, in the order of the globals. **What
+/// `facts`, `graph` and `program` say of a program's functions is about this module.** One without
+/// globals stays the same.
+pub fn with_initializers(module: m.Module) -> m.Module {
+    let mut out = module;
+    for g in module.globals {
+        out.funcs = push(out.funcs, m.Func(
+            // No name in the IR has a blank, so no other function is called so.
+            name: g.name + " init", role: m.Role.Item, vars: [], params: [], ret: g.ty, tape: false,
+            label: g.label, loc: g.loc, body: g.body, at: g.at,
+        ));
+    }
+    out
+}
+
+/// The number of the first initializer in such a module. Those behind it are initializers too.
+pub fn first(module: m.Module) -> i64 {
+    len(module.funcs) - len(module.globals)
+}
+
+/// What `_start` calls: `main`, which has the number `main`, and each initializer.
+pub fn roots(module: m.Module, main: i64) -> list[i64] {
+    let mut out: list[i64] = [main];
+    for n in first(module)..len(module.funcs) {
+        out = push(out, n);
+    }
+    out
+}
+
+/// The code of `_start` that computes every global.
+pub fn computed(module: m.Module) -> str {
+    let mut out = "";
+    for i in 0..len(module.globals) {
+        let init = module.funcs[first(module) + i];
+        out = out + f"  call {names.function(names.Role.Program, init.name)}\n";
+        let place = names.global(module.globals[i].name);
+        out = out + match words(module, module.globals[i]) {
+            0 => "",
+            1 => f"  mov qword ptr [rip + {place}], rax\n",
+            // The code first. A name takes no offset, so the payload needs two instructions.
+            _ => f"  mov qword ptr [rip + {place}], rdx\n  lea rcx, [rip + {place}]\n  mov qword ptr [rcx + 8], rax\n",
+        };
+    }
+    out
+}
+
+/// The places of the globals, or "" if none needs one. They hold 0 until `_start` stores a value, and
+/// nothing reads one earlier: the reader of the IR has checked the order.
+pub fn places(module: m.Module) -> str {
+    let mut out = "";
+    for g in module.globals {
+        let size = 8 * words(module, g);
+        if size > 0 {
+            out = out + f"{names.global(g.name)}:\n  .zero {size}\n";
+        }
+    }
+    if out == "" { "" } else { "\n.bss\n.p2align 3\n" + out }
+}
+
+/// How many words a global takes: none for a `()`, and a code and a payload for a number without a type.
+fn words(module: m.Module, g: m.Global) -> i64 {
+    if g.ty.n == m.UNIT { 0 } else if number.elem(module, g.ty) == m.Elem.WeakInt { 2 } else { 1 }
+}

@@ -6,6 +6,7 @@ import backend.calls;
 import backend.cut;
 import backend.data as data;
 import backend.facts;
+import backend.globals;
 import backend.graph;
 import backend.names;
 import backend.scalar;
@@ -43,19 +44,20 @@ pub struct Output { text: str; stack: i64; }
 /// the same text. It holds only functions that `_start` reaches: `_start` itself, the
 /// program's, the runtime's, and those of `raw.s`, each group in the order of its file.
 pub fn compile(i: Input) -> Result[Output, str] {
-    let main = match entry(i.program) {
+    let app = globals.with_initializers(i.program);
+    let main = match entry(app) {
         Option.Some(v) => v,
         Option.None => {
             let path = data.given(i.files, names.Role.Program, "").path;
             return Result.Err(e: f"{path}: this program has no `fn main()`");
         }
     };
-    let calls_of = graph.graph(graph.nodes(i.program), main);
+    let calls_of = graph.graph(graph.nodes(app), globals.roots(app, main));
     let mut wanted: list[bool] = [];
-    for n in 0..len(i.program.funcs) {
+    for n in 0..len(app.funcs) {
         wanted = push(wanted, graph.reaches(calls_of, n));
     }
-    match refused(i.program, wanted, main) {
+    match refused(app, wanted, main) {
         Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Program, r)); }
         Option.None => {}
     }
@@ -78,10 +80,10 @@ pub fn compile(i: Input) -> Result[Output, str] {
         return Result.Err(e: shown(i.files, names.Role.Runtime, unsafe[0]));
     }
 
-    let mut out = start(body.start(i.files));
+    let mut out = start(body.start(i.files), app);
     out.counted = graph.counts_calls(calls_of);
     out.blocks = graph.counts_blocks(calls_of);
-    out = functions(out, i.program, names.Role.Program, wanted, i.options);
+    out = functions(out, app, names.Role.Program, wanted, i.options);
     if out.problem != "" {
         return Result.Err(e: out.problem);
     }
@@ -107,19 +109,19 @@ pub fn compile(i: Input) -> Result[Output, str] {
     if deepest < 0 {
         return Result.Err(e: "runtime/raw.s: a call leads back to its own function");
     }
-    let frames = program_frames(i.program, out.frames);
+    let frames = program_frames(app, out.frames);
     let rest = out.frames["_start"] + 16 + deepest;
-    match refused_stack(i.program, calls_of, frames, rest) {
+    match refused_stack(app, calls_of, frames, rest) {
         Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Program, r)); }
         Option.None => {}
     }
     let text = ".intel_syntax noprefix\n.text\n" + out.text + unwinding(out.functions)
-        + "\n.section .rdata,\"dr\"\n" + data.tables(out.data) + "\n" + parts.rest;
+        + "\n.section .rdata,\"dr\"\n" + data.tables(out.data) + globals.places(app) + "\n" + parts.rest;
     Result.Ok(v: Output(text: text, stack: stack_need(calls_of, frames, rest)))
 }
 
 /// `_start` (section 12). It is the only function that isn't called.
-fn start(out0: body.Out) -> body.Out {
+fn start(out0: body.Out, program: m.Module) -> body.Out {
     let mut out = out0;
     out.calls["rt.start.begin"] = true;
     out.calls["rt.start.finish"] = true;
@@ -127,7 +129,7 @@ fn start(out0: body.Out) -> body.Out {
         out, "_start", 16,
         "  push rbp\n  mov rbp, rsp\n  sub rsp, 16\n  mov dword ptr [rbp - 4], 0\n"
             + "  mov qword ptr [rip + rt.raw.top], rbp\n  mov dword ptr [rip + rt.raw.calls], -1\n"
-            + "  call rt.start.begin\n  call fn.main\n  mov qword ptr [rsp], 0\n  call rt.start.finish\n  int3\n",
+            + "  call rt.start.begin\n" + globals.computed(program) + "  call fn.main\n  mov qword ptr [rsp], 0\n  call rt.start.finish\n  int3\n",
     )
 }
 
@@ -261,7 +263,7 @@ fn refused_runtime(runtime: m.Module, types: list[str], wanted: list[bool]) -> O
             every = push(every, graph.Call(to: n, depth: 0, op: 0));
         }
     }
-    let from = graph.graph(push(nodes, graph.Node(calls: every, deepest: 0)), len(nodes));
+    let from = graph.graph(push(nodes, graph.Node(calls: every, deepest: 0)), [len(nodes)]);
     for n in 0..len(nodes) {
         if wanted[n] {
             for c in nodes[n].calls {
@@ -282,9 +284,14 @@ let WINDOWS = 1048576;
 
 /// The most bytes of stack that a program can need. `frames` has the bytes of the frame of each
 /// of its functions, with the pushed `rbp` and the return address. `rest` is what `_start` and
-/// the runtime need.
+/// the runtime need. The roots run one after the other, so the largest need of one counts.
 fn stack_need(calls: graph.Graph, frames: list[i64], rest: i64) -> i64 {
-    frames[calls.first] + graph.stack(calls, frames) + rest + WINDOWS
+    let below = graph.stacks(calls, frames);
+    let mut most = 0;
+    for i in 0..len(below) {
+        most = graph.larger(most, frames[calls.roots[i]] + below[i]);
+    }
+    most + rest + WINDOWS
 }
 
 /// The first reason not to compile a program because of its stack.
@@ -293,15 +300,20 @@ pub fn refused_stack(program: m.Module, calls: graph.Graph, frames: list[i64], r
     if need <= RESERVED {
         return Option.None;
     }
-    let mut largest = calls.first;
+    let mut largest = calls.roots[0];
     for n in 0..len(frames) {
         if graph.reaches(calls, n) && frames[n] > frames[largest] {
             largest = n;
         }
     }
     let f = program.funcs[largest];
+    let what = if largest < globals.first(program) {
+        f"a call of `{f.name}` takes"
+    } else {
+        f"computing the global `{program.globals[largest - globals.first(program)].name}` takes"
+    };
     let why = f"this program could need {(need + 1048575) / 1048576} MiB of stack, and a native program has 64 MiB: "
-        + f"a call of `{f.name}` takes {frames[largest]} bytes";
+        + f"{what} {frames[largest]} bytes";
     Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why))
 }
 
@@ -357,7 +369,7 @@ fn runtime_stack(runtime: m.Module, parts: cut.Cut, frames: map[str, i64]) -> i6
         }
         nodes = push(nodes, graph.Node(calls: out, deepest: 0));
     }
-    let g = graph.graph(nodes, 0);
+    let g = graph.graph(nodes, [0]);
     for c in g.cycle {
         if c {
             return -1;

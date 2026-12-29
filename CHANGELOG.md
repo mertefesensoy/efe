@@ -5,6 +5,8 @@ What changed in each version of Efe. The text of a version is also the text of i
 ## Unreleased
 
 - `efe build` also covers `match` on whole numbers and `bool`, `for` loops over a range, and `print` of a range.
+- `efe build` also covers constants outside functions that are a whole number, a `bool`, a text or `()`. A whole number
+  no longer needs a type, so `print(4)` works.
 - `efe build` no longer refuses a program because it could have more than 5,000 blocks open at once. The program stops with the
   same error as under `efe run` if that happens.
 

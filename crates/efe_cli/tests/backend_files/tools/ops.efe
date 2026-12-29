@@ -19,7 +19,7 @@ fn main(args: list[str]) {
                 main = n;
             }
         }
-        let calls = graph.graph(graph.nodes(module), main);
+        let calls = graph.graph(graph.nodes(module), [main]);
         for n in 0..len(module.funcs) {
             if graph.reaches(calls, n) {
                 let f = module.funcs[n];

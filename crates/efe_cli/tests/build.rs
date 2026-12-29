@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 /// They change with the backend, the assembler, the `.exe` writer, the runtime and the
 /// example. Then take the numbers that the failed test shows, but only if the tests of
 /// that part pass.
-const PRIMES: (usize, u64) = (26_624, 0x0a70_8cc1_6775_91e9);
+const PRIMES: (usize, u64) = (26_624, 0x9f32_c131_966c_14ca);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -141,7 +141,7 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
     );
     folder.write(
         "parts/sum.efe",
-        "// Adds.\n\npub fn of(a: i64, b: i64) -> i64 {\n    print(\"ü\", 2 + 3);\n    a + b\n}\n",
+        "// Adds.\n\npub fn of(a: i64, b: i64) -> i64 {\n    print(\"ü\", len(\"abc\"));\n    a + b\n}\n",
     );
     let (status, said) = folder.build(&["app.efe", "--keep"]);
     let path = Path::new(".").join("parts").join("sum.efe");
@@ -149,12 +149,12 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
         "error: `efe build` can't compile this yet\n \
          --> {}:4:16\n  \
            |\n\
-         4 |     print(\"ü\", 2 + 3);\n  \
-           |                ^\n  \
+         4 |     print(\"ü\", len(\"abc\"));\n  \
+           |                ^^^^^^^^^^\n  \
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
-         whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops, `for` loops over a range and printing so far\n  \
-           = note: this number has no type yet. Write `2_i64`, or give the variable a type, as in `let x: i64 = 5`\n  \
-           = note: for a bug report: the native backend can't compile `const` on `{{integer}}` yet\n",
+         whole numbers of every type, `bool`, constants outside functions, functions, `if`, `match`, `while` loops, \
+         `for` loops over a range and printing so far\n  \
+           = note: for a bug report: the native backend can't compile `len` yet\n",
         path.display()
     );
     assert_eq!((status, said), (Some(1), want));
@@ -163,18 +163,9 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
     assert_eq!(folder.read("app.exe"), b"an older program");
 }
 
-/// The code that a note suggests, as in "Write `2_i64`".
-fn suggested(said: &str) -> &str {
-    let (_, rest) = said
-        .split_once("= note: this number has no type yet. Write `")
-        .unwrap_or_else(|| panic!("no suggestion: {said}"));
-    rest.split('`').next().expect("the code")
-}
-
-/// Somebody who has read one page of the guide can build its program by doing what the
-/// message says.
+/// Somebody who has read one page of the guide can build its program.
 #[test]
-fn the_first_program_of_the_guide_builds_after_the_change_that_the_note_suggests() {
+fn the_first_program_of_the_guide_builds() {
     let page = std::fs::read_to_string(root().join("docs/guide/first-program.md"))
         .expect("the guide")
         .replace("\r\n", "\n");
@@ -182,23 +173,6 @@ fn the_first_program_of_the_guide_builds_after_the_change_that_the_note_suggests
     let (source, _) = rest.split_once("```").expect("its end");
     let folder = Folder::new("first");
     folder.write("first.efe", source);
-    let (status, said) = folder.build(&["first.efe"]);
-    assert_eq!(status, Some(1), "{said}");
-    assert!(said.contains("as in `let x: i64 = 5`\n"), "{said}");
-
-    // The mark says which number to change.
-    let place = said
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("--> first.efe:"));
-    let (line, col) = place.and_then(|p| p.split_once(':')).expect("a place");
-    let (line, col): (usize, usize) = (line.parse().unwrap(), col.parse().unwrap());
-    let number = suggested(&said);
-    let (old, _) = number.split_once('_').expect("a type");
-    let mut lines: Vec<String> = source.lines().map(str::to_owned).collect();
-    let changed = &mut lines[line - 1];
-    assert!(changed[col - 1..].starts_with(old), "{said}");
-    changed.replace_range(col - 1..col - 1 + old.len(), number);
-    folder.write("first.efe", &(lines.join("\n") + "\n"));
     let (status, said) = folder.build(&["first.efe"]);
     assert_eq!(status, Some(0), "{said}");
     if cfg!(windows) {
@@ -211,17 +185,13 @@ fn the_first_program_of_the_guide_builds_after_the_change_that_the_note_suggests
     }
 }
 
-/// The suggestion goes by the type that the program needs, and the program builds with it.
+/// A number without a type gets the one that the program needs.
 #[test]
-fn a_number_for_an_i16_gets_that_type_and_builds() {
+fn a_number_for_an_i16_builds() {
     let folder = Folder::new("narrow");
     let source =
         "fn f(a: i16) -> i16 { a * 100 }\n\nfn main() {\n    let n = 5;\n    print(f(n));\n}\n";
     folder.write("app.efe", source);
-    let (status, said) = folder.build(&["app.efe"]);
-    assert_eq!(status, Some(1), "{said}");
-    assert_eq!(suggested(&said), "5_i16", "{said}");
-    folder.write("app.efe", &source.replace("n = 5;", "n = 5_i16;"));
     let (status, said) = folder.build(&["app.efe"]);
     assert_eq!(status, Some(0), "{said}");
     if cfg!(windows) {
@@ -233,30 +203,30 @@ fn a_number_for_an_i16_gets_that_type_and_builds() {
     }
 }
 
-/// A suggestion that doesn't help is worse than none.
+/// A number without a type is covered, so nothing asks for one, also if the program is refused.
 #[test]
-fn a_note_suggests_only_what_helps() {
+fn a_number_needs_no_type() {
     let folder = Folder::new("helps");
-    let said = |src: &str| {
+    for (src, place) in [
+        (
+            "fn main() {\n    print(2 + 3);\n    print([1.0, 2.0]);\n}\n",
+            "app.efe:3:12",
+        ),
+        (
+            "fn main() {\n    match 3 { 3 => { } _ => { } }\n    for x in [1_i64, 2] { print(x); }\n}\n",
+            "app.efe:3:14",
+        ),
+    ] {
         folder.write("app.efe", src);
         let (status, said) = folder.build(&["app.efe"]);
         assert_eq!(status, Some(1), "{said}");
-        said
-    };
-    // `5_i64` wouldn't fit the parameter.
-    let byte =
-        said("fn f(a: u8) -> u8 { a }\n\nfn main() {\n    let n = 5;\n    print(f(n));\n}\n");
-    assert_eq!(suggested(&byte), "5_u8", "{byte}");
-    // The tensor stays, whatever type the number gets.
-    let tensor = said("fn main() {\n    print(2);\n    print([1.0, 2.0]);\n}\n");
-    let note = "= note: this number has no type yet, and `efe build` needs one. That isn't enough here: other parts of the program aren't covered either\n";
-    assert!(tensor.contains(note), "{tensor}");
-    // `n` gets its type where the loop uses it, which is refused too. It goes away with the first one.
-    let weak = said("fn main() {\n    let n = 3;\n    for i in 0..n { print(i, n); }\n}\n");
-    assert_eq!(suggested(&weak), "3_i64", "{weak}");
-    // A type for the number wouldn't help the other loop.
-    let list = said("fn main() {\n    print(2);\n    for x in [1_i64, 2] { print(x); }\n}\n");
-    assert!(list.contains(note), "{list}");
+        assert!(said.contains(&format!("--> {place}\n")), "{said}");
+        assert!(!said.contains("has no type yet"), "{said}");
+    }
+    let weak = "fn f(a: u8) -> u8 { a }\n\nfn main() {\n    let n = 5;\n    for i in 0..n { print(f(n), i, n); }\n}\n";
+    folder.write("app.efe", weak);
+    let (status, said) = folder.build(&["app.efe"]);
+    assert_eq!(status, Some(0), "{said}");
 }
 
 /// `efe build` covers `for` over a range, but not every range. The note says why it stops there.

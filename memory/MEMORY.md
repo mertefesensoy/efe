@@ -17,17 +17,17 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** step 3 of the backend's increment 2, globals and weak integers (row 11 of the order in
-`docs/self-hosting/compiler.md`), in a pull request of its own (decision 366). Section 7 of
-`docs/implementations/2026-12-28-backend-match-for-blocks.md` says what it takes over from step 2. Step 4 and row 16, the
-interpreter's switch to the math functions, wait for the owner. All other technical work still waits (decision 362).
+**Next action:** the owner decides what comes next. In the order of `docs/self-hosting/compiler.md` that is step 4 of the
+backend's increment 2, `f32` and `f64` (row 12), and beside it row 16, the interpreter's switch to the math functions. Neither may
+start without the owner (decision 366), and all other technical work still waits (decision 362). Step 3's record,
+`docs/implementations/2026-12-29-backend-globals-weak-integers.md`, says what is still refused.
 Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of its order in
 `docs/self-hosting/compiler.md` is the website, for which the owner brings the design. A problem that makes a downloaded
 file fail, print something wrong or endanger a user is still fixed. The next release follows `release/README.md`.
-**The independent toolchain:** rows 1 to 10 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
+**The independent toolchain:** rows 1 to 11 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
 executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's 22 SSE
-instructions, steps 1 and 2 of increment 2 (whole numbers; `match`, `for` and the block counter), and the math functions
-in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 5 of the 37 programs of the READMEs'
+instructions, steps 1 to 3 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
+a type), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each row is a draft PR of its own into `main` (decision 321). The next free decision
 number is 368. 344 to 346 are reserved for the toolchain's next PRs.
 

@@ -216,9 +216,9 @@ Some things have no op that would show them, and are refused as well:
 - **a type that isn't covered yet** in the signature or a variable of a reached function, as in
   `fn main(args: list[str]) { print("ran"); }`, and a function with type parameters or sizes of its
   own;
-- **any global, in increment 1.** The seed computes all of them before `main`, also one that nothing
-  uses: one that prints does so, and one that overflows ends the program (run). So a global is
-  always reached.
+- **a global of a type that isn't covered yet.** Step 3 of increment 2 covers whole numbers, `bool`, `str`, `()`
+  and `{integer}`. The seed computes all globals before `main`, also one that nothing uses: one that prints does so,
+  and one that overflows ends the program (run). So a global is always reached, and so is all that its initializer calls.
 
 The texts of these refusals, and of the others:
 
@@ -226,7 +226,7 @@ The texts of these refusals, and of the others:
 |---|---|
 | An op that is covered, but not for this type | ``main.efe:3:5: the native backend can't compile `eq` on `str` yet`` |
 | A type in a signature or a variable, at the function's place | ``main.efe:1:1: the native backend can't compile `list[str]` yet`` |
-| A global, at its place | `main.efe:2:1: the native backend can't compile a global yet` |
+| A global of a type that isn't covered, at its place | ``main.efe:2:1: the native backend can't compile `f32` yet`` |
 | A range that needs an object ([section 7](#where-a-range-is)), where it is made | ``main.efe:3:5: the native backend can't compile a `range` that needs an object yet`` |
 | Too much stack (section 8) | ``main.efe:3:1: this program could need 70 MiB of stack, and a native program has 64 MiB: a call of `f` takes 72000 bytes`` |
 | No `main` | ``main.efe: this program has no `fn main()` `` |
@@ -3052,8 +3052,9 @@ the largest frame that the backend accepts.
 
 **Six steps, each a pull request of its own** (decision 351), in this order. The SSE instructions that step 4
 needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are done. So are step 1
-([record](../implementations/2026-12-26-backend-whole-numbers.md)) and step 2
-([record](../implementations/2026-12-28-backend-match-for-blocks.md)).
+([record](../implementations/2026-12-26-backend-whole-numbers.md)), step 2
+([record](../implementations/2026-12-28-backend-match-for-blocks.md)) and step 3
+([record](../implementations/2026-12-29-backend-globals-weak-integers.md)).
 
 | Step | What | Needs | Tests |
 |---|---|---|---|
@@ -3067,7 +3068,7 @@ needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are don
 Each step also has goldens of its new forms, the scan and the third net of section 6 on all its texts,
 planted faults, and the whole suite.
 
-**What generated code calls,** beside the functions of increment 1. Steps 1 and 2 have settled their names, and those
+**What generated code calls,** beside the functions of increment 1. Steps 1 to 3 have settled their names, and those
 of the later steps are a proposal that a step may change. The texts are the seed's, and may not differ (each run).
 `rt.fail.small` is too narrow for the new types: `x * x` for a `u32` of 4294967295 is
 18446744065119617025, which no `i64` holds, and `(-7)` as an `i8`, `** 30`, has more than 64 bits. So a
@@ -3092,6 +3093,16 @@ product of two `u32` has `small_u64`, and `**` is a function of the runtime that
 - A range has no home in the frame of its own. The backend reads its two bounds where they are, since a value never changes.
 - A range that needs an object is refused where it is made. A `print` of a range is covered, also of one without a bound.
 - The check for one more block of a `for` stands once, before the first step, behind the three checks of its range.
+
+**What step 3 settled:**
+
+- An initializer is a function of the program, and a root of the call graph beside `main`. Each limit is computed for each root by itself.
+- The payload of a weak number is in `rax` and its code in `rdx`. In memory the code has the lower address.
+- An op on weak numbers computes in two words in the generated code. Only `**` is a function of the runtime, `rt.power.weak(a_code, a, b_code, b)`.
+- `rt.fail.weak(op, high, low)` reports every overflow but that of `*` past 2^127 - 1, which is `rt.fail.weak_product`. The other new reports are
+  `weak_zero`, `weak_shift`, `weak_power`, `weak_negative_power`, `weak_first` and `weak_last`, all in `rt.fail`.
+- An untyped constant that is less than -2^63 or more than 2^64 - 1 is refused with its place. Only IR written by hand has one.
+- The mark of `/` is computed, but no program can show it before step 4, since only a float looks at it.
 
 **The hint of an overflow** depends on the type T and the exact number N. These rules replace the table
 of increment 1, and agree with it for its types:
