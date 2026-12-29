@@ -9,6 +9,7 @@ What changed in each version of Efe. The text of a version is also the text of i
   no longer needs a type, so `print(4)` works.
 - `efe build` no longer refuses a program because it could have more than 5,000 blocks open at once. The program stops with the
   same error as under `efe run` if that happens.
+- `efe build` says that decimal numbers aren't covered yet if that is why it refuses a program, as for `let F = 1.5;`.
 
 ## 0.1.0
 

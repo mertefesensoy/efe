@@ -172,7 +172,8 @@ fn main_of(app: m.Module) -> i64 {
 }
 
 /// Whether every refused place goes away if each number gets a type. `adapt` gives a
-/// number its type where it is used.
+/// number its type where it is used. No program gets that hint any more, but step 4 of increment 2
+/// needs it for numbers like `1.5` (`docs/implementations/2026-12-29-decimal-numbers-message.md`).
 fn simple(all: list[facts.Refusal]) -> bool {
     for r in all {
         let known = ends(r.why, "on `{integer}` yet") || ends(r.why, "compile `adapt` yet");

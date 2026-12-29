@@ -31,8 +31,13 @@ use crate::{
 /// How the backend starts the message for a part of the language that it doesn't cover.
 const NOT_COVERED: &str = "the native backend can't compile ";
 
-/// How it ends for a whole number whose type nothing says.
+/// How it ends for a whole number whose type nothing says. No program gets this any more. The note for
+/// it stays because step 4 of increment 2 needs one for numbers like `1.5`. What has to change for that
+/// is in section 5 of `docs/implementations/2026-12-29-decimal-numbers-message.md`.
 const ON_UNTYPED: &str = " on `{integer}` yet";
+
+/// The types of decimal numbers, the first one for a number that has no type.
+const DECIMAL: [&str; 7] = ["{float}", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2"];
 
 /// How its text ends for a range that is used in a way that isn't covered, at the range or at what
 /// gives it.
@@ -388,6 +393,12 @@ fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Optio
             clean(module, text)
         }));
     }
+    if library.is_empty() && covered && is_decimal(why) {
+        note(
+            "decimal numbers aren't covered yet: `f32`, `f64` and the other float types, and numbers \
+             without a type such as `1.5`",
+        );
+    }
     if library.is_empty() && covered && ON_RANGE.iter().any(|end| why.ends_with(end)) {
         note(
             "a range is used here in a way that isn't covered, for example in a variable that can \
@@ -397,6 +408,14 @@ fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Optio
     }
     note(&format!("for a bug report: {why}"));
     Some(report)
+}
+
+/// Whether the backend's reason `why` ends with the type of a decimal number, as in
+/// ``can't compile `const` on `f32` yet``. A `list[f32]` isn't one.
+fn is_decimal(why: &str) -> bool {
+    DECIMAL
+        .iter()
+        .any(|ty| why.ends_with(&format!("`{ty}` yet")))
 }
 
 /// The note for a number without a type at `mark`. It suggests a type only if that helps: the
