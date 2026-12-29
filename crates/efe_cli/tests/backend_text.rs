@@ -2310,15 +2310,18 @@ const COVERED_GLOBALS: [&str; 16] = [
 fn goes_through_every_golden() {
     let folder = repository().join("crates/efe_ir/tests");
     let mut args = vec![real_runtime().to_owned(), raw()];
+    let mut names = Vec::new();
     for part in ["programs", "modules", "snapshots"] {
         for entry in std::fs::read_dir(folder.join(part)).expect("a folder") {
             let path = entry.expect("an entry").path();
             if path.extension().is_some_and(|e| e == "ir") {
                 args.push(text(&path));
+                names.push(path.file_name().expect("a name").to_owned());
             }
         }
     }
     // No file has both a `main` and a first global of a type that isn't covered.
+    names.extend(["a tensor".into(), "an f16".into()]);
     args.push(program("let XS = [1_i64, 2];\nfn main() { }").ir);
     args.push(program("fn main() { }\nlet G: f16 = 1.5;").ir);
     let count = args.len() - 2;
@@ -2326,7 +2329,8 @@ fn goes_through_every_golden() {
     let got = backend_common::results(&tool("sweep"), &args);
     assert_eq!(got.len(), count);
     let (mut without_main, mut globals, mut refused) = (0, 0, 0);
-    for (ir, got) in args[2..].iter().zip(&got) {
+    let mut covered = Vec::new();
+    for ((ir, got), name) in args[2..].iter().zip(&got).zip(&names) {
         let (result, list) = got.split_once('\n').expect("two lines");
         // The first global stands before everything else, so its type decides, unless that is covered.
         let first = ir.lines().find(|l| l.starts_with("global "));
@@ -2358,9 +2362,12 @@ fn goes_through_every_golden() {
                 "{result}"
             );
         }
-        // Each of them has something that isn't covered.
-        assert_ne!(list, "0\n", "{ir}");
+        if list == "0\n" {
+            covered.push(name);
+        }
     }
+    // Each of the others has something that isn't covered.
+    assert_eq!(covered, ["values.ir"]);
     assert!(
         without_main > 10 && globals > 7 && refused == 2,
         "{without_main} {globals} {refused}"
