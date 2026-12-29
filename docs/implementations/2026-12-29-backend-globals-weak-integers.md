@@ -102,6 +102,8 @@ Comes with the ops.
   second kind of loop is needed. The variable itself always has a type.
 - **backend-61. The code of `build.rs`'s note "this number has no type yet" stays,** though no program gets it any more: `facts.efe` covers `{integer}` wherever
   the checker leaves one. To remove it is a change of its own (see section 6).
+- **backend-62. An untyped constant below -2^63 or above 2^64 - 1 is refused where it stands,** also where a conversion would give the error of the run.
+  Only IR that somebody wrote has one. The digits are compared as text, so the check itself can't overflow.
 - **backend-54. A `global.get` of a typed global as another type is refused.** The checker makes none, but the reader of the IR lets it through.
 
 ## 6. Verification
@@ -122,7 +124,7 @@ Each part gets its tests with it: native programs against `efe run`, goldens, re
 
 ## 7. What is done, and what comes next
 
-Parts 1 to 5. Next is part 6, the range of untyped constants, which only IR written by hand can break.
+Parts 1 to 6. Next is part 7: what `efe build` says, and the documents.
 
 ## 8. Related Docs
 

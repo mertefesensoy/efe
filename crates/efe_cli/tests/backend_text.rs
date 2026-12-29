@@ -1345,6 +1345,40 @@ fn refuses_globals() {
     );
 }
 
+/// A constant without a type at both ends of what two words hold, and one number beyond. The checker
+/// refuses that one, but somebody may write such IR.
+#[test]
+fn refuses_too_wide_numbers() {
+    let src = "let G = 7;\nfn main() {\n    print(1 << 5, 5);\n    let r = 5..9; print(r, u8(5), G);\n}\n";
+    let with = |old: &str, digits: &str| {
+        let mut other = program(src);
+        assert!(other.ir.contains(old), "{old}: {}", other.ir);
+        other.ir = other.ir.replacen(old, &old.replace(['5', '7'], digits), 1);
+        compile(&[other]).remove(0)
+    };
+    for old in ["const 5 : {integer}", "const 7 : {integer}"] {
+        for fine in ["-9223372036854775808", "18446744073709551615", "0"] {
+            let got = with(old, fine);
+            assert!(!got.starts_with("error"), "{fine}: {got}");
+            assert_eq!(assemble(&got, None), "", "{fine}");
+        }
+        let place = if old.contains('7') { "1:9" } else { "3:16" };
+        for digits in [
+            "-9223372036854775809",
+            "18446744073709551616",
+            "-18446744073709551616",
+            "340282366920938463463374607431768211456",
+        ] {
+            assert_eq!(
+                with(old, digits),
+                format!(
+                    "error: main.efe:{place}: the native backend can't compile a number that neither `i64` nor `u64` holds yet"
+                ),
+            );
+        }
+    }
+}
+
 /// Only an initializer gives back a number without a type, and nothing takes the type of a number
 /// away. The checker makes no such IR, but somebody may write it.
 #[test]

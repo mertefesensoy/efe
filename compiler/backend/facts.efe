@@ -5,6 +5,7 @@ import backend.globals;
 import backend.names;
 import ir.module as m;
 import ir.print as printer;
+import ir.token;
 import ir.words;
 
 /// Why a program isn't compiled, and the place in the source that shows it.
@@ -238,6 +239,10 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 let name = op_name(op.kind);
                 let on = works_on(op, f.body);
                 let before = len(out);
+                if is_too_wide(op, types) {
+                    // The checker refuses such a number, but the reader of the IR lets it through.
+                    out = push(out, cannot(f.label, op.loc, "a number that neither `i64` nor `u64` holds"));
+                }
                 if name == "range" && !is_one(op, ranges) {
                     out = push(out, cannot(f.label, op.loc, "a `range` that needs an object"));
                 }
@@ -294,6 +299,27 @@ fn source_type(op: m.Op, b: m.Body, module: m.Module, types: list[str]) -> str {
         m.Kind.Adapt(a) => types[b.values[a.n].n],
         m.Kind.Convert(a) => if types[op.ty.n] == UNTYPED { types[b.values[a.n].n] } else { "" },
         _ => "",
+    }
+}
+
+/// True for a constant without a type below -2^63 or above 2^64 - 1. Its payload is one word, so it would be
+/// another number. The digits are compared, since no number of Efe could hold them.
+fn is_too_wide(op: m.Op, types: list[str]) -> bool {
+    match op.kind {
+        m.Kind.Const(value) => match value {
+            m.Const.Int(digits) => {
+                if types[op.ty.n] != UNTYPED {
+                    return false;
+                }
+                if digits[0] == 45 {
+                    token.compare(digits[1..], "9223372036854775808") > 0
+                } else {
+                    token.compare(digits, "18446744073709551615") > 0
+                }
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 
