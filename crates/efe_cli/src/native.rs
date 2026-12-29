@@ -34,10 +34,14 @@ const NOT_COVERED: &str = "the native backend can't compile ";
 /// How it ends for a whole number whose type nothing says.
 const ON_UNTYPED: &str = " on `{integer}` yet";
 
+/// How its text ends for a range that is used in a way that isn't covered, at the range or at what
+/// gives it.
+const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` yet"];
+
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
-const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `while` loops \
-                       and printing";
+const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `match`, \
+                       `while` loops, `for` loops over a range and printing";
 
 /// The types that a number without one can get, in the order in which a note tries them. The
 /// widest come first, because a program that needs none of them does best with `i64`.
@@ -382,8 +386,13 @@ fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Optio
         note(&untyped_number(&file.text, start..end, simple, |text| {
             clean(module, text)
         }));
-    } else if simple && in_for(&file.text[..start]) {
-        note("`for` loops aren't covered yet, but `while` loops are");
+    }
+    if library.is_empty() && covered && ON_RANGE.iter().any(|end| why.ends_with(end)) {
+        note(
+            "a range is used here in a way that isn't covered, for example in a variable that can \
+             change (`let mut`). A `for` loop or a `print` can take one directly, or from a `let` \
+             without `mut`",
+        );
     }
     note(&format!("for a bug report: {why}"));
     Some(report)
@@ -428,16 +437,6 @@ fn is_number(text: &str) -> bool {
         && digits
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-/// Whether the text ends in `for … in`, so that a loop goes over what follows.
-fn in_for(before: &str) -> bool {
-    let line = before.rsplit('\n').next().unwrap_or("").trim();
-    let Some(head) = line.strip_suffix(" in") else {
-        return false;
-    };
-    let mut words = head.split_whitespace().rev();
-    words.next().is_some() && words.next() == Some("for")
 }
 
 /// Whether a declaration of a function starts here. The backend gives this place for the
@@ -496,8 +495,8 @@ mod tests {
             }
         }
         let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
-                   local.set call print if while condition yield return unreachable pow bitand \
-                   bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
+                   local.set call print if while condition yield return unreachable match range \
+                   for pow bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
                    from_bits";
         assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");
@@ -551,19 +550,6 @@ mod tests {
             let clean = |text: &str| still_checks("app.efe", None, "", text);
             let note = untyped_number(&src, start..start + 1, true, clean);
             assert!(note.contains(&format!("Write `5_{ty}`")), "{ty}: {note}");
-        }
-    }
-
-    #[test]
-    fn only_a_range_that_a_loop_goes_over_is_in_a_for() {
-        for (before, is) in [
-            ("fn main() {\n    for i in ", true),
-            ("for i in", true),
-            ("    let r = ", false),
-            ("for i in 0..2 { f(", false),
-            ("// what is in ", false),
-        ] {
-            assert_eq!(in_for(before), is, "{before:?}");
         }
     }
 

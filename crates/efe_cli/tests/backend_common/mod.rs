@@ -7,6 +7,8 @@
 #![allow(dead_code)] // Each test file uses a part of this.
 
 pub mod blocks;
+pub mod flow;
+pub mod nested;
 pub mod planted;
 pub mod random;
 pub mod scan;

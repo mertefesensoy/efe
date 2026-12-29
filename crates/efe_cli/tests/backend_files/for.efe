@@ -1,0 +1,24 @@
+// One function for each form of the code for `for`, for the golden.
+// `backend_common/flow.rs` runs bounds of every type.
+
+fn plain(a: i8, b: i8) { for i in a..b { print(i); } }
+fn unsigned(b: u64) { for i in ..b { print(i); } }
+fn wider(a: u8, b: i32) { let r = a..b; for i in r { print(i); } }
+fn large(b: u64) { for i in 9223372036854775808..b { print(i); } }
+fn first(a: u64, b: i64) { let r = a..b; for i in r { print(i); } }
+fn last(a: i8, b: u64) { let r = a..b; for i in r { print(i); } }
+fn both(a: u64, b: u64) { let r = a..b; for i in r { print(i); } }
+fn open(a: i64) { for i in a.. { print(i); } print("never"); }
+fn shown(a: i64, b: u8) { print(a..b, .., end: ..b, start: -3..); }
+
+fn main() {
+    plain(1, 3);
+    unsigned(2);
+    wider(1, 3);
+    large(9223372036854775810);
+    first(1, 3);
+    last(1, 3);
+    both(1, 3);
+    shown(1, 3);
+    open(1);
+}

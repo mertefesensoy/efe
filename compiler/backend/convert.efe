@@ -72,8 +72,19 @@ fn is_known(e: m.Elem) -> bool {
     e == m.Elem.Bool || number.width(e) > 0
 }
 
+/// The check that the number in `rax`, of the type `from`, is one that a loop's variable of the type
+/// `to` can hold. `which` is `first` or `last`, for the report.
+pub fn bound(from: m.Elem, to: m.Elem, which: str, label: i64) -> number.Code {
+    let code = convert(from, to, label);
+    if code.missing || len(code.fails) == 0 {
+        return code;
+    }
+    let sign = if number.is_signed(from) { "i64" } else { "u64" };
+    number.one(code.text, f"rt.fail.range_{which}_{sign}", code.fails[0].args)
+}
+
 /// True if the whole type `to` has every number of another one, `from`.
-fn holds(to: m.Elem, from: m.Elem) -> bool {
+pub fn holds(to: m.Elem, from: m.Elem) -> bool {
     if number.is_signed(from) {
         number.is_signed(to) && number.width(to) > number.width(from)
     } else {

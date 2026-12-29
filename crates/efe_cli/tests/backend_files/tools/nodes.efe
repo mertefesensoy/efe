@@ -8,7 +8,7 @@ fn main(args: list[str]) {
     let module = parse.parse(args[0]).module;
     for f in module.funcs {
         let n = graph.node(f.body);
-        let mut line = f"{f.name}: {n.deepest} at line {f.body.ops[n.at].loc.line}";
+        let mut line = f"{f.name}: {n.deepest}";
         for c in n.calls {
             line = line + f", {module.funcs[c.to].name} {c.depth}";
         }

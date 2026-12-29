@@ -461,24 +461,44 @@ fn each_translation_follows_the_readme() {
     );
 }
 
-/// What each README says about the programs that `efe build` can build.
-fn counted(built: usize, total: usize) -> [(&'static str, String); 4] {
+/// How many programs 0.1.0 can build, and of how many. A released version doesn't change, so these
+/// numbers stay until the next release. Then the READMEs have one number again
+/// (`release/README.md`).
+const RELEASED: (usize, usize) = (3, 37);
+
+/// What each README says about the programs that `efe build` can build: first 0.1.0, which people
+/// download, and then `main`.
+fn counted(built: usize) -> [(&'static str, String); 4] {
+    let (released, total) = RELEASED;
     [
         (
             "README.md",
-            format!("it can build {built} of the {total} programs in this README"),
+            format!(
+                "Version 0.1.0 can build {released} of the {total} programs in this README, the guide \
+                 and the examples. The version on `main` can build {built}."
+            ),
         ),
         (
             "README.tr.md",
-            format!("{total} programdan {built} tanesini derleyebiliyor"),
+            format!(
+                "0.1.0 sürümü, bu README'de, rehberde ve örneklerde bulunan {total} programdan \
+                 {released} tanesini derleyebiliyor. `main` dalındaki sürüm ise {built} tanesini \
+                 derleyebiliyor."
+            ),
         ),
         (
             "README.zh-CN.md",
-            format!("{total} 个程序中，它能编译 {built} 个"),
+            format!(
+                "在本 README、指南和示例的 {total} 个程序中，0.1.0 版能编译 {released} 个，\
+                 `main` 分支上的版本能编译 {built} 个，"
+            ),
         ),
         (
             "README.zh-TW.md",
-            format!("{total} 個程式中，它能編譯 {built} 個"),
+            format!(
+                "在這份 README、指南和範例的 {total} 個程式中，0.1.0 版能編譯 {released} 個，\
+                 `main` 分支上的版本能編譯 {built} 個，"
+            ),
         ),
     ]
 }
@@ -543,7 +563,11 @@ fn the_readmes_say_how_many_programs_can_be_built() {
         done.flat_map(|r| r.join().expect("a worker")).collect()
     });
     let (built, total) = (results.iter().filter(|b| **b).count(), results.len());
-    for (page, says) in counted(built, total) {
+    assert_eq!(
+        total, RELEASED.1,
+        "the READMEs give one total for 0.1.0 and `main`: they have to say both now"
+    );
+    for (page, says) in counted(built) {
         // A sentence may go over the end of a line.
         let page_text = text(&root().join(page));
         let words = page_text.split_whitespace().collect::<Vec<_>>().join(" ");

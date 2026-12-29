@@ -1,9 +1,8 @@
 // Who calls whom, and what that can need at most (`backend.md`, sections 8 and 9).
 //
 // The interpreter stops at 1,000 open calls and at 5,000 open blocks. A native program
-// counts its calls, unless no chain of them is that long. It can't count blocks yet, so one
-// that could open too many is refused. Its stack has a fixed size, so one that could need
-// more is refused too.
+// counts its calls, unless no chain of them is that long, and its blocks, unless they can't get to
+// that many. Its stack has a fixed size, so one that could need more is refused.
 //
 // Functions that can call each other, or themselves, form a **cycle**. How often a cycle goes
 // round isn't known, but the limit of calls holds for it. A function that is on no cycle is
@@ -19,33 +18,52 @@ pub let BLOCKS = 5000;
 /// A call of the function `to`, `depth` blocks deep. It is the op `op`.
 pub struct Call { to: i64; depth: i64; op: i64; }
 
-/// A function: its calls, and how deep its deepest block is. `at` is an op in that block.
-pub struct Node { calls: list[Call]; deepest: i64; at: i64; }
+/// A function: its calls, and how deep its deepest block is.
+pub struct Node { calls: list[Call]; deepest: i64; }
 
-/// A region has a higher number than the one around it, so its depth is known in time.
-pub fn node(b: m.Body) -> Node {
-    let mut depth: list[i64] = [];
+/// How many blocks of the function are open in each region of `b`, with the region itself. The
+/// code that counts blocks goes by this too, so it can't disagree with the bounds below. A region
+/// has a higher number than the one around it, so its depth is known in time.
+pub fn depths(b: m.Body) -> list[i64] {
+    let mut out: list[i64] = [];
     for r in b.regions {
-        depth = push(depth, 0);
+        out = push(out, 0);
     }
-    let mut out = Node(calls: [], deepest: 0, at: 0);
+    for r in 0..len(b.regions) {
+        let inner = out[r] + 1;
+        for id in b.regions[r].ops {
+            match b.ops[id.n].kind {
+                m.Kind.If(then, other, ..) => {
+                    out[then.n] = inner;
+                    out[other.n] = inner;
+                }
+                m.Kind.Match(arms, ..) => {
+                    for a in arms {
+                        out[a.body.n] = inner;
+                    }
+                }
+                m.Kind.For(body, ..) => { out[body.n] = inner; }
+                m.Kind.While(cond, body) => {
+                    out[cond.n] = inner;
+                    out[body.n] = inner;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The calls of a function, and its deepest block.
+pub fn node(b: m.Body) -> Node {
+    let depth = depths(b);
+    let mut out = Node(calls: [], deepest: 0);
     for r in 0..len(b.regions) {
         let here = depth[r];
         for id in b.regions[r].ops {
-            if here > out.deepest {
-                out.deepest = here;
-                out.at = id.n;
-            }
+            out.deepest = larger(out.deepest, here);
             match b.ops[id.n].kind {
                 m.Kind.Call(func, ..) => { out.calls = push(out.calls, Call(to: func.n, depth: here, op: id.n)); }
-                m.Kind.If(then, other, ..) => {
-                    depth[then.n] = here + 1;
-                    depth[other.n] = here + 1;
-                }
-                m.Kind.While(cond, body) => {
-                    depth[cond.n] = here + 1;
-                    depth[body.n] = here + 1;
-                }
                 _ => {}
             }
         }
@@ -244,55 +262,9 @@ pub fn blocks(g: Graph) -> i64 {
     smaller(CALLS * staying + path, CALLS * call + block)
 }
 
-/// An op of a function.
-pub struct Place { func: i64; op: i64; }
-
-/// Nothing, or which op to show because there can be too many blocks: the deepest call that
-/// stays on its cycle, if one is in a block, and otherwise the deepest block at the end of the
-/// heaviest path.
-pub fn too_many_blocks(g: Graph) -> Option[Place] {
-    if blocks(g) <= BLOCKS {
-        return Option.None;
-    }
-    let mut out = Place(func: g.first, op: 0);
-    let mut depth = 0;
-    for f in 0..len(g.nodes) {
-        if reaches(g, f) {
-            for c in g.nodes[f].calls {
-                if stays(g, f, c.to) && c.depth > depth {
-                    depth = c.depth;
-                    out = Place(func: f, op: c.op);
-                }
-            }
-        }
-    }
-    if depth > 0 {
-        return Option.Some(v: out);
-    }
-    let mut deepest: list[i64] = [];
-    for n in g.nodes {
-        deepest = push(deepest, n.deepest);
-    }
-    let from = heaviest(g, same(g, 0), deepest, true);
-    let mut at = g.group[g.first];
-    while true {
-        // The path stops in this group, or goes on to the next one.
-        let mut next = at;
-        for f in 0..len(g.nodes) {
-            if g.group[f] == at {
-                if g.nodes[f].deepest == from[at] {
-                    return Option.Some(v: Place(func: f, op: g.nodes[f].at));
-                }
-                for c in g.nodes[f].calls {
-                    if !stays(g, f, c.to) && c.depth + from[g.group[c.to]] == from[at] {
-                        next = g.group[c.to];
-                    }
-                }
-            }
-        }
-        at = next;
-    }
-    Option.None
+/// Whether the program has to count its blocks.
+pub fn counts_blocks(g: Graph) -> bool {
+    blocks(g) > BLOCKS
 }
 
 // ----- The stack -----

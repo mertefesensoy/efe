@@ -123,6 +123,28 @@ fn the_text_of_whole_numbers() {
     assert_eq!(assemble(&got, None), "");
 }
 
+/// `match` with each kind of pattern: bounds with a sign and without one, constants that an
+/// instruction can't hold, and arms that give a value, do something, or leave.
+#[test]
+fn the_text_of_match() {
+    let got = compile(&[program(&text(&file("match.efe")))]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("match.s", &part);
+    assert_eq!(assemble(&got, None), "");
+}
+
+/// `for` with each kind of bounds: those that need no check, with a sign and without one, and those
+/// that are checked. Also a range without an end, and one that only a `print` reads.
+#[test]
+fn the_text_of_for() {
+    let got = compile(&[program(&text(&file("for.efe")))]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("for.s", &part);
+    assert_eq!(assemble(&got, None), "");
+}
+
 /// Every way through a function, and values that aren't numbers.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
@@ -1146,7 +1168,23 @@ fn refused_in_main(cases: &[(&str, &str)]) {
 fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
-        ("match f() { _ => { } }", &format!("13: {NOT} `match`")),
+        // The place is the number's, since nothing gives it a type.
+        (
+            "match 3 { 3 => { } _ => { } }",
+            &format!("19: {NOT} `const` on `{{integer}}`"),
+        ),
+        (
+            "match \"a\" { \"a\" => { } _ => { } }",
+            &format!("13: {NOT} `match` on `str`"),
+        ),
+        (
+            "let r = match f() { 1 => 0..2, _ => 1..2 };",
+            &format!("21: {NOT} `match` on `range`"),
+        ),
+        (
+            "let x = match f() { 1 => 0.5_f32, _ => 1.5_f32 };",
+            &format!("21: {NOT} `match` on `f32`"),
+        ),
         ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
         ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
         // A bare number has no type of its own yet.
@@ -1157,7 +1195,22 @@ fn refuses_ops_that_are_not_covered() {
         ),
         ("print(1.5_f64);", &format!("19: {NOT} `const` on `f64`")),
         ("print(f64(f()));", &format!("19: {NOT} `convert` on `f64`")),
-        ("for i in 0..f() { }", &format!("22: {NOT} `range`")),
+        // A range that needs an object: in a variable that can change, given by an arm, or taken by
+        // another function. The place is that of the range, or of what gives it.
+        (
+            "let mut r = 0..f(); r = 1..2; for i in r { }",
+            &format!("25: {NOT} a `range` that needs an object"),
+        ),
+        (
+            "let r = if true { 0..f() } else { 0..1 }; for i in r { }",
+            &format!("21: {NOT} `if` on `range`"),
+        ),
+        // The range of a slice needs none. The slice itself isn't covered.
+        (
+            "let s = \"hello\"; print(s[1..3]);",
+            &format!("36: {NOT} `index`"),
+        ),
+        ("for i in [1, 2] { }", &format!("22: {NOT} `list.new`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
     ]);
 }
@@ -1308,43 +1361,34 @@ fn refuses_what_is_no_main() {
     ]);
 }
 
-/// Nothing counts calls yet, so none of these may run.
-/// The programs of the table "Blocks and stack" that are about blocks. `backend_run.rs` runs
-/// them.
+/// Only a program that could open more than 5,000 blocks counts them: those of the table "Blocks and
+/// stack" that are about blocks. `backend_run.rs` runs them.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
-fn refuses_too_many_blocks() {
-    refuses_blocks(false);
+fn counts_blocks_where_needed() {
+    counts_blocks(false);
 }
 
 /// The large ones:
-/// `cargo test --release -p efe_cli --test backend_text -- --ignored refuses_more_blocks`
+/// `cargo test --release -p efe_cli --test backend_text -- --ignored counts_more_blocks`
 #[test]
 #[ignore = "takes minutes in a debug build"]
-fn refuses_more_blocks() {
-    refuses_blocks(true);
+fn counts_more_blocks() {
+    counts_blocks(true);
 }
 
-fn refuses_blocks(large: bool) {
+fn counts_blocks(large: bool) {
     let mut cases = backend_common::blocks::cases();
     cases.retain(|c| c.is_large() == large);
     // It takes long to compile, and `backend_run.rs` does it.
     cases.retain(|c| large || !c.name.ends_with(", 5000"));
     let programs: Vec<Program> = cases.iter().map(|c| program(&c.src)).collect();
     for (case, got) in cases.iter().zip(compile(&programs)) {
-        let Some(at) = case.refused else {
-            assert!(!got.starts_with("error"), "{}: {got}", case.name);
-            continue;
-        };
-        let before = &case.src[..case.src.rfind(at).expect("the place")];
-        let line = before.matches('\n').count() + 1;
-        let col = before.len() - before.rfind('\n').map_or(0, |n| n + 1) + 1;
+        assert!(!got.starts_with("error"), "{}: {got}", case.name);
+        let code = program_part(&got);
         assert_eq!(
-            got,
-            format!(
-                "error: main.efe:{line}:{col}: this program could open more than 5000 blocks, \
-                 and the native backend can't count them yet"
-            ),
+            code.contains("rt.raw.blocks"),
+            case.counted,
             "{}",
             case.name
         );
@@ -1508,20 +1552,22 @@ fn reads_calls_and_blocks() {
     let src = "fn a() -> i64 { 1 }\n\
         fn b() { a(); if a() == 1 { a(); if a() == 2 { } else { a(); if a() == 3 {\n a(); } } } b(); }\n\
         fn c() { while a() == 1 { a(); } }\n\
+        fn d() { match a() { 1 => { a(); } _ => { for i in a()..5 { b(); } b(); } } }\n\
         fn main() { }\n";
     let ir = program(src).ir;
     let got = on_stack(|| run(&tool("nodes"), &[ir]));
     assert_eq!(
         got,
-        "a: 0 at line 1\n\
-         b: 3 at line 3, a 0, a 0, b 0, a 1, a 1, a 2, a 2, a 3\n\
-         c: 1 at line 4, a 1, a 1\n\
-         main: 0 at line 5\n"
+        "a: 0\n\
+         b: 3, a 0, a 0, b 0, a 1, a 1, a 2, a 2, a 3\n\
+         c: 1, a 1, a 1\n\
+         d: 2, a 0, a 1, a 1, b 1, b 2\n\
+         main: 0\n"
     );
 }
 
-/// For each graph whether calls are counted, the bounds for blocks and stack, and the place to
-/// show. The graphs are written as in `tools/walk.efe`.
+/// For each graph whether calls are counted, the bounds for blocks and stack, and whether blocks are
+/// counted. The graphs are written as in `tools/walk.efe`.
 fn walk(graphs: &[String]) -> Vec<String> {
     let out = on_stack(|| run(&tool("walk"), graphs));
     out.lines().map(str::to_owned).collect()
@@ -1541,76 +1587,76 @@ fn bounds_of_graphs() {
     let behind = |deepest| format!("{};0/16", chain(24, 200, &format!("{deepest}/16 25:0")));
     let cases = [
         // Calls are counted from 1,000 on, and in every cycle.
-        (chain(999, 0, "0/16"), "false 0 15984 fine"),
-        (chain(1000, 0, "0/16"), "true 0 16000 fine"),
-        ("0/16 1:0;0/16 1:0".to_owned(), "true 0 16016 fine"),
-        ("0/16 1:0;0/16 0:0".to_owned(), "true 0 16016 fine"),
+        (chain(999, 0, "0/16"), "false 0 15984 false"),
+        (chain(1000, 0, "0/16"), "true 0 16000 false"),
+        ("0/16 1:0;0/16 1:0".to_owned(), "true 0 16016 false"),
+        ("0/16 1:0;0/16 0:0".to_owned(), "true 0 16016 false"),
         // Function 1 is a recursion that nobody calls, and it is large.
-        ("0/16;7000/9999 1:9".to_owned(), "false 0 0 fine"),
+        ("0/16;7000/9999 1:9".to_owned(), "false 0 0 false"),
         // Blocks without a cycle.
-        (chain(25, 200, "0/16"), "false 5000 400 fine"),
-        (chain(24, 200, "201/16"), "false 5001 384 function 24, op 0"),
-        (behind(200), "false 5000 400 fine"),
-        (behind(201), "false 5001 400 function 24, op 0"),
-        ("5000/16".to_owned(), "false 5000 0 fine"),
-        ("5001/16".to_owned(), "false 5001 0 function 0, op 0"),
+        (chain(25, 200, "0/16"), "false 5000 400 false"),
+        (chain(24, 200, "201/16"), "false 5001 384 true"),
+        (behind(200), "false 5000 400 false"),
+        (behind(201), "false 5001 400 true"),
+        ("5000/16".to_owned(), "false 5000 0 false"),
+        ("5001/16".to_owned(), "false 5001 0 true"),
         // The second call is the heavier one, and the third is seen before.
         (
             "0/16 1:0 2:4999 1:4000;1000/16;1/16".to_owned(),
-            "false 5000 16 fine",
+            "false 5000 16 false",
         ),
         (
             "0/16 1:0 2:4999 1:4001;1000/16;1/16".to_owned(),
-            "false 5001 16 function 1, op 0",
+            "false 5001 16 true",
         ),
         // A cycle whose calls are 4 deep, and what comes before it, behind it, and in it.
         (
             "0/16 1:500;0/16 1:4 2:300;200/16".to_owned(),
-            "true 5000 16016 fine",
+            "true 5000 16016 false",
         ),
         (
             "0/16 1:501;0/16 1:4 2:300;200/16".to_owned(),
-            "true 5001 16016 function 1, op 1",
+            "true 5001 16016 true",
         ),
         (
             "0/16 1:500;0/16 1:4 2:301;200/16".to_owned(),
-            "true 5001 16016 function 1, op 1",
+            "true 5001 16016 true",
         ),
         (
             "0/16 1:500;0/16 1:4 2:300;201/16".to_owned(),
-            "true 5001 16016 function 1, op 1",
+            "true 5001 16016 true",
         ),
         (
             "0/16 1:500;501/16 1:4 2:300;200/16".to_owned(),
-            "true 5001 16016 function 1, op 1",
+            "true 5001 16016 true",
         ),
         // The depth of a call counts from the function on the cycle that makes it, and the
         // function that is entered may be another one: 0 to 1, 1 to 2, 2 to 1, 2 to 3.
         (
             "0/16 1:7;0/16 2:3;0/16 1:2 3:900;90/16".to_owned(),
-            "true 3997 16016 fine",
+            "true 3997 16016 false",
         ),
-        // No call on the cycle is in a block, so the end of the path is shown.
+        // No call on the cycle is in a block.
         (
             "0/16 1:0;0/16 1:0 2:3000;2001/16".to_owned(),
-            "true 5001 16016 function 2, op 0",
+            "true 5001 16016 true",
         ),
         // Each call is at most 4 deep and each block at most 1,000: the second bound.
         (
             "0/16 1:4;0/16 2:4;1000/16 1:4 3:4;1000/16".to_owned(),
-            "true 5000 16016 fine",
+            "true 5000 16016 false",
         ),
         // Frames before a cycle, on it, and behind it. The larger one on the cycle counts.
         (
             "0/7 1:0;0/1000000 2:0;0/32 3:0;0/64 2:0 4:0;0/2000000".to_owned(),
-            "true 0 3064064 fine",
+            "true 0 3064064 false",
         ),
         // 1,001 times the largest frame is less than with the way to the cycle.
-        ("0/7 1:0;0/60 2:0;0/64 2:0".to_owned(), "true 0 64064 fine"),
+        ("0/7 1:0;0/60 2:0;0/64 2:0".to_owned(), "true 0 64064 false"),
         // `main` counts for the 1,001 only if something calls it.
-        ("0/70000 1:0;0/32 1:0".to_owned(), "true 0 32032 fine"),
-        ("0/70000 0:0".to_owned(), "true 0 70070000 fine"),
-        ("0/70000 1:0;0/32 0:0".to_owned(), "true 0 70070000 fine"),
+        ("0/70000 1:0;0/32 1:0".to_owned(), "true 0 32032 false"),
+        ("0/70000 0:0".to_owned(), "true 0 70070000 false"),
+        ("0/70000 1:0;0/32 0:0".to_owned(), "true 0 70070000 false"),
     ];
     let graphs: Vec<String> = cases.iter().map(|c| c.0.clone()).collect();
     for (case, got) in cases.iter().zip(walk(&graphs)) {
@@ -1716,7 +1762,7 @@ fn bounds_of_random_graphs() {
         let words: Vec<&str> = got.splitn(4, ' ').collect();
         let number = |n: usize| words[n].parse::<u64>().expect("a number");
         assert_eq!(words[0] == "true", cycle, "{graph}");
-        assert_eq!(words[3] == "fine", number(1) <= 5000, "{graph}: {got}");
+        assert_eq!(words[3] == "true", number(1) > 5000, "{graph}: {got}");
         assert!(number(1) >= blocks, "{graph}: {got}, and not {blocks}");
         assert!(number(2) >= stack, "{graph}: {got}, and not {stack}");
         if cycle {

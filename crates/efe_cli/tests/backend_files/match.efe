@@ -1,0 +1,15 @@
+// One function for each form of the code for `match`, for the golden.
+// `backend_common/flow.rs` runs patterns of every type.
+
+fn signed(x: i8) -> i64 { match x { -128 => 1, -7..0 | 5 => 2, ..-100 => 3, 100.. => 4, _ => 5 } }
+fn unsigned(x: u32) -> str { match x { 0..7 => "low", 4294967295 => "last", 7..2147483648 | 2147483648..4294967295 => "high" } }
+fn wide(x: u64) -> bool { match x { ..9223372036854775808 => false, 9223372036854775808.. => true } }
+fn choice(b: bool) { match b { true => { print("yes"); } false => { } } }
+fn leaves(b: bool) -> i64 { match b { false => { return 1; } _ => { return 2; } } }
+fn nothing(x: str) { match x { _ => { print(x); } } }
+
+fn main() {
+    print(signed(1), unsigned(1), wide(1), leaves(true));
+    choice(true);
+    nothing("a");
+}

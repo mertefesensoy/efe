@@ -53,9 +53,9 @@ let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
 /// The same lists with what increment 2 adds.
 pub let PROGRAM_TYPES = concat(FIRST_TYPES, NARROW);
 pub let PROGRAM_OPS = concat(
-    concat(FIRST_OPS, ["convert bool"]),
+    concat(FIRST_OPS, ["convert bool", "match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"]),
     concat(
-        each(["const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
+        each(["match", "range", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
         concat(
             each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
             each(["to_bits", "from_bits"], WITH_BITS),
@@ -124,11 +124,21 @@ pub fn op_name(k: m.Kind) -> str {
     }
 }
 
-/// The types that decide whether an op is covered.
+/// The types that decide whether an op is covered. For a `match` it is the type of its value, and
+/// only if an arm looks at that. What its arms give is looked up as for an `if`, in `uncovered`.
 pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
     match op.kind {
         m.Kind.Const(..) => [op.ty],
         m.Kind.If(..) => [op.ty],
+        m.Kind.Match(value, arms) => if looks(arms) { [b.values[value.n]] } else { [] },
+        m.Kind.Range(start, end) => {
+            let mut out: list[m.TypeId] = [];
+            for v in concat(given(start), given(end)) {
+                out = push(out, b.values[v.n]);
+            }
+            out
+        }
+        m.Kind.For(items, ..) => [b.values[items.n]],
         m.Kind.Neg(a) => [b.values[a.n]],
         m.Kind.Not(a) => [b.values[a.n]],
         m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
@@ -148,6 +158,18 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         }
         _ => [],
     }
+}
+
+/// Whether an arm has a pattern other than `_`.
+fn looks(arms: list[m.Arm]) -> bool {
+    for a in arms {
+        for p in a.patterns {
+            if p != m.Pattern.Any {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Everything in `module` that isn't covered for its role, in the text's order: each
@@ -172,11 +194,16 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 };
                 out = push(out, cannot(f.label, f.loc, f"`[{kind}{v.name}]`"));
             }
+            let first = len(out);
+            let mut a_range = false;
             for t in signature(f) {
-                if !has(known_types, types[t.n]) {
+                if types[t.n] == "range" {
+                    a_range = true;
+                } else if !has(known_types, types[t.n]) {
                     out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
                 }
             }
+            let ranges = in_the_frame(f.body);
             // The runtime has none, so that `scalar.can_fail` needs to know nothing of them.
             let constants = given_a_type(f.body, types, role == names.Role.Program);
             for op in f.body.ops {
@@ -184,6 +211,9 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     let name = op_name(op.kind);
                     let on = looked_at(op, f.body, constants);
                     let before = len(out);
+                    if name == "range" && !is_one(op, ranges) {
+                        out = push(out, cannot(f.label, op.loc, "a `range` that needs an object"));
+                    }
                     if len(on) == 0 && !has(known_ops, name) {
                         // `print()` prints no value, so it has no type that could be covered.
                         let what = if name == "print" { "`print` without a value" } else { f"`{name}`" };
@@ -196,14 +226,67 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                             out = push(out, cannot(f.label, op.loc, what));
                         }
                     }
+                    if len(out) == before && name == "match" && !has(known_ops, "if " + types[op.ty.n]) {
+                        // Its arms give a value as those of an `if` do. `match i64` stands for a value
+                        // that is matched, so that entry says nothing of this.
+                        out = push(out, cannot(f.label, op.loc, f"`match` on `{types[op.ty.n]}`"));
+                    }
+                    if len(out) == before && name == "for" && !has(known_ops, "range " + types[item(op, f.body).n]) {
+                        // The IR of a program that was checked has no such loop.
+                        out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{types[item(op, f.body).n]}`"));
+                    }
                     if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
                         out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
                     }
                 }
             }
+            if a_range && len(out) == first {
+                // A variable that holds a range got it somewhere, and that place says more. Only in IR
+                // that somebody wrote there may be none.
+                out = push(out, cannot(f.label, f.loc, "`range`"));
+            }
         }
     }
     out
+}
+
+/// The type of the variable of the loop `op`.
+fn item(op: m.Op, b: m.Body) -> m.TypeId {
+    match op.kind {
+        m.Kind.For(item: v, ..) => b.values[v.n],
+        _ => op.ty,
+    }
+}
+
+/// For each value of `b`, whether it is a range that needs no object: it comes from a `range`, and
+/// only a `for`, a `print`, a `match` or a slice reads it. (The arms of that `match` are all `_`.) Its
+/// bounds are two values of the same function, which never change, so the reader takes them from
+/// where they are. A slice itself isn't covered yet, and it is refused as an `index`.
+fn in_the_frame(b: m.Body) -> list[bool] {
+    let mut out: list[bool] = [];
+    for t in b.values {
+        out = push(out, true);
+    }
+    for op in b.ops {
+        match op.kind {
+            m.Kind.For(..) | m.Kind.Print(..) | m.Kind.Match(..) => {}
+            m.Kind.Index(base, ..) => { out[base.n] = false; }
+            _ => {
+                for v in operands(op.kind) {
+                    out[v.n] = false;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the result of `op` is one of `values`. One without a result is.
+fn is_one(op: m.Op, values: list[bool]) -> bool {
+    match op.result {
+        Option.Some(v) => values[v.n],
+        Option.None => true,
+    }
 }
 
 /// True for an op whose two sides have one type. The checker sees to that, but an IR file
@@ -226,9 +309,10 @@ fn is_shift(op: m.BinOp) -> bool {
 
 // ----- Untyped constants -----
 
-/// For each value of `b`, whether it is an untyped constant of which every use says a type: it
-/// is converted, or it is the count of a shift. The constant itself needs no code then. One with any other use is refused
-/// where it stands, as every other untyped number is, and so is each one if `allowed` is false.
+/// For each value of `b`, whether it is an untyped constant that needs no type of its own: every use
+/// converts it, or has it as the count of a shift or a bound of a range. The constant itself needs no
+/// code then. One with any other use is refused where it stands, as every other untyped number is,
+/// and so is each one if `allowed` is false.
 fn given_a_type(b: m.Body, types: list[str], allowed: bool) -> list[bool] {
     let mut out: list[bool] = [];
     for t in b.values {
@@ -260,6 +344,7 @@ fn given_a_type(b: m.Body, types: list[str], allowed: bool) -> list[bool] {
 fn gives_a_type(op: m.Op, b: m.Body, types: list[str], k: i64) -> bool {
     match op.kind {
         m.Kind.Convert(..) => types[op.ty.n] != UNTYPED,
+        m.Kind.Range(..) => true,
         m.Kind.Binary(op: what, a, ..) => is_shift(what) && k == 1 && types[b.values[a.n].n] != UNTYPED,
         _ => false,
     }
@@ -277,6 +362,15 @@ fn is_constant(op: m.Op, constants: list[bool]) -> bool {
 fn looked_at(op: m.Op, b: m.Body, constants: list[bool]) -> list[m.TypeId] {
     match op.kind {
         m.Kind.Convert(a) => if constants[a.n] { [op.ty] } else { works_on(op, b) },
+        m.Kind.Range(start, end) => {
+            let mut out: list[m.TypeId] = [];
+            for v in concat(given(start), given(end)) {
+                if !constants[v.n] {
+                    out = push(out, b.values[v.n]);
+                }
+            }
+            out
+        }
         m.Kind.Binary(op: what, a, b: c) => if is_shift(what) && constants[c.n] { [b.values[a.n]] } else { works_on(op, b) },
         _ => works_on(op, b),
     }

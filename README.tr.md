@@ -151,9 +151,10 @@ efe build examples/primes.efe
 Bu komut, bulunduğunuz klasöre `primes.exe` dosyasını yazar. Windows'ta onu `.\primes.exe` ile çalıştırabilirsiniz. Çıktısı
 `efe run examples/primes.efe` ile aynıdır.
 
-Bu kısım deneyseldir. Derleyicisi Efe'nin kendisiyle yazılıyor ve şimdilik dilin küçük bir bölümünü destekliyor: bu README'de,
-rehberde ve örneklerde bulunan 37 programdan 3 tanesini derleyebiliyor. `efe check`'in reddettiği, bilerek hatalı yazılmış programlar
-bu sayıya dahil değildir. Diğer programlarda `efe build`, henüz derleyemediği ilk yeri gösterir.
+Bu kısım deneyseldir. Derleyicisi Efe'nin kendisiyle yazılıyor ve şimdilik dilin küçük bir bölümünü destekliyor. 0.1.0 sürümü,
+bu README'de, rehberde ve örneklerde bulunan 37 programdan 3 tanesini derleyebiliyor. `main` dalındaki sürüm ise 5 tanesini
+derleyebiliyor. `efe check`'in reddettiği, bilerek hatalı yazılmış programlar bu sayılara dahil değildir. Diğer programlarda
+`efe build`, henüz derleyemediği ilk yeri gösterir.
 
 ## Henüz olmayanlar
 

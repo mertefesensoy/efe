@@ -40,13 +40,12 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** rest (decision 362). [Version 0.1.0](compiler.md#version-010) is public, and [the four READMEs begin with its
+**Next action:** the owner's review of step 2 of the backend's increment 2 and of the math functions, rows 10 and 15 of
+[this order](compiler.md#the-order-of-the-pull-requests), side by side (decision 363). All other work still waits (decision 362). [Version 0.1.0](compiler.md#version-010) is public, and [the four READMEs begin with its
 downloads](../implementations/2026-12-26-get-started.md). What is left of its order is the website, for which the owner brings the design.
 The next release follows [Making a release](../../release/README.md).
-**The independent toolchain is parked** since
-2026-12-26, for some weeks. When the owner takes it up again, step 2 of the backend's increment 2 is
-next, row 10 of [this order](compiler.md#the-order-of-the-pull-requests), one of [six
-steps](backend.md#what-increment-2-needs). What it needs stands in [the record of step
+**The independent toolchain** goes on with only these two. Step 2 is one of [six
+steps](backend.md#what-increment-2-needs), and what it needs stands in [the record of step
 1](../implementations/2026-12-26-backend-whole-numbers.md#7-what-steps-2-to-6-need). The tracks of the
 toolchain come as pull requests of their own. The first nine are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
 a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-packed-byte-lists.md),

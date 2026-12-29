@@ -7,7 +7,7 @@
 pub const BODY: &str = "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n";
 
 /// Pieces in which the scan has to find one line each.
-pub const PLANTED: [&str; 158] = [
+pub const PLANTED: [&str; 177] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -180,6 +180,27 @@ pub const PLANTED: [&str; 158] = [
     "fn.f:\n  push rbp\n  mov rbp, rsp\n.L1:\n  mov rcx, rbp",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  nop\n  mov rcx, rbp",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov rcx, rbp\n  nop\n  lea rax, [rbp - 65536]",
+    // The counter of blocks: only a comparison before `jg`, and an `add` and a `sub` right around a
+    // call of the program.
+    "sub dword ptr [rip + rt.raw.blocks], 2",
+    "add dword ptr [rip + rt.raw.blocks], 2",
+    "add dword ptr [rip + rt.raw.blocks], 0\n  call fn.g",
+    "add dword ptr [rip + rt.raw.blocks], -1\n  call fn.g",
+    "add dword ptr [rip + rt.raw.blocks], eax\n  call fn.g",
+    "add dword ptr [rip + rt.raw.blocks], 2\n  call rt.print.line",
+    "add dword ptr [rip + rt.raw.blocks], 2\n  mov rax, 1\n  call fn.g",
+    "call rt.print.line\n  sub dword ptr [rip + rt.raw.blocks], 2",
+    "call fn.g\n  mov qword ptr [rbp - 8], rax\n  sub dword ptr [rip + rt.raw.blocks], 2",
+    "add dword ptr [rip + rt.raw.blocks], 2\n  .L1:\n  call fn.g",
+    "cmp dword ptr [rip + rt.raw.blocks], 4990",
+    "cmp dword ptr [rip + rt.raw.blocks], 4990\n  jl .L1",
+    "cmp dword ptr [rip + rt.raw.blocks], eax\n  jg .L1",
+    "mov dword ptr [rip + rt.raw.blocks], 0",
+    "lea rax, [rip + rt.raw.blocks]",
+    "mov eax, dword ptr [rip + rt.raw.blocks]",
+    "add qword ptr [rip + rt.raw.blocks], 2\n  call fn.g",
+    "_start:\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1",
+    "rt.print.line:\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1",
 ];
 
 /// Lines that a mark or the name of a function doesn't excuse: the label before them, the
@@ -269,7 +290,7 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 27] = [
 ];
 
 /// Pieces that are right.
-pub const FINE: [&str; 45] = [
+pub const FINE: [&str; 47] = [
     "mov eax, dword ptr [rax + 4]",
     "mov rax, qword ptr [rax + rcx*8 + 32]",
     "mov rax, qword ptr [rbp - 8]",
@@ -277,7 +298,9 @@ pub const FINE: [&str; 45] = [
     "lea rax, [rip + empty.0]",
     "lea rdx, [rax + 32]",
     "add dword ptr [rip + rt.raw.calls], 1",
-    "sub dword ptr [rip + rt.raw.blocks], 2",
+    "add dword ptr [rip + rt.raw.blocks], 2\n  call fn.g\n  sub dword ptr [rip + rt.raw.blocks], 2",
+    "cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1",
+    "cmp dword ptr [rip + rt.raw.blocks], -3\n  jg .L1",
     "rt.output.flush:\n  lea rax, [rip + rt.raw.state]",
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 48\n  call qword ptr [rip + __imp_Sleep]",
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  mov qword ptr [rsp + 40], 0\n  call qword ptr [rip + __imp_ReadFile]",
@@ -361,7 +384,7 @@ pub const PARTS: [(&str, &str); 5] = [
 
 /// Whole functions with a way that leaves something out, and the lines that say so. A line of
 /// one letter stands for its part.
-pub const WAYS: [(&str, &[usize]); 54] = [
+pub const WAYS: [(&str, &[usize]); 61] = [
     // A way that leaves the `sub rsp` out, one through it twice, and one around the epilogue.
     (
         "P\n  test rcx, rcx\n  je .L2\nS\n.L2:\n  mov qword ptr [rsp + 8], rcx\nX",
@@ -507,10 +530,40 @@ pub const WAYS: [(&str, &[usize]); 54] = [
         "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  mov dword ptr [rbp - 12288], eax\n  mov dword ptr [rbp - 16384], eax\n  mov dword ptr [rbp - 20480], eax\n  mov dword ptr [rbp - 24576], eax\n  mov dword ptr [rbp - 28672], eax\n  mov dword ptr [rbp - 32768], eax\n  mov dword ptr [rbp - 36864], eax\n  sub rsp, 36864\nX",
         &[13],
     ),
+    // The blocks around a call: another number, none taken off, none added, and a way past it.
+    (
+        "P\nS\n  add dword ptr [rip + rt.raw.blocks], 2\n  call fn.g\n  sub dword ptr [rip + rt.raw.blocks], 3\nX",
+        &[5],
+    ),
+    (
+        "P\nS\n  add dword ptr [rip + rt.raw.blocks], 2\n  call fn.g\nX",
+        &[5],
+    ),
+    (
+        "P\nS\n  call fn.g\n  sub dword ptr [rip + rt.raw.blocks], 2\nX",
+        &[6],
+    ),
+    (
+        "P\nS\n  add dword ptr [rip + rt.raw.blocks], 2\n  call fn.g\n  jne .L1\n  sub dword ptr [rip + rt.raw.blocks], 2\n.L1:\nX",
+        &[5, 8],
+    ),
+    // Too many blocks: the report of the calls, no report, and one that comes too late.
+    (
+        "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\nX\n.L1:\n  mov dword ptr [rbp - 4], 3\n  call rt.fail.calls\n  int3",
+        &[6],
+    ),
+    (
+        "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\n.L1:\nX",
+        &[6],
+    ),
+    (
+        "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\nX\n.L1:\n  mov dword ptr [rbp - 4], 3\n  call fn.g\n  call rt.fail.blocks\n  int3",
+        &[6],
+    ),
 ];
 
 /// Whole functions that are right.
-pub const RIGHT: [&str; 17] = [
+pub const RIGHT: [&str; 19] = [
     "P\nS\nX",
     "P\nX",
     "P\n  pop rbp\n  ret",
@@ -532,6 +585,8 @@ pub const RIGHT: [&str; 17] = [
     "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  mov dword ptr [rbp - 12288], eax\n  mov dword ptr [rbp - 16384], eax\n  mov dword ptr [rbp - 20480], eax\n  mov dword ptr [rbp - 24576], eax\n  mov dword ptr [rbp - 28672], eax\n  mov dword ptr [rbp - 32768], eax\n  sub rsp, 36848\nX",
     "P\n  mov rcx, rbp\n  lea rax, [rbp - 36864]\n.L7:\n  sub rcx, 4096\n  \
          mov dword ptr [rcx], eax   # plain\n  cmp rcx, rax\n  jne .L7\n  sub rsp, 36864\nX",
+    "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\n  add dword ptr [rip + rt.raw.blocks], 2\n  call fn.g\n  sub dword ptr [rip + rt.raw.blocks], 2\nX\n.L1:\n  call rt.fail.blocks\n  int3",
+    "P\nS\n  cmp dword ptr [rip + rt.raw.blocks], 4990\n  jg .L1\nX\n.L1:\n  mov dword ptr [rbp - 4], 3\n  call rt.fail.blocks\n  int3",
 ];
 
 /// **Crashed with 0xc0000005 in a native program:** the three that the design's seventh check

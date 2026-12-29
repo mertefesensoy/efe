@@ -227,7 +227,7 @@ The texts of these refusals, and of the others:
 | An op that is covered, but not for this type | ``main.efe:3:5: the native backend can't compile `eq` on `str` yet`` |
 | A type in a signature or a variable, at the function's place | ``main.efe:1:1: the native backend can't compile `list[str]` yet`` |
 | A global, at its place | `main.efe:2:1: the native backend can't compile a global yet` |
-| Too many blocks for increment 1 (section 12) | `main.efe:3:5: this program could open more than 5000 blocks, and the native backend can't count them yet` |
+| A range that needs an object ([section 7](#where-a-range-is)), where it is made | ``main.efe:3:5: the native backend can't compile a `range` that needs an object yet`` |
 | Too much stack (section 8) | ``main.efe:3:1: this program could need 70 MiB of stack, and a native program has 64 MiB: a call of `f` takes 72000 bytes`` |
 | No `main` | ``main.efe: this program has no `fn main()` `` |
 
@@ -1014,6 +1014,9 @@ changes.
    `mov rax, rbp`, a store to `[rax + 8]` would look harmless and overwrite the return address.
    `rt.raw.top` holds such an address too. So of the names `rt.raw.…` the program's functions name
    only `rt.raw.calls` and `rt.raw.blocks` outside of a call, and `_start` also `rt.raw.top`.
+   `rt.raw.blocks` may stand in three forms only: `cmp` with a number and then `jg`, `add` of a number right
+   before the `call` of a function of the program, and `sub` of the same number right after it. The `jg` leads to the
+   call of `rt.fail.blocks`.
    The expected text of a test that compiles `raw.frame()` in a function of its own isn't a program,
    and the scan leaves it out.
 
@@ -1395,10 +1398,11 @@ error.
 
 These are decisions 297 and 298.
 
-- **Both bounds have the variable's type:** nothing is checked. The loop compares the next number
+- **The variable's type holds every number of the bounds' types,** as the same type does, or an `i64` with a
+  bound of type `u8`: nothing is checked. The loop compares the next number
   with the end, `jge` for signed types and `jae` for unsigned ones, as in `fn.squares`. Adding 1
   can't overflow, because the number was below the end. A missing start is 0.
-- **Any other known type of the variable:** before the first step, the bounds are compared exactly,
+- **Any other known type of the variable,** which lacks some of those numbers: before the first step, the bounds are compared exactly,
   by sign first, as in section 10. If the start isn't below the end, there is no step and no error.
   Otherwise the first number and the last, the end less 1, must fit the variable's type. If not, it
   is an error before the first step.
@@ -1426,8 +1430,8 @@ Typed code needs this too: with `let r = 0_u64..n;`, the variable of `for i in r
 
 ### Where a range is
 
-**A range has no object if only a `for`, a `print` or a slice of the same function reads it,** directly
-and not through a variable that can change. Its bounds are then in the frame, each with its code if it
+**A range has no object if only a `for`, a `print`, a slice or a `match` with no pattern but `_` in the same
+function reads it,** directly and not through a variable that can change. Its bounds are then in the frame, each with its code if it
 is weak. **Every other range needs an object,** and comes with a later increment:
 
 | The range | Increment |
@@ -1896,7 +1900,7 @@ every pass would leave a list behind (run in the model).
   4,873 of my 60,000 graphs. Both programs are tests of increment 1.
 - **An example that passes:** a function that calls itself 1 block deep, and a helper 5 blocks deep.
   `c` is 1 and `B` is 5 or a little more. If `c` counted every call in the function, the program
-  would be refused, though the helper is open only once.
+  would have the counter without need, since the helper is open only once.
 
 Counting and storing the place cost 1.5 to 1.8 ns a call (measured, indicative).
 
@@ -2900,11 +2904,10 @@ and its names are free.
 | `rt.fail.calls()` | The limit of 1,000 calls |
 | `rt.fail.internal(place: u64)` | A failed check in the runtime itself (section 9) |
 
-**Blocks aren't counted yet, so a program that needs it is refused.** With 6 nested `if`s around the
-call, a recursion stops at 5,000 blocks after fewer than 900 calls (run in the seed). Increment 1
-must not run on silently. So the backend refuses a program whose bound in section 9 is above 5,000.
-It names the deepest call that stays on a cycle, or without one the deepest block of the function
-where the path stops. The runtime's own calls aren't counted, there or here.
+**Increment 1 didn't count blocks, so it refused a program that needs it.** With 6 nested `if`s around the
+call, a recursion stops at 5,000 blocks after fewer than 900 calls (run in the seed), and the program
+must not run on silently. **Since step 2 of increment 2 no program is refused for its blocks:** one whose bound in
+section 9 is above 5,000 has the counter. The runtime's own calls aren't counted, there or here.
 
 No `rt.fail` function returns. The cold block ends with `int3` after the call, which is never
 reached.
@@ -3048,8 +3051,9 @@ the largest frame that the backend accepts.
 ### What increment 2 needs
 
 **Six steps, each a pull request of its own** (decision 351), in this order. The SSE instructions that step 4
-needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are done. So is step 1
-([record](../implementations/2026-12-26-backend-whole-numbers.md)).
+needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are done. So are step 1
+([record](../implementations/2026-12-26-backend-whole-numbers.md)) and step 2
+([record](../implementations/2026-12-28-backend-match-for-blocks.md)).
 
 | Step | What | Needs | Tests |
 |---|---|---|---|
@@ -3063,7 +3067,7 @@ needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are don
 Each step also has goldens of its new forms, the scan and the third net of section 6 on all its texts,
 planted faults, and the whole suite.
 
-**What generated code calls,** beside the functions of increment 1. Step 1 has settled its names, and those
+**What generated code calls,** beside the functions of increment 1. Steps 1 and 2 have settled their names, and those
 of the later steps are a proposal that a step may change. The texts are the seed's, and may not differ (each run).
 `rt.fail.small` is too narrow for the new types: `x * x` for a `u32` of 4294967295 is
 18446744065119617025, which no `i64` holds, and `(-7)` as an `i8`, `** 30`, has more than 64 bits. So a
@@ -3079,9 +3083,15 @@ product of two `u32` has `small_u64`, and `**` is a function of the runtime that
 | `rt.fail.convert_float(bits, to)` | As in [section 10](#floats) | None |
 | `rt.fail.adapt_float(bits, to)` | `` can't convert 1e300 to `f32`, whose largest finite value is 3.4028235e38 `` | None |
 | `rt.fail.adapt_division(to)` | `` an integer computed with `/` can't become `f32`: integer division rounds toward zero `` | `` write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)` ``, with the name of the target type |
-| `rt.fail.range_open()`, `range_first(…)`, `range_last(…)` | As in [section 7](#loops-over-a-range) | None |
+| `rt.fail.range_open()`, `rt.fail.range_first_i64(v, code)`, `range_first_u64`, `range_last_i64`, `range_last_u64`. `code` is the type of the loop's variable | As in [section 7](#loops-over-a-range) | None |
 | `rt.fail.blocks()` | As in [section 9](#limits) | There too |
 | `rt.print.f32(bits)`, `rt.print.f64(bits)`, `rt.print.weak(code, payload)` | No error: they print as in [section 10](#floats) | |
+
+**What step 2 settled:**
+
+- A range has no home in the frame of its own. The backend reads its two bounds where they are, since a value never changes.
+- A range that needs an object is refused where it is made. A `print` of a range is covered, also of one without a bound.
+- The check for one more block of a `for` stands once, before the first step, behind the three checks of its range.
 
 **The hint of an overflow** depends on the type T and the exact number N. These rules replace the table
 of increment 1, and agree with it for its types:
@@ -3221,7 +3231,7 @@ them on 2026-12-24,** and the text above has them. Eight change the design:
 |---|---|---|---|---|
 | **1** | The runtime's call graph has no cycle (sections 8, 9) | Calls of `rt.fail.internal` are left out of that check. A flag at +40 ends a second one, with a text of its own | Its report uses functions that have checks too, so the old rule can't be met | Low: one function |
 | **2** | A module is shown as `geo/shapes.efe` (section 9) | `mod\geo\shapes.efe`, as the seed shows it on Windows | Reports are compared byte for byte | Low: the driver |
-| **4, blocks** | Only calls more than 4 blocks deep in functions on a cycle are refused (section 12) | The smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000, by one walk over the whole call graph (sections 9, 12) | A program that the seed stops would run on | Low. It ends with increment 2, and then says where the counter is left out |
+| **4, blocks** | Only calls more than 4 blocks deep in functions on a cycle are refused (section 12) | The smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000, by one walk over the whole call graph (sections 9, 12) | A program that the seed stops would run on | Low. The refusal ended with increment 2, and the bound now says where the counter is left out |
 | **4, stack** | `main`'s frame counts once, and the text leaves open what lies behind a recursion (section 8) | `F` + `P` + `D` + 2^20 by the same walk. `main`'s frame counts like any other if anything calls it | A `main` with 9,000 computed values that calls itself would be accepted and crash | Low |
 | **6** | An op that isn't covered stops the backend anywhere (section 3) | Only in functions that the program reaches, and only those are printed. Types without an op, and any global in increment 1, are refused too | The others never run. A global always does | Low |
 | **11** | Nothing | How the backend cuts `raw.s`, and which names and labels it may have (section 11) | Two files would use the same label, and nobody would print the unwind tables | Medium: every function in the file |

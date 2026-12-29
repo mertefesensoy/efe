@@ -12,10 +12,13 @@ mod backend_common;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
+use backend_common::flow;
+use backend_common::nested;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
 use backend_common::whole::{self, Stop};
 use backend_common::{
@@ -343,7 +346,8 @@ impl<'a> Cases<'a> {
         same(
             &native,
             &output(&mut self.interpreter(case)),
-            &format!("case {case}"),
+            // The folder has the name of the test, and the seed of a random program.
+            &format!("{}, case {case}", self.folder.display()),
         );
         native
     }
@@ -442,10 +446,46 @@ fn run_blocks(test: &str, large: bool) {
             Seed::Runs
         };
         assert_eq!(seed, case.seed, "{}", case.name);
-        if case.refused.is_none() && case.is_large() == large {
+        if case.is_large() == large {
             let got = compile(&[program]).remove(0);
             let native = output(&mut Command::new(build(&folder, &got, &str::to_owned)));
             same(&native, &want, case.name);
+        }
+    }
+}
+
+/// Each kind of block with exactly 5,000 open and with one more. A call that breaks both limits is an
+/// error of calls: `blocks.rs` has that too, in its table.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn blocks_of_each_kind() {
+    let all = backend_common::blocks::kinds();
+    let source = |which: &str| program(&format!("{}{which}", all.src));
+    let cases = Cases::new("blocks_of_each_kind", &source);
+    let together = cases.agree(0);
+    assert_eq!(together.status.code(), Some(0), "{}", show(&together));
+    for (k, kind) in all.kinds.iter().enumerate() {
+        for case in [2 * k, 2 * k + 1] {
+            if case == 0 {
+                continue;
+            }
+            let got = cases.agree(case);
+            let runs = kind.more.is_empty() || kind.runs() && case % 2 == 0;
+            let want = if runs { "" } else { kind.more };
+            let errors = String::from_utf8_lossy(&got.stderr).into_owned();
+            let said = errors.strip_prefix("runtime error: ").unwrap_or(&errors);
+            assert!(
+                said.starts_with(want),
+                "{}, case {case}: {errors}",
+                kind.name
+            );
+            let status = if runs { 0 } else { 3 };
+            assert_eq!(
+                got.status.code(),
+                Some(status),
+                "{}, case {case}",
+                kind.name
+            );
         }
     }
 }
@@ -745,7 +785,7 @@ fn whole_cases(test: &str, parts: &[whole::Cases], every: bool) {
     }
     let cases = &cases;
     std::thread::scope(|scope| {
-        for part in stops.chunks(stops.len().div_ceil(6)) {
+        for part in stops.chunks(stops.len().div_ceil(6).max(1)) {
             scope.spawn(move || {
                 for (case, stop) in part {
                     let got = cases.agree(*case);
@@ -826,6 +866,165 @@ fn every_conversions() {
 #[ignore = "takes minutes in a debug build"]
 fn every_powers() {
     whole_cases("every_powers", &[whole::powers(&whole::TYPES[..9])], true);
+}
+
+// ----- `match`, `for` and blocks -----
+
+/// `match` on one type of each kind, and `for` over ranges whose bounds have each two of four types.
+#[test]
+fn all_flow() {
+    let parts = [
+        flow::matches(&whole::FEW),
+        flow::loops(&flow::FOUR, whole::TYPES[6]),
+    ];
+    whole_cases("all_flow", &parts, false);
+}
+
+/// The same on all nine types, and with every error.
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_flow() {
+    let types = &whole::TYPES[..9];
+    let parts = [flow::matches(types), flow::loops(types, whole::TYPES[6])];
+    whole_cases("every_flow", &parts, true);
+}
+
+/// Loops whose variable has another type than the bounds, and isn't an `i64`, as in `253..256` with a
+/// `u8`. No checked program has one, but the IR allows it. The interpreter reads no IR, so here only
+/// Rust says what has to come.
+fn other_items(test: &str, types: &[whole::Type], items: &[whole::Type]) {
+    let parts: Vec<whole::Cases> = items.iter().map(|&t| flow::loops(types, t)).collect();
+    let programs = parts.iter().zip(items).map(|(part, item)| {
+        let mut p = program(&format!(
+            "{}\nfn main() {{ run(which()); }}\n{WHICH}\n",
+            part.source
+        ));
+        let to = format!(" : {} in %", item.name);
+        assert!(p.ir.contains(" : i64 in %"));
+        p.ir = p.ir.replace(" : i64 in %", &to);
+        p
+    });
+    let texts = compile(&programs.collect::<Vec<_>>());
+    std::thread::scope(|scope| {
+        for ((part, item), got) in parts.iter().zip(items).zip(&texts) {
+            scope.spawn(move || {
+                let name = item.name;
+                let folder = folder(&format!("{test}_{name}"));
+                let exe = build(&folder, got, &from_environment);
+                let run =
+                    |case: usize| output(Command::new(&exe).env("EFE_CASE", case.to_string()));
+                assert_eq!(
+                    show(&run(0)),
+                    format!("status Some(0)\n{}", part.fits),
+                    "{name}"
+                );
+                let some = part.few();
+                println!(
+                    "{name}: {} lines, {} errors",
+                    part.fits.lines().count(),
+                    some.len()
+                );
+                for stop in some {
+                    let got = run(stop.case);
+                    assert_eq!(got.status.code(), Some(3), "{name}, case {}", stop.case);
+                    let text = String::from_utf8(got.stderr).expect("UTF-8");
+                    let why = stop.why.strip_suffix('|').expect("no hint");
+                    let first = text.lines().next().unwrap_or("");
+                    assert_eq!(first, format!("runtime error: {why}"), "{name}");
+                    assert!(!text.contains("= help"), "{text}");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn loops_with_another_variable() {
+    other_items(
+        "loops_with_another_variable",
+        &flow::FOUR,
+        &whole::TYPES[..9],
+    );
+}
+
+/// What the tables of `loops` don't have: a range without an end, before any other error, and one
+/// that a second loop and a `print` read too, also inside the first loop.
+#[test]
+fn loops_and_ranges() {
+    let src = text(&file("loops.efe"));
+    assert_eq!(src.matches(WHICH).count(), 1);
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("loops_and_ranges", &source);
+    let all = cases.agree(0);
+    assert_eq!(all.status.code(), Some(0));
+    for case in 1..=5 {
+        let got = cases.agree(case);
+        assert_eq!(got.status.code(), Some(3), "case {case}");
+        let text = String::from_utf8_lossy(&got.stderr).into_owned();
+        let open = text.starts_with("runtime error: a `for` loop needs a range with an end\n");
+        assert_eq!(open, case <= 3, "case {case}: {text}");
+    }
+}
+
+/// Random programs with `match`, `for`, `while` and `if` inside each other, and recursions that
+/// open 4,999, 5,000 and 5,001 blocks through random kinds of them (`nested.rs`).
+///
+/// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run nested_programs` runs
+/// others.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn nested_programs() {
+    let seeds = if std::env::var_os("EFE_SEEDS").is_some() {
+        seeds()
+    } else {
+        (1..=8).collect()
+    };
+    // How the cases ended: the first line of each error up to a number or a quote.
+    let ends = Mutex::new(std::collections::BTreeMap::new());
+    for few in seeds.chunks(4) {
+        std::thread::scope(|scope| {
+            for &seed in few {
+                let ends = &ends;
+                scope.spawn(move || {
+                    let src = nested::source(seed);
+                    let source = |which: &str| program(&format!("{src}{which}"));
+                    let cases = Cases::new(&format!("nested{seed}"), &source);
+                    for case in 0..nested::CASES {
+                        let got = cases.agree(case);
+                        let said = String::from_utf8(got.stderr).expect("UTF-8");
+                        let first = said.lines().next().unwrap_or("no error");
+                        let why = first.trim_start_matches("runtime error: ");
+                        let kind = why.split(['`', '0', '1', '-']).find(|s| !s.is_empty());
+                        // The last case of a recursion has one block too many.
+                        if case >= nested::FLOWS {
+                            let stops = (case - nested::FLOWS) % 3 == 2;
+                            let blocks = why.starts_with("too deeply nested: more than 5000");
+                            assert_eq!(blocks, stops, "seed {seed}, case {case}: {said}");
+                            assert_eq!(got.status.code(), Some(if stops { 3 } else { 0 }));
+                        }
+                        let mut ends = ends.lock().expect("no panic");
+                        *ends.entry(kind.unwrap_or("").to_owned()).or_insert(0) += 1;
+                    }
+                });
+            }
+        });
+    }
+    let ends = ends.into_inner().expect("no panic");
+    println!("{ends:?}");
+    if std::env::var_os("EFE_SEEDS").is_none() {
+        for part in [
+            "no error",
+            "overflows",
+            "this range starts",
+            "this range goes",
+        ] {
+            assert!(
+                ends.keys().any(|k| k.contains(part)),
+                "no case with: {part}"
+            );
+        }
+    }
 }
 
 /// Constant shift counts that are out of range. The checker refuses them in a program, but IR that

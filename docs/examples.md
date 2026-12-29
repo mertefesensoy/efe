@@ -121,7 +121,7 @@ prime 11
 primes below 10000 are 1229 and the largest is 9973
 ```
 
-`efe build` can make a Windows program of it, which it can do for few programs so far. That takes about 2 seconds:
+`efe build` can make a Windows program of it, in version 0.1.0 and on `main`. It can do that for few programs so far. That takes about 2 seconds:
 
 ```sh
 efe build examples/primes.efe
