@@ -17,22 +17,19 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the owner's review of two pull requests of the independent toolchain (decision 363): step 2 of the
-backend's increment 2 from `track/backend-2-2` (row 10 of the order in `docs/self-hosting/compiler.md`), which is done,
-and the math functions from `track/math` (row 15, #70), whose own record says what is checked. After them comes step 3,
-globals and weak integers, but it doesn't start without the owner. Section 7 of
-`docs/implementations/2026-12-28-backend-match-for-blocks.md` says what it takes over. All other technical work still waits (decision 362).
-Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of the order in `docs/self-hosting/compiler.md` is the
-website, for which the owner brings the design. A problem that makes a downloaded file fail, print something wrong or
-endanger a user is still fixed. The next release follows `release/README.md`.
-**The independent toolchain** goes on with only these two. Step 2 is `match`, `for` and the block counter
-(decision 351). With it `efe build` can build 5 of the 37 programs of the READMEs' count, where 0.1.0 can build 3.
-The first nine rows are done: the documents,
-the fix of F19, packed `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`,
-increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
-numbers. The math functions (row 15) are written and tested in `runtime/math`, and their own record says
-what is left. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 365. 344 to 346 are reserved for the toolchain's next PRs.
+**Next action:** step 3 of the backend's increment 2, globals and weak integers (row 11 of the order in
+`docs/self-hosting/compiler.md`), in a pull request of its own (decision 366). Section 7 of
+`docs/implementations/2026-12-28-backend-match-for-blocks.md` says what it takes over from step 2. Step 4 and row 16, the
+interpreter's switch to the math functions, wait for the owner. All other technical work still waits (decision 362).
+Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of its order in
+`docs/self-hosting/compiler.md` is the website, for which the owner brings the design. A problem that makes a downloaded
+file fail, print something wrong or endanger a user is still fixed. The next release follows `release/README.md`.
+**The independent toolchain:** rows 1 to 10 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
+executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's 22 SSE
+instructions, steps 1 and 2 of increment 2 (whole numbers; `match`, `for` and the block counter), and the math functions
+in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 5 of the 37 programs of the READMEs'
+count, where 0.1.0 can build 3. Each row is a draft PR of its own into `main` (decision 321). The next free decision
+number is 367. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2598,7 +2595,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 365. **`pow64` gets one more term, and its comment promises 0.68 ulp,** the owner, 2026-12-29. `**` in `f64` was off by up to 0.6414
      ulp near `x` = 1.0078, where the comment promised 0.62. The series of the logarithm now goes up to `r^10/10`. The largest
      error found since is 0.5905, and 0.68 is proven by hand. The owner's limit for `f64` stays 1 ulp. Record: math-14 in
-     `docs/implementations/2026-12-24-runtime-math.md`. The next free number is 366.
+     `docs/implementations/2026-12-24-runtime-math.md`.
+366. **Step 3 of the backend's increment 2 may start,** the owner, 2026-12-29, after merging rows 10 (#71) and 15 (#70): globals and
+     weak integers (row 11), with the check of untyped constants that step 2 left for it. The rest of 362 still holds. Step 4
+     and row 16 wait for the owner.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
