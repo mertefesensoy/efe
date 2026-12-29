@@ -2138,8 +2138,8 @@ fn near(x: f64) -> f64 {
 - Below 2^52, adding 2^52 leaves no bits after the point, and the processor's own rounding, to
   nearest with ties to even, decides. Subtracting it again is exact. From 2^52 on, every number is
   whole already, and a NaN fails the comparison and is returned.
-- `floor` is `near`, less 1 if that is above `x`. `ceil` is `near`, plus 1 if that is below. Both
-  take the sign of `x` at the end, so `ceil(-0.5)` is `-0.0`. An `f32` goes through `f64`, which has every `f32`, so there is one
+- `floor` is `near`, less 1 if that is above `x`. `ceil` is `near`, plus 1 if that is below, and
+  takes the sign of `x` at the end, so `ceil(-0.5)` is `-0.0`. An `f32` goes through `f64`, which has every `f32`, so there is one
   version of each function.
 - Run: for `f32`, all 4,278,190,082 numbers gave the bits of Rust's functions, in a Rust copy. For
   `f64`, the Efe code gave those of the interpreter's built-ins on 60,000 random and 14 special

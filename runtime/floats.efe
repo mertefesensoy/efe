@@ -39,8 +39,8 @@ pub fn near(x: f64) -> f64 {
 pub fn down(x: f64) -> f64 {
     let n = near(x);
     if n > x {
-        // The sign is that of `x`, also for a 0.
-        return with_sign(n - 1.0, sign_of(x));
+        // Never a wrong 0: `x` is above 0 if this is one.
+        return n - 1.0;
     }
     n
 }
@@ -84,6 +84,7 @@ pub fn rem(x: f64, y: f64) -> f64 {
     }
     // Back to a float: the highest bit of a normal number is the 53rd.
     let mut p = power(b);
+    // The loop below would get there too, in up to 2,000 steps.
     if r == 0 {
         p = 1;
     }

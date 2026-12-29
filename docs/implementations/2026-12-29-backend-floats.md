@@ -40,7 +40,6 @@ What has to print a float waits for step 5.
 | The message for something that isn't covered (`build.rs`) | The new list of what is covered | The same |
 | `the_message_says_what_the_backend_covers` (`native.rs`) | Two types and four functions more | The same |
 | `a_number_gets_the_first_type_that_fits`, `a_number_gets_the_type_of_the_parameter` (`native.rs`) | Replaced by `a_number_gets_an_f32_around_it` | Decision 371: the hint suggests `f32(…)` now, and no longer looks for a whole type |
-| `PRIMES` (`build.rs`) | The new hash of `primes.exe` | The runtime has the new functions |
 
 ## 3. Implementation Approach
 
@@ -72,8 +71,8 @@ program with these instructions agreed with Rust on 121 pairs of special values.
 and 1056964609 if the constant stands where an `f32` is wanted.
 
 **Rounding.** For 0 ≤ a < 2^52, the sum a + 2^52 lies where neighbouring `f64`s are 1 apart. So the processor rounds a to a whole number, to the even one of two
-equally near, and taking 2^52 off again is exact. `floor` takes 1 off if that is above x, and `ceil` adds 1 if it is below. The sign of x is put back, so
-`ceil(-0.5)` is `-0.0`.
+equally near, and taking 2^52 off again is exact. `floor` takes 1 off if that is above x, and `ceil` adds 1 if it is below. `round` and `ceil` put the sign of x back, so
+`ceil(-0.5)` is `-0.0`. `floor` gives a 0 only for an x from 0 on, which has the right sign already.
 
 **`%`.** Write |x| = m · 2^p and |y| = n · 2^q, with m and n below 2^53. If |x| < |y|, the result is x. Otherwise p ≥ q, and the size of the result is
 (m · 2^(p-q) mod n) · 2^q, which is exact. The power is taken in steps of at most 11 bits, so that no product reaches 2^64.
@@ -97,6 +96,30 @@ point is never taken for the halfway point. Doubling is exact.
   them speaks of a type.
 
 ## 6. Verification
+
+**Run only on the Windows laptop of this work, with less than 4 GB of free memory.** So nothing was built there with cargo. The interpreter of step 3's build ran the new
+compiler instead, and each native program was compared with `efe run`, with all NaNs counted as equal:
+
+- **Every table of `backend_common/floats.rs`,** also against Rust's own results: the special values in every op, 400 rounds of random bits, whole numbers, constants,
+  floats without a type. Also 5 random programs, 8 of the 10 errors by `/`, the program of the golden, and `examples/primes.efe`, whose text is that of step 3. No difference.
+- **`runtime/floats.efe`** against the built-in functions, in the interpreter: 26,844 comparisons, and before that 20,000 rounds of random numbers. No difference.
+- **The refusals:** the 44 of the tests in `backend_text.rs` and `build.rs`, with their places and reasons.
+- **The count:** 7 of the 37 programs.
+- **The test files and `efe_cli`** were type-checked with `rustc`, not run.
+
+**39 planted faults,** each in a copy of its own. 31 were noticed at once. The others:
+
+| Fault | What it was |
+|---|---|
+| In `%`, a normal divisor with a remainder below the normal numbers was put back wrongly | **A gap in the tests.** Both random tests take such numbers now, and notice it |
+| `floor` without the sign of x | The code did nothing. It is gone |
+| An `f32` moved with `movq`, in and out | Only the bits above the `f32` differ, and every reader ignores those. The golden `floats.s` shows it, no result does |
+| `left >= 12` for `left >= 11`, and `p = 1` left out for a remainder of 0 | The same result in more steps. `4096` for `2048` is noticed |
+| `from_bits` to an `f32` without its own narrowing | The `u32` that it takes has zeros there already |
+| `>=` for `>` in `floor` | The backend refused the runtime. Written as `!(n < x)`, it is noticed |
+
+**In CI:** the whole suite. To run it: `cargo test --release -p efe_cli`, and `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run float_` for
+other random programs.
 
 ## 7. What is left
 

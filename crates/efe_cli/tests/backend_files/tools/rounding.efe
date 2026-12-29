@@ -62,7 +62,7 @@ fn main() {
         bad = bad + one(any) + one(f64_from_bits(near)) + one(half);
         bad = bad + one32(f32_from_bits(u32(a >> 32))) + one32(f32(f64_from_bits(near))) + one32(f32(half));
         bad = bad + two(any, f64_from_bits(b)) + two(f64_from_bits(near), f64_from_bits(near ^ b & 0x03FFFFFFFFFFFFFF));
-        bad = bad + two(f64_from_bits(a % 0x0040000000000000), f64_from_bits(b % 0x0020000000000000));
+        bad = bad + two(f64_from_bits(a % 0x0100000000000000), f64_from_bits(b % 0x0080000000000000));
         bad = bad + two32(f32_from_bits(u32(a >> 32)), f32_from_bits(u32(b >> 32)));
         n = n + 10;
     }

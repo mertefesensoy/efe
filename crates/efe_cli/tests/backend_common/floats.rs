@@ -229,7 +229,7 @@ fn main() {{
         small(f32_from_bits(u32(a >> 32)), f32_from_bits(u32(b >> 32)));
         let x = a & 0x800FFFFFFFFFFFFF | (0x3F0 + b % 60) << 52;
         both(f64_from_bits(x), f64_from_bits(x ^ b & 0x03FFFFFFFFFFFFFF));
-        wide(f64_from_bits(a % 0x0040000000000000), f64_from_bits(b % 0x0020000000000000));
+        wide(f64_from_bits(a % 0x0100000000000000), f64_from_bits(b % 0x0080000000000000));
         both(f64(i64(a % 2000001) - 1000000) / 2.0, f64(b % 1000) / 8.0);
         whole(a >> b % 64);
     }}
@@ -298,8 +298,8 @@ fn main() {{
         small(&mut want, p as f32, q as f32);
         wide(
             &mut want,
-            f64::from_bits(a % (1 << 54)),
-            f64::from_bits(b % (1 << 53)),
+            f64::from_bits(a % (1 << 56)),
+            f64::from_bits(b % (1 << 55)),
         );
         let (p, q) = (
             ((a % 2_000_001) as i64 - 1_000_000) as f64 / 2.0,
