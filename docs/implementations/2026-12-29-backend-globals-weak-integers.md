@@ -1,7 +1,7 @@
 # The native backend, increment 2, step 3: globals and weak integers
 
 - **Date:** 2026-12-29
-- **Status:** done, and waits for an independent check
+- **Status:** done, and checked independently. Waits for the outside reviewer
 - **Scope:** `compiler/backend/`, `compiler/build.efe`, `runtime/`, `crates/efe_cli/`, `docs/self-hosting/backend.md` (section 12)
 
 ## 1. Problem / Motivation
@@ -195,6 +195,17 @@ The fault of the power's code was **not** found at first. The table had no numbe
 **Code that no program reaches any more** (backend-61): in `native.rs` the note about a number without a type, with `untyped_number`, `is_number`, `ON_UNTYPED`, `clean`
 and `still_checks`, and `simple` in `compiler/build.efe`. The unit tests of these still pass. I tried 38 small programs, such as `f32(G)`, `round(4)` and `[G, G]`. None that `efe build` refused got such a note. I recommend to remove both in a change of its own, since this one shouldn't remove tests.
 
+**The independent check,** by an agent that wrote none of this, on the same laptop: no program behaved differently from `efe run`, and no refusal was
+wrong. It compared output, errors and exit status.
+
+- 90 random programs from a generator of its own, with 30 weak globals each. 84 of them run to the end, which fills the gap named above.
+- 840 cases with one failing expression each, 351 of which end with an error of the run.
+- Programs made by hand: powers, products and quotients at the limits, errors in initializers, 1,500 globals, calls, blocks and stack close to their limits, loops at both ends of the range, and
+  23 refusals.
+- It planted no faults, and didn't run IR written by hand.
+- *What it found:* the code that no program reaches (above), and that the message for `let F = 1.5;` lists constants outside functions as covered. Only its line for a bug
+  report names the type. Both stay as they are here.
+
 **Changed tests, with the reason:**
 
 - `refuses_globals` (`backend_text.rs`) said that every global is refused. Three of its programs compile now. It has the types that are still refused, and what is refused in an initializer, with places in two files.
@@ -210,7 +221,7 @@ and `still_checks`, and `simple` in `compiler/build.efe`. The unit tests of thes
 
 ## 7. What is done, and what comes next
 
-All seven parts. Next is an independent check, and then step 4 (`f32` and `f64`), which waits for the owner.
+All seven parts, and the independent check. Next is step 4 (`f32` and `f64`), which waits for the owner.
 
 ## 8. Related Docs
 
