@@ -107,7 +107,7 @@ compiler instead, and each native program was compared with `efe run`, with all 
 - **The count:** 7 of the 37 programs.
 - **The test files and `efe_cli`** were type-checked with `rustc`, not run.
 
-**39 planted faults,** each in a copy of its own. 31 were noticed at once. The others:
+**38 planted faults,** each in a copy of its own. 30 were noticed at once. The others:
 
 | Fault | What it was |
 |---|---|
