@@ -1,0 +1,106 @@
+// Rounding and `%` on floats (`backend.md`, section 10). Generated code calls these four.
+//
+// **An `f32` comes here as an `f64`,** which has every `f32`. Each result is an `f32` again: a whole
+// number near an `f32` has no more bits than that, and an exact remainder has no bit below the last one
+// of both sides.
+//
+// The names aren't `round`, `floor` and `ceil`, because in this file those would be the functions and no
+// longer the built-in ones.
+
+/// The bit of the sign.
+fn sign_of(x: f64) -> u64 {
+    to_bits(x) & 0x8000000000000000
+}
+
+/// `x` without its sign.
+fn size(x: f64) -> f64 {
+    f64_from_bits(to_bits(x) & 0x7FFFFFFFFFFFFFFF)
+}
+
+/// `x` with the sign `sign` on it. `x` isn't below 0, or it has that sign already.
+fn with_sign(x: f64, sign: u64) -> f64 {
+    f64_from_bits(to_bits(x) | sign)
+}
+
+/// `round(x)`: the nearest whole number, and the even one of two that are equally near. A NaN and an
+/// infinity stay.
+///
+/// Below 2^52, a sum with 2^52 has no bits after the point, so the processor rounds it. Taking 2^52 off
+/// again is exact. From there on every number is whole.
+pub fn near(x: f64) -> f64 {
+    let a = size(x);
+    if a < 4503599627370496.0 {
+        return with_sign(a + 4503599627370496.0 - 4503599627370496.0, sign_of(x));
+    }
+    x
+}
+
+/// `floor(x)`: the largest whole number that isn't above `x`.
+pub fn down(x: f64) -> f64 {
+    let n = near(x);
+    if n > x {
+        // The sign is that of `x`, also for a 0.
+        return with_sign(n - 1.0, sign_of(x));
+    }
+    n
+}
+
+/// `ceil(x)`: the smallest whole number that isn't below `x`. `ceil(-0.5)` is `-0.0`.
+pub fn up(x: f64) -> f64 {
+    let n = near(x);
+    if n < x {
+        return with_sign(n + 1.0, sign_of(x));
+    }
+    n
+}
+
+/// `x % y`: what is left of `x` after taking off `y` as many whole times as it goes in, towards 0. It is
+/// exact, and has the sign of `x`.
+///
+/// Both sizes are whole numbers below 2^53, each times a power of 2. The left one is brought to the power
+/// of the right one in steps of at most 11 bits, and after each only its remainder is kept. So no product
+/// reaches 2^64.
+pub fn rem(x: f64, y: f64) -> f64 {
+    let a = to_bits(x) & 0x7FFFFFFFFFFFFFFF;
+    let b = to_bits(y) & 0x7FFFFFFFFFFFFFFF;
+    // An infinity or a NaN on the left, a NaN or a 0 on the right.
+    if a >= 0x7FF0000000000000 || b > 0x7FF0000000000000 || b == 0 {
+        return f64_from_bits(0x7FF8000000000000);
+    }
+    // This holds for an infinity on the right too.
+    if a < b {
+        return x;
+    }
+    let of = whole(b);
+    let mut left = power(a) - power(b);
+    let mut r = whole(a) % of;
+    while left >= 11 {
+        r = r * 2048 % of;
+        left = left - 11;
+    }
+    while left > 0 {
+        r = r * 2 % of;
+        left = left - 1;
+    }
+    // Back to a float: the highest bit of a normal number is the 53rd.
+    let mut p = power(b);
+    if r == 0 {
+        p = 1;
+    }
+    while p > 1 && r < 0x10000000000000 {
+        r = r * 2;
+        p = p - 1;
+    }
+    // The 53rd bit adds 1 to the exponent. The least numbers don't have it, and their exponent is 0.
+    f64_from_bits((p - 1) * 0x10000000000000 + r | sign_of(x))
+}
+
+/// The size `bits` is `whole(bits)` times 2^(power(bits) - 1075).
+fn whole(bits: u64) -> u64 {
+    let rest = bits % 0x10000000000000;
+    if bits < 0x10000000000000 { rest } else { rest + 0x10000000000000 }
+}
+
+fn power(bits: u64) -> u64 {
+    if bits < 0x10000000000000 { 1 } else { bits / 0x10000000000000 }
+}

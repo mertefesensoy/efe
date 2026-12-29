@@ -412,3 +412,21 @@ pub fn weak_first(code: u64, payload: u64, to: u64) {
 pub fn weak_last(code: u64, payload: u64, to: u64) {
     variable(raw.text("this range goes to "), wide.below(code, payload), wide.size_of(code, payload), to);
 }
+
+/// A number that `/` has made would become the float `to`: 13 for `f32`, 14 for `f64`, and 19 for one without a
+/// type. The words for that one are the interpreter's, though ``a float`` isn't Efe code.
+pub fn adapt_division(to: u64) {
+    report.begin();
+    output.text(raw.text("an integer computed with `/` can't become `"));
+    output.text(float(to));
+    output.text(raw.text("`: integer division rounds toward zero"));
+    if to == 13 { report.finish(raw.text("write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)`")); }
+    if to == 14 { report.finish(raw.text("write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f64(…)`")); }
+    report.finish(raw.text("write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `a float(…)`"));
+}
+
+fn float(code: u64) -> u64 {
+    if code == 13 { return raw.text("f32"); }
+    if code == 14 { return raw.text("f64"); }
+    raw.text("a float")
+}

@@ -31,13 +31,15 @@ use crate::{
 /// How the backend starts the message for a part of the language that it doesn't cover.
 const NOT_COVERED: &str = "the native backend can't compile ";
 
-/// How it ends for a whole number whose type nothing says. No program gets this any more. The note for
-/// it stays because step 4 of increment 2 needs one for numbers like `1.5`. What has to change for that
-/// is in section 5 of `docs/implementations/2026-12-29-decimal-numbers-message.md`.
-const ON_UNTYPED: &str = " on `{integer}` yet";
+/// How it ends where a number without a type becomes an `f32` while the program runs. Step 5 of
+/// increment 2 covers that, and then the note for it can go.
+const ON_UNTYPED: &str = " of `{float}` as `f32` yet";
 
-/// The types of decimal numbers, the first one for a number that has no type.
-const DECIMAL: [&str; 7] = ["{float}", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2"];
+/// The types of decimal numbers that aren't covered.
+const DECIMAL: [&str; 4] = ["f16", "bf16", "f8e4m3", "f8e5m2"];
+
+/// The other types of decimal numbers, the last one for a number that has none.
+const COVERED_DECIMAL: [&str; 3] = ["f32", "f64", "{float}"];
 
 /// How its text ends for a range that is used in a way that isn't covered, at the range or at what
 /// gives it.
@@ -45,13 +47,9 @@ const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` 
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
-const COVERED: &str = "whole numbers of every type, `bool`, constants outside functions, \
-                       functions, `if`, `match`, `while` loops, `for` loops over a range and \
-                       printing";
-
-/// The types that a number without one can get, in the order in which a note tries them. The
-/// widest come first, because a program that needs none of them does best with `i64`.
-const WHOLE: [&str; 9] = ["i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8", "i4"];
+const COVERED: &str = "whole numbers of every type, `f32`, `f64`, `bool`, constants outside \
+                       functions, functions, `if`, `match`, `while` loops, `for` loops over a \
+                       range and printing, but not of decimal numbers,";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -393,11 +391,10 @@ fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Optio
             clean(module, text)
         }));
     }
-    if library.is_empty() && covered && is_decimal(why) {
-        note(
-            "decimal numbers aren't covered yet: `f32`, `f64` and the other float types, and numbers \
-             without a type such as `1.5`",
-        );
+    if library.is_empty() && covered {
+        if let Some(text) = decimal(why) {
+            note(text);
+        }
     }
     if library.is_empty() && covered && ON_RANGE.iter().any(|end| why.ends_with(end)) {
         note(
@@ -410,53 +407,53 @@ fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Optio
     Some(report)
 }
 
-/// Whether the backend's reason `why` ends with the type of a decimal number, as in
-/// ``can't compile `const` on `f32` yet``. A `list[f32]` isn't one.
-fn is_decimal(why: &str) -> bool {
-    DECIMAL
+/// What isn't covered about a decimal number, if the backend's reason `why` is about one, as in
+/// ``can't compile `const` on `f16` yet``. A `list[f16]` isn't one.
+fn decimal(why: &str) -> Option<&'static str> {
+    let ends = |types: &[&str], before: &str| {
+        types
+            .iter()
+            .any(|ty| why.ends_with(&format!("{before}`{ty}` yet")))
+    };
+    let whole = COVERED_DECIMAL
         .iter()
-        .any(|ty| why.ends_with(&format!("`{ty}` yet")))
+        .any(|ty| why.contains(&format!("`convert` of `{ty}` as ")));
+    if ends(&DECIMAL, "") {
+        Some("of the types for decimal numbers, only `f32` and `f64` are covered yet")
+    } else if ends(&COVERED_DECIMAL, "`print` on ") {
+        Some("printing a decimal number isn't covered yet, but computing with one is")
+    } else if ends(&COVERED_DECIMAL, "`pow` on ") {
+        Some("`**` on decimal numbers isn't covered yet")
+    } else if whole {
+        Some("a decimal number that becomes a whole number isn't covered yet")
+    } else {
+        None
+    }
 }
 
-/// The note for a number without a type at `mark`. It suggests a type only if that helps: the
-/// program is still right with it, and nothing else is missing that the user can't change
-/// (`simple`). `clean` says whether the file is still right with another text.
+/// The note for a number without a type at `mark`, which becomes an `f32`. `f32(…)` around it gives the
+/// same result, and is covered. A type where the number is declared could change results, or be wrong for
+/// another use. The note suggests it only if the program is still right with it, which `clean` says. `simple`
+/// says that nothing else is missing.
 fn untyped_number(
     src: &str,
     mark: std::ops::Range<usize>,
     simple: bool,
     clean: impl Fn(&str) -> bool,
 ) -> String {
-    let what = "this number has no type yet";
-    if !simple {
-        return format!(
-            "{what}, and `efe build` needs one. That isn't enough here: other parts of the \
-             program aren't covered either"
-        );
+    let what = "this number has no type yet, and becomes an `f32` here";
+    let (before, number, after) = (&src[..mark.start], &src[mark.clone()], &src[mark.end..]);
+    let typed = format!("f32({number})");
+    if number.contains('\n') || !clean(&format!("{before}{typed}{after}")) {
+        format!("{what}, which isn't covered while the program runs")
+    } else if simple {
+        format!("{what}. Write `{typed}`")
+    } else {
+        format!(
+            "{what}. Write `{typed}`. That isn't enough here: other parts of the program aren't \
+             covered either"
+        )
     }
-    let number = &src[mark.clone()];
-    if !is_number(number) {
-        return format!("{what}. Give the variable a type, as in `let x: i64 = 5`");
-    }
-    let typed = |ty: &&str| {
-        let (before, after) = src.split_at(mark.end);
-        clean(&format!("{before}_{ty}{after}"))
-    };
-    match WHOLE.into_iter().find(typed) {
-        Some(ty) => format!(
-            "{what}. Write `{number}_{ty}`, or give the variable a type, as in `let x: {ty} = 5`"
-        ),
-        None => format!("{what}, and `efe build` needs one"),
-    }
-}
-
-/// Whether `text` is one number, such as `2`, `-4` or `0xFF`.
-fn is_number(text: &str) -> bool {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    digits.starts_with(|c: char| c.is_ascii_digit())
-        && digits
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// Whether a declaration of a function starts here. The backend gives this place for the
@@ -505,7 +502,10 @@ mod tests {
     fn the_message_says_what_the_backend_covers() {
         let (mut types, ops) = covered();
         types.sort_unstable();
-        let mut all = [&WHOLE[..], &["()", "bool", "str"]].concat();
+        let mut all = vec![
+            "()", "bool", "str", "i4", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32",
+            "f64",
+        ];
         all.sort_unstable();
         assert_eq!(types, all);
         let mut known: Vec<&str> = Vec::new();
@@ -517,7 +517,7 @@ mod tests {
         let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
                    local.set call print if while condition yield return unreachable match range \
                    for pow bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
-                   from_bits global.get adapt";
+                   from_bits global.get adapt sqrt round floor ceil";
         assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -528,48 +528,52 @@ mod tests {
     }
 
     #[test]
-    fn a_number_gets_the_first_type_that_fits() {
-        let note = |src: &str, number: &str, simple, fits: &str| {
-            let start = src.find(number).expect("the number");
-            let mark = start..start + number.len();
+    fn a_number_gets_an_f32_around_it() {
+        let src = "let F = 1.5;\nfn main() { half(F); }";
+        let start = src.find("F);").expect("the use");
+        let note = |mark, simple, fits: &str| {
             untyped_number(src, mark, simple, |text| text.contains(fits))
         };
-        let src = "let n = -4;";
-        let with = |ty: &str| {
+        let what = "this number has no type yet, and becomes an `f32` here";
+        let mark = start..start + 1;
+        assert_eq!(
+            note(mark.clone(), true, "half(f32(F));"),
+            format!("{what}. Write `f32(F)`")
+        );
+        assert_eq!(
+            note(mark.clone(), false, ""),
             format!(
-                "this number has no type yet. Write `-4_{ty}`, or give the variable a type, \
-                 as in `let x: {ty} = 5`"
+                "{what}. Write `f32(F)`. That isn't enough here: other parts of the program aren't covered either"
             )
-        };
-        assert_eq!(note(src, "-4", true, "= -4_"), with("i64"));
-        assert_eq!(note(src, "-4", true, "= -4_u8;"), with("u8"));
-        let none = "this number has no type yet, and `efe build` needs one";
-        assert_eq!(note(src, "-4", true, "= -4_f32;"), none);
-        assert!(note(src, "-4", false, "").starts_with(&format!("{none}. That isn't enough")));
-        // The mark isn't on a number.
-        let other = "this number has no type yet. Give the variable a type, as in `let x: i64 = 5`";
-        assert_eq!(note("let n = a + b;", "a + b", true, ""), other);
-        for (text, is) in [
-            ("0xFF", true),
-            ("1_000", true),
-            ("-", false),
-            ("n", false),
-            ("2 + 3", false),
-        ] {
-            assert_eq!(is_number(text), is, "{text}");
-        }
+        );
+        // It doesn't check any more, or the mark goes over a line.
+        let none = format!("{what}, which isn't covered while the program runs");
+        assert_eq!(note(mark, true, "half(F)"), none);
+        assert_eq!(note(0..start + 1, true, ""), none);
     }
 
-    /// Each type is suggested if only that one fits, by the checker itself.
+    /// Each reason that is about a decimal number, and some that aren't.
     #[test]
-    fn a_number_gets_the_type_of_the_parameter() {
-        for ty in WHOLE {
-            let src =
-                format!("fn f(a: {ty}) {{ }}\n\nfn main() {{\n    let n = 5;\n    f(n);\n}}\n");
-            let start = src.find("5;").expect("the number");
-            let clean = |text: &str| still_checks("app.efe", None, "", text);
-            let note = untyped_number(&src, start..start + 1, true, clean);
-            assert!(note.contains(&format!("Write `5_{ty}`")), "{ty}: {note}");
+    fn a_reason_about_a_decimal_number_is_known() {
+        for (why, part) in [
+            ("`const` on `f16` yet", "only `f32` and `f64`"),
+            ("`f8e5m2` yet", "only `f32` and `f64`"),
+            ("`print` on `{float}` yet", "printing"),
+            ("`print` on `f64` yet", "printing"),
+            ("`pow` on `f32` yet", "`**`"),
+            ("`convert` of `f32` as `i64` yet", "whole number"),
+            ("`convert` of `{float}` as `u8` yet", "whole number"),
+        ] {
+            let note = decimal(&format!("{NOT_COVERED}{why}"));
+            assert!(note.is_some_and(|n| n.contains(part)), "{why}: {note:?}");
+        }
+        for why in [
+            "`list[f16]` yet",
+            "`exp` yet",
+            "`print` on `f64x` yet",
+            "`global.get` of `{float}` as `f32` yet",
+        ] {
+            assert_eq!(decimal(&format!("{NOT_COVERED}{why}")), None, "{why}");
         }
     }
 

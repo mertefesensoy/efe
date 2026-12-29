@@ -1,13 +1,21 @@
 // A number as one of another type (`backend.md`, section 10).
 
+import backend.floats;
 import backend.number;
 import ir.module as m;
 import ir.token;
 
 /// The number in `rax`, of the type `from`, as one of the type `to`. Its word stays the same,
 /// so there is only a check, and none if `to` has every number of `from`. A `bool` is a 0 or a
-/// 1, and any number but 0 becomes `true`.
+/// 1, and any number but 0 becomes `true`. A float on one side changes the word (`floats.efe`). One that
+/// becomes a whole number has no code yet.
 pub fn convert(from: m.Elem, to: m.Elem, first: i64) -> number.Code {
+    if floats.is_float(from) {
+        return floats.convert(from, to);
+    }
+    if floats.is_float(to) {
+        return floats.from_whole(from, to, first);
+    }
     if !is_known(from) || !is_known(to) {
         return number.NONE;
     }
@@ -59,13 +67,18 @@ pub fn is_negative(digits: str) -> bool {
     digits[0] == 45
 }
 
-/// The bits of the number in `rax`, of the whole type `from`, read as one of the type `to`, which
-/// has the same width. The two differ only in what stands above those bits.
+/// The bits of the number in `rax`, of the type `from`, read as one of the type `to`, which has the same
+/// width. The two differ only in what stands above those bits. A float has zeros there, as a `u32` has.
 pub fn bits(from: m.Elem, to: m.Elem) -> number.Code {
-    if number.width(from) == 0 || number.width(from) != number.width(to) {
+    if width(from) == 0 || width(from) != width(to) {
         return number.NONE;
     }
-    number.plain(if from == to { "" } else { number.narrowed(to) })
+    number.plain(if from == to { "" } else { number.narrowed(if to == m.Elem.F32 { m.Elem.U32 } else { to }) })
+}
+
+/// The bits of a whole type or a float type.
+fn width(e: m.Elem) -> i64 {
+    if floats.is_float(e) { floats.width(e) } else { number.width(e) }
 }
 
 fn is_known(e: m.Elem) -> bool {
