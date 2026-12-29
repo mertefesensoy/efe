@@ -84,11 +84,16 @@ pub fn power(below: bool, base: u64, n: u64, code: u64) {
 
 /// `a ** b` with a `b` below 0.
 pub fn negative_power(a: i64, b: i64) {
+    raised(a < 0, wide.size(a), wide.size(b));
+}
+
+/// The same with the sizes of both sides. `negative` is the sign of the left one.
+fn raised(negative: bool, a: u64, b: u64) {
     report.begin();
     output.text(raw.text("an integer can't be raised to a negative power: "));
-    signed(a < 0, 0, wide.size(a));
+    signed(negative, 0, a);
     output.text(raw.text(" ** "));
-    signed(b < 0, 0, wide.size(b));
+    signed(true, 0, b);
     report.finish(raw.text("convert to a float first, as in `f32(x) ** -1.0`"));
 }
 
@@ -352,4 +357,48 @@ fn after_bits(to: u64) -> u64 {
     if to == 8 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u16(0x0F)`"); }
     if to == 9 { return raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u32(0x0F)`"); }
     raw.text("an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u64(0x0F)`")
+}
+
+/// The result of `op` fits neither an `i64` nor a `u64`. It is high * 2^64 + low, and 2^128 less if the
+/// highest bit is set, so a number below 0. The error names `i64` for one of those, and else `u64`.
+pub fn weak(op: u64, high: u64, low: u64) {
+    if high < 9223372036854775808 {
+        outside(op, 10, false, high, low);
+    }
+    // The opposite of a number is its other bits and 1. A low word of 0 carries that 1.
+    if low == 0 {
+        outside(op, 6, true, 18446744073709551615 - high + 1, 0);
+    }
+    outside(op, 6, true, 18446744073709551615 - high, 18446744073709551615 - low + 1);
+}
+
+/// `a * b` is 2^127 or more, so both sides are above 0. The interpreter shows them, and names `i64`.
+pub fn weak_product(a: u64, b: u64) {
+    operands(raw.text("*"), 6, false, a, b);
+}
+
+/// `a / 0` or `a % 0`.
+pub fn weak_zero(op: u64, code: u64, payload: u64) {
+    zero(op, wide.below(code, payload), wide.size_of(code, payload));
+}
+
+/// The count of a shift is below 0, or too large for the type `of`. For a left side without a type, `of` is
+/// its code: it counts as an `i64` or a `u64`.
+pub fn weak_shift(code: u64, payload: u64, of: u64) {
+    let type_code = if of % 32 == 17 { 6 } else if of % 32 == 18 { 10 } else { of };
+    shift(wide.below(code, payload), wide.size_of(code, payload), type_code);
+}
+
+/// `base ** n` fits neither an `i64` nor a `u64`. `below` says whether the left side is below 0.
+pub fn weak_power(below: bool, base: u64, n: u64) {
+    let negative = below && n % 2 == 1;
+    if wide.power(base, n, 2) == 1 || wide.power(base, n, 1) == 9223372036854775808 && !negative {
+        power(below, base, n, 6);
+    }
+    power(below, base, n, if negative { 6 } else { 10 });
+}
+
+/// `a ** b` with a `b` below 0.
+pub fn weak_negative_power(a_code: u64, a: u64, b_code: u64, b: u64) {
+    raised(wide.below(a_code, a), wide.size_of(a_code, a), wide.size_of(b_code, b));
 }

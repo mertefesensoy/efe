@@ -21,6 +21,11 @@ import ir.module as m;
 /// Where one is: the texts of its payload and its code, as `mov` takes them.
 pub struct Side { payload: str; code: str; }
 
+/// Whether the code of `s` is known while compiling. Then it has no marks.
+fn is_known(s: Side) -> bool {
+    s.code == "17" || s.code == "18"
+}
+
 /// The code of the untyped constant `digits`. It has no marks.
 pub fn code_of(digits: str) -> str {
     if conversion.constant(digits, m.Elem.I64) == "" { "18" } else { "17" }
@@ -30,6 +35,188 @@ pub fn code_of(digits: str) -> str {
 /// result of an op is, and what an initializer gives back.
 pub fn loaded(s: Side) -> str {
     number.moved("rax", s.payload) + f"  mov rdx, {s.code}\n"
+}
+
+// ----- Around each op -----
+
+/// `s` as two words: its payload in `low`, and the high word in `high`. `r10` is lost.
+fn widened(low: str, high: str, s: Side) -> str {
+    if is_known(s) {
+        let above = if s.code == "17" && s.payload[0] == 45 { "-1" } else { "0" };
+        return number.moved(low, s.payload) + f"  mov {high}, {above}\n";
+    }
+    number.moved(low, s.payload) + f"  mov {high}, {s.code}\n" + signs(low, high)
+}
+
+/// Makes the high word of the code in `high`. Code 17 becomes -1, which keeps the sign of the payload, and
+/// code 18 becomes 0. The marks are gone.
+fn signs(low: str, high: str) -> str {
+    f"  and {high}, 1\n  neg {high}\n  mov r10, {low}\n  sar r10, 63\n  and {high}, r10\n"
+}
+
+/// Puts the marks of the sides into `r9`, and `more` too.
+fn marks(sides: list[Side], more: i64) -> str {
+    let mut out = "";
+    for s in sides {
+        if !is_known(s) {
+            out = out + if out == "" { f"  mov r9, {s.code}\n" } else { f"  or r9, {s.code}\n" };
+        }
+    }
+    if out == "" {
+        return f"  mov r9, {more}\n";
+    }
+    out + "  and r9, 96\n" + if more == 0 { "" } else { f"  or r9, {more}\n" }
+}
+
+/// Finds the code of the result in `rax` and `rdx`, and puts it into `rdx` with the marks in `r9`. It jumps
+/// to `fail` if neither an `i64` nor a `u64` holds the number. `free` is a free label. With "" for `fail` the
+/// result always fits.
+fn coded(fail: str, free: str) -> str {
+    let check = if fail == "" { "" } else { f"  test rdx, rdx\n  jne {fail}\n" };
+    // The payload is an `i64` if its sign is that of the high word. Else only a high word of 0 is right.
+    f"  mov r10, rax\n  sar r10, 63\n  cmp r10, rdx\n  je {free}\n{check}  add r9, 1\n{free}:\n  add r9, 17\n  mov rdx, r9\n"
+}
+
+/// The report for a result that is too large. It gets the exact number.
+fn overflow(op: str) -> number.Fail {
+    number.Fail(report: "rt.fail.weak", args: [number.Arg.Text(text: op), number.Arg.Second, number.Arg.Result])
+}
+
+/// `code`, whose result is in `rax` and `rdx`, with that check.
+fn checked(op: str, code: str, first: i64) -> number.Code {
+    number.Code(missing: false, text: code + coded(f".L{first}", f".L{first + 1}"), fails: [overflow(op)], labels: 1)
+}
+
+/// The same for a result that always fits.
+fn fitting(code: str, first: i64) -> number.Code {
+    number.Code(missing: false, text: code + coded("", f".L{first}"), fails: [], labels: 1)
+}
+
+// ----- One side -----
+
+/// `-a`.
+pub fn negative(a: Side, first: i64) -> number.Code {
+    checked("-", widened("rax", "rdx", a) + marks([a], 0) + "  neg rax\n  adc rdx, 0\n  neg rdx\n", first)
+}
+
+/// `!a`. Each half of the bits of a `u64` above 2^63 - 1 is an `i64`, so the code is always 17.
+pub fn inverted(a: Side) -> number.Code {
+    number.plain(marks([a], BITS) + number.moved("rax", a.payload) + "  not rax\n  add r9, 17\n  mov rdx, r9\n")
+}
+
+/// `abs(a)`, which has no marks.
+pub fn absolute(a: Side, first: i64) -> number.Code {
+    fitting(widened("rax", "rdx", a) + "  xor rax, rdx\n  sub rax, rdx\n  mov rdx, 0\n  mov r9, 0\n", first)
+}
+
+// ----- Two sides -----
+
+/// The marks that `/` and the bit operations set.
+let DIVIDED = 32;
+let BITS = 64;
+
+/// `a op b`, but for `**`, which is a call (`power`).
+pub fn binary(op: m.BinOp, a: Side, b: Side, first: i64) -> number.Code {
+    let both = widened("rax", "rdx", a) + widened("rcx", "r8", b);
+    let swapped = widened("rax", "rdx", b) + widened("rcx", "r8", a);
+    match op {
+        m.BinOp.Add => checked("+", both + marks([a, b], 0) + "  add rax, rcx\n  adc rdx, r8\n", first),
+        m.BinOp.Sub => checked("-", both + marks([a, b], 0) + "  sub rax, rcx\n  sbb rdx, r8\n", first),
+        m.BinOp.Mul => product(a, b, both, first),
+        m.BinOp.Div | m.BinOp.Rem => divided(op, a, b, both, first),
+        // Each keeps the two words those of one number, but `^` of one below 0 and one above 2^63 - 1.
+        m.BinOp.BitAnd => fitting(both + marks([a, b], BITS) + "  and rax, rcx\n  and rdx, r8\n", first),
+        m.BinOp.BitOr => fitting(both + marks([a, b], BITS) + "  or rax, rcx\n  or rdx, r8\n", first),
+        m.BinOp.BitXor => checked("^", both + marks([a, b], BITS) + "  xor rax, rcx\n  xor rdx, r8\n", first),
+        m.BinOp.Shl | m.BinOp.Shr => shifted(op == m.BinOp.Shl, a, b, first),
+        m.BinOp.Eq => equal(both, "e"),
+        m.BinOp.Ne => equal(both, "ne"),
+        m.BinOp.Lt => below(both, "l"),
+        m.BinOp.Ge => below(both, "ge"),
+        m.BinOp.Gt => below(swapped, "l"),
+        m.BinOp.Le => below(swapped, "ge"),
+        _ => number.NONE,
+    }
+}
+
+fn equal(sides: str, condition: str) -> number.Code {
+    number.plain(sides + f"  xor rax, rcx\n  xor rdx, r8\n  or rax, rdx\n  set{condition} al\n  movzx eax, al\n")
+}
+
+/// A comparison of the whole numbers in two words, by the flags of their difference.
+fn below(sides: str, condition: str) -> number.Code {
+    number.plain(sides + f"  cmp rax, rcx\n  sbb rdx, r8\n  set{condition} al\n  movzx eax, al\n")
+}
+
+/// `*`. `mul` reads a payload without its sign. For a side below 0 that is 2^64 too much, so the other side
+/// is taken off the high word. From 2^127 on two words with a sign don't hold the number. Only two sides
+/// above 0 get there, and then the report shows them, as the interpreter does.
+fn product(a: Side, b: Side, both: str, first: i64) -> number.Code {
+    let code = both + marks([a, b], 0)
+        + "  mov r10, rdx\n  and r10, rcx\n  mov r11, r8\n  and r11, rax\n  add r10, r11\n"
+        + "  mov r11, rdx\n  or r11, r8\n  mul rcx\n  sub rdx, r10\n"
+        + f"  not r11\n  and r11, rdx\n  js .L{first + 1}\n";
+    number.Code(
+        missing: false,
+        text: code + coded(f".L{first}", f".L{first + 2}"),
+        fails: [
+            overflow("*"),
+            number.Fail(report: "rt.fail.weak_product", args: [number.Arg.Word(at: a.payload), number.Arg.Word(at: b.payload)]),
+        ],
+        labels: 1,
+    )
+}
+
+/// `/` and `%`. `div` works on the sizes, and then the result gets its sign: that of a quotient is below 0 if
+/// one side is, and a remainder has the sign of the left side.
+fn divided(op: m.BinOp, a: Side, b: Side, both: str, first: i64) -> number.Code {
+    let quotient = op == m.BinOp.Div;
+    let name = if quotient { "/" } else { "%" };
+    let sizes = f"  test rcx, rcx\n  je .L{first}\n  mov r11, rdx\n"
+        + "  xor rax, rdx\n  sub rax, rdx\n  xor rcx, r8\n  sub rcx, r8\n  xor edx, edx\n  div rcx\n"
+        + if quotient { "  xor r11, r8\n" } else { "  mov rax, rdx\n" };
+    let sign = "  mov rdx, r11\n  xor rax, r11\n  sub rax, r11\n  sbb rdx, r11\n";
+    let zero = number.Fail(
+        report: "rt.fail.weak_zero",
+        args: [number.Arg.Text(text: name), number.Arg.Word(at: a.code), number.Arg.Word(at: a.payload)],
+    );
+    let start = both + marks([a, b], if quotient { DIVIDED } else { 0 }) + sizes + sign;
+    if quotient {
+        // (2^64 - 1) / -1 is below every `i64`.
+        number.Code(missing: false, text: start + coded(f".L{first + 1}", f".L{first + 2}"), fails: [zero, overflow(name)], labels: 1)
+    } else {
+        number.Code(missing: false, text: start + coded("", f".L{first + 1}"), fails: [zero], labels: 1)
+    }
+}
+
+/// `<<` and `>>`, in the type of the left side: an `i64` for code 17, and a `u64` for code 18. Only the
+/// left side gives its marks.
+fn shifted(left: bool, a: Side, b: Side, first: i64) -> number.Code {
+    // A count below 0 is a very large number without its sign.
+    let start = marks([a], BITS) + number.moved("rcx", b.payload) + f"  cmp rcx, 64\n  jae .L{first}\n";
+    let fails = [count_error(b, number.Arg.Word(at: a.code))];
+    if left {
+        // The highest bit is a sign for code 17. For 18 it says that the result is above 2^63 - 1 again.
+        let code = start + number.moved("rax", a.payload) + "  shl rax, cl\n"
+            + f"  mov rdx, {a.code}\n  not rdx\n  and rdx, 1\n  mov r10, rax\n  shr r10, 63\n  and rdx, r10\n"
+            + "  add rdx, 17\n  add rdx, r9\n";
+        return number.Code(missing: false, text: code, fails: fails, labels: 0);
+    }
+    // With the bits turned around, zeros come in at the top of a number below 0 too.
+    let code = start + widened("rax", "rdx", a) + "  xor rax, rdx\n  shr rax, cl\n  xor rax, rdx\n";
+    number.Code(missing: false, text: code + coded("", f".L{first + 1}"), fails: fails, labels: 1)
+}
+
+/// The report for the count `b` of a shift. `of` is the code of the left side's type.
+pub fn count_error(b: Side, of: number.Arg) -> number.Fail {
+    number.Fail(report: "rt.fail.weak_shift", args: [number.Arg.Word(at: b.code), number.Arg.Word(at: b.payload), of])
+}
+
+/// The code of the power `a ** b` in `rax`, which goes into `rdx`. It is below 0 if `a` is and `b` is odd.
+/// Any other one with the highest bit is above 2^63 - 1.
+pub fn power_coded(a: Side, b: Side) -> str {
+    let sign = number.moved("r10", a.payload) + f"  shr r10, 63\n  and r10, {a.code}\n" + number.moved("rcx", b.payload) + "  and r10, rcx\n  xor r10, 1\n";
+    marks([a, b], 0) + sign + "  mov rdx, rax\n  shr rdx, 63\n  and rdx, r10\n  add rdx, 17\n  add rdx, r9\n"
 }
 
 // ----- As a number with a type -----

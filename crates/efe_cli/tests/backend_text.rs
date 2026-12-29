@@ -1214,27 +1214,10 @@ fn refuses_ops_that_are_not_covered() {
 fn refuses_other_untyped_numbers() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
-        ("print(!15);", &format!("19: {NOT} `not` on `{{integer}}`")),
-        (
-            "print(1 + 2);",
-            &format!("19: {NOT} `add` on `{{integer}}`"),
-        ),
-        (
-            "print(4 == 4);",
-            &format!("19: {NOT} `eq` on `{{integer}}`"),
-        ),
-        (
-            "print(1 << f());",
-            &format!("19: {NOT} `shl` on `{{integer}}`"),
-        ),
-        (
-            "print(abs(4));",
-            &format!("19: {NOT} `abs` on `{{integer}}`"),
-        ),
         // The conversion gives it a type, but not one that is covered.
         ("print(f32(3));", &format!("19: {NOT} `convert` on `f32`")),
     ]);
-    let fine = "fn main() { let n = 3; print(i8(n), u64(n), n); let unused = 5; }";
+    let fine = "fn main() { let n = 3; print(i8(n), u64(n), n, !15, 1 + 2, 4 == 4, 1 << n, abs(-4), i32(2 * 3)); let unused = 5; }";
     assert!(!compile(&[program(fine)])[0].starts_with("error"));
 }
 
@@ -1371,7 +1354,7 @@ fn refuses_globals() {
 #[test]
 fn refuses_untyped_places() {
     const NOT: &str = "the native backend can't compile";
-    let src = "fn f(n: i64) -> i64 { n }\nlet G = if f(1) == 1 { 7 } else { 8 };\nfn main() {\n    let mut s = 1;\n    s = 2;\n    for i in 0..3 { print(i); }\n    print(f(4), s, u8(G), G, u8(f(3)));\n    let t: u8 = G;\n}\n";
+    let src = "fn f(n: i64) -> i64 { n }\nlet G = if f(1) == 1 { 7 } else { 8 };\nfn main() {\n    let mut s = 1;\n    s = 2;\n    for i in 0..3 { print(i); }\n    print(f(4), s, u8(G), G, u8(f(3)));\n    let t: u8 = G;\n    print(-s, G + G);\n}\n";
     assert!(!compile(&[program(src)])[0].starts_with("error"));
     for (old, new, place, what) in [
         ("(%n: i64)", "(%n: {integer})", "1:1", "`{integer}`"),
@@ -1394,6 +1377,19 @@ fn refuses_untyped_places() {
             "%14 = adapt %13 : u8",
             "7:30",
             "`adapt` of `i64` as `u8`",
+        ),
+        // Two words where the type says one, and the other way round.
+        (
+            "%17 = neg %16 : i64",
+            "%17 = neg %16 : {integer}",
+            "9:11",
+            "`neg` on `i64` as `{integer}`",
+        ),
+        (
+            "%20 = add %18, %19 : {integer}",
+            "%20 = add %18, %19 : i64",
+            "9:15",
+            "`add` on `{integer}` as `i64`",
         ),
     ] {
         let mut other = program(src);

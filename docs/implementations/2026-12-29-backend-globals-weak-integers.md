@@ -29,7 +29,7 @@ Filled in part by part; the whole table comes with part 7.
 | `compiler/backend/graph.efe` | Several roots. Each bound is the largest one over the roots |
 | `compiler/backend/facts.efe` | Looks at the initializers instead of refusing each global, and covers `global.get` |
 | `compiler/backend/weak.efe` | New: numbers without a type. How one stands in two words, and how it gets a type |
-| `runtime/fail.efe`, `print.efe`, `wide.efe` | The report of a number that gets a type that can't hold it, and printing one |
+| `runtime/fail.efe`, `print.efe`, `wide.efe`, `power.efe` | The reports of numbers without a type, printing one, and `**` on two |
 | `compiler/backend/body.efe`, `names.efe`, `program.efe`, `compiler/build.efe` | `global.get`, `global.<name>`, and the program with its initializers |
 
 ## 3. Implementation Approach
@@ -93,6 +93,8 @@ Comes with the ops.
   isn't an instruction. So a mistake there can't become a program with a wrong check.
 - **backend-57. IR in which a number loses its type, or gets one without a check, is refused.** Only `global.get`, `convert` and `adapt` give a
   type to a number without one, and no op takes a type away. The checker makes no other IR.
+- **backend-58. An op that can't fail has no check.** Those are `!`, `abs`, `&`, `|`, `%`, `<<`, `>>` and the comparisons, by the ranges of their two words.
+  The table of all pairs of edges would show a number that doesn't fit, since its code would be wrong.
 - **backend-54. A `global.get` of a typed global as another type is refused.** The checker makes none, but the reader of the IR lets it through.
 
 ## 6. Verification
@@ -106,11 +108,12 @@ Each part gets its tests with it: native programs against `efe run`, goldens, re
 - `bounds_of_random_graphs` has 300 graphs with up to three roots besides its 600 with one, which are the same as before. `bounds_of_several_roots` is new. The tools `walk.efe`, `stack.efe`, `ops.efe` and `sweep.efe` pass a list of roots or the module with its initializers.
 - The list of ops in the unit test of `native.rs` has `global.get` and `adapt`.
 - `refuses_ops_that_are_not_covered` and `refuses_other_untyped_numbers` said that every bare number is refused, as in `print(4)`. It is covered now. They have what is still refused.
-- In `build.rs`, four tests used a bare number as an example of what isn't covered. `what_is_not_covered_yet_is_shown_in_plain_words` uses `len("abc")` now. `a_number_for_an_i16_builds` builds its program without a change.
+- `PRIMES` in `build.rs` has another hash. The program has as many bytes as before. In `runtime/fail.efe`, `negative_power` shares its text with the new function for numbers without a type, so the functions behind it stand in other lines, and the program has the line numbers of the runtime in it.
+- In `build.rs`, four tests used a bare number as an example of what isn't covered. `what_is_not_covered_yet_is_shown_in_plain_words` uses `len("abc")` now. `a_number_for_an_i16_builds` and `the_first_program_of_the_guide_builds` build their programs without a change.
 
 ## 7. What is done, and what comes next
 
-Parts 1 to 3. Next is part 4, the ops on weak integers. Until then each of them is refused on `{integer}`.
+Parts 1 to 4. Next is part 5: `match` on a weak integer and ranges of them. Until then both are refused. Shift counts came with part 4, since a shift with one is an op on `{integer}`.
 
 ## 8. Related Docs
 

@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 /// They change with the backend, the assembler, the `.exe` writer, the runtime and the
 /// example. Then take the numbers that the failed test shows, but only if the tests of
 /// that part pass.
-const PRIMES: (usize, u64) = (26_624, 0x0a70_8cc1_6775_91e9);
+const PRIMES: (usize, u64) = (26624, 0x9f32_c131_966c_14ca);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -162,10 +162,9 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
     assert_eq!(folder.read("app.exe"), b"an older program");
 }
 
-/// Somebody who has read one page of the guide can build its program by doing what the
-/// message says.
+/// Somebody who has read one page of the guide can build its program.
 #[test]
-fn the_first_program_of_the_guide_builds_after_the_change_that_the_note_suggests() {
+fn the_first_program_of_the_guide_builds() {
     let page = std::fs::read_to_string(root().join("docs/guide/first-program.md"))
         .expect("the guide")
         .replace("\r\n", "\n");
@@ -173,11 +172,6 @@ fn the_first_program_of_the_guide_builds_after_the_change_that_the_note_suggests
     let (source, _) = rest.split_once("```").expect("its end");
     let folder = Folder::new("first");
     folder.write("first.efe", source);
-    let (status, said) = folder.build(&["first.efe"]);
-    assert_eq!(status, Some(1), "{said}");
-    assert!(said.contains("as in `let x: i64 = 5`\n"), "{said}");
-
-    folder.write("first.efe", &source.replace("2 + 3", "2_i64 + 3"));
     let (status, said) = folder.build(&["first.efe"]);
     assert_eq!(status, Some(0), "{said}");
     if cfg!(windows) {
@@ -219,11 +213,14 @@ fn a_note_suggests_only_what_helps() {
         said
     };
     // The tensor stays, whatever type the number gets.
-    let tensor = said("fn main() {\n    print(2 + 3);\n    print([1.0, 2.0]);\n}\n");
+    let tensor =
+        said("fn main() {\n    match 3 { 3 => { } _ => { } }\n    print([1.0, 2.0]);\n}\n");
     let note = "= note: this number has no type yet, and `efe build` needs one. That isn't enough here: other parts of the program aren't covered either\n";
     assert!(tensor.contains(note), "{tensor}");
     // A type for the number wouldn't help the other loop.
-    let list = said("fn main() {\n    print(2 + 3);\n    for x in [1_i64, 2] { print(x); }\n}\n");
+    let list = said(
+        "fn main() {\n    match 3 { 3 => { } _ => { } }\n    for x in [1_i64, 2] { print(x); }\n}\n",
+    );
     assert!(list.contains(note), "{list}");
 }
 

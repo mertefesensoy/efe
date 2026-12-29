@@ -232,19 +232,40 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             store(s, o)
         }
         m.Kind.Binary(op: what, a, b: c) => {
+            if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {
+                let left = side(s.values[a.n]);
+                let right = count_side(s, b, c);
+                if what == m.BinOp.Pow {
+                    return weak_power(s, o, left, right);
+                }
+                return computed(s, o, weak.binary(what, left, right, s.out.label), a, c);
+            }
             if what == m.BinOp.Pow {
                 return power(s, o, number.elem(module, b.values[a.n]), a, c);
             }
             let right = operand(s.values[c.n]);
             s.code = s.code + load("rax", s.values[a.n]) + right.before;
-            let code = scalar.binary(what, number.elem(module, b.values[a.n]), type_of_count(s, module, b, c), right.text, s.out.label);
+            let of = number.elem(module, b.values[a.n]);
+            let untyped_count = number.elem(module, b.values[c.n]) == m.Elem.WeakInt && untyped(s, module, b, c) == "";
+            // The check is the same for every count, and only the report reads one of two words.
+            let count = if untyped_count { m.Elem.U64 } else { type_of_count(s, module, b, c) };
+            let mut code = scalar.binary(what, of, count, right.text, s.out.label);
+            if untyped_count && len(code.fails) == 1 {
+                code.fails[0] = weak.count_error(side(s.values[c.n]), number.Arg.Code(n: number.code_of(of)));
+            }
             computed(s, o, code, a, c)
         }
         m.Kind.Neg(a) => {
+            if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {
+                return computed(s, o, weak.negative(side(s.values[a.n]), s.out.label), a, a);
+            }
             s.code = s.code + load("rax", s.values[a.n]);
             computed(s, o, scalar.negative(number.elem(module, b.values[a.n]), s.out.label), a, a)
         }
         m.Kind.Not(a) => {
+            if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {
+                return computed(s, o, weak.inverted(side(s.values[a.n])), a, a);
+            }
             s.code = s.code + load("rax", s.values[a.n]);
             computed(s, o, scalar.inverted(number.elem(module, b.values[a.n])), a, a)
         }
@@ -252,6 +273,13 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
         m.Kind.Adapt(a) => converted(s, b, o, a),
         m.Kind.Builtin(name, args, ..) => {
             let of = number.elem(module, b.values[args[0].n]);
+            if of == m.Elem.WeakInt {
+                return if name == m.Builtin.Abs {
+                    computed(s, o, weak.absolute(side(s.values[args[0].n]), s.out.label), args[0], args[0])
+                } else {
+                    missing(s, o)
+                };
+            }
             s.code = s.code + load("rax", s.values[args[0].n]);
             match name {
                 m.Builtin.Abs => computed(s, o, scalar.absolute(of, s.out.label), args[0], args[0]),
@@ -680,8 +708,8 @@ fn side(w: Where) -> weak.Side {
     match w {
         Where.Pair(at, code) => weak.Side(payload: f"qword ptr [{at}]", code: f"qword ptr [{code}]"),
         Where.Number(digits) => weak.Side(payload: digits, code: weak.code_of(digits)),
-        // No such number is anywhere else.
-        _ => weak.Side(payload: "0", code: "0"),
+        // No such number is anywhere else. The assembler stops at this.
+        _ => weak.Side(payload: "no payload", code: "no code"),
     }
 }
 
@@ -729,6 +757,21 @@ fn type_of_count(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> m.Elem 
     }
 }
 
+/// The right side of an op whose left side has no type. The count of a shift may have one, and then its
+/// code is known: 17 if the type has a sign. (A `u64` below 2^63 has code 18 then, which no other number
+/// has. But only the report looks at it.)
+fn count_side(s: State, b: m.Body, v: m.ValueId) -> weak.Side {
+    let of = number.elem(s.module, b.values[v.n]);
+    match s.values[v.n] {
+        Where.Home(at) => if number.width(of) > 0 {
+            weak.Side(payload: f"qword ptr [{at}]", code: if number.is_signed(of) { "17" } else { "18" })
+        } else {
+            side(s.values[v.n])
+        },
+        _ => side(s.values[v.n]),
+    }
+}
+
 /// The line that puts a value into the register `to`.
 fn load(to: str, w: Where) -> str {
     match w {
@@ -751,6 +794,8 @@ fn operand(w: Where) -> Operand {
     match w {
         Where.Home(at) => Operand(before: "", text: f"qword ptr [{at}]"),
         Where.Number(digits) => if number.is_short(digits) { Operand(before: "", text: digits) } else { Operand(before: load("rcx", w), text: "rcx") },
+        // The count of a shift. It is below 0 or 64 and more by its payload alone.
+        Where.Pair(at, ..) => Operand(before: "", text: f"qword ptr [{at}]"),
         _ => Operand(before: load("rcx", w), text: "rcx"),
     }
 }
@@ -863,6 +908,19 @@ fn power(s0: State, o: m.Op, of: m.Elem, a: m.ValueId, b: m.ValueId) -> State {
     store(s, o)
 }
 
+/// The same for two numbers without a type. The runtime gives back the payload, since the code can be
+/// found from the sides.
+fn weak_power(s0: State, o: m.Op, a: weak.Side, b: weak.Side) -> State {
+    let mut s = placed(s0, o);
+    let words = [a.code, a.payload, b.code, b.payload];
+    for k in 0..4 {
+        s.code = s.code + number.moved("rax", words[k]) + f"  mov qword ptr [{slot(k)}], rax\n";
+    }
+    s = calling(s, "rt.power.weak", 4);
+    s.code = s.code + "  call rt.power.weak\n" + weak.power_coded(a, b);
+    store(s, o)
+}
+
 /// Remembers a call of the function `name` with `words` words of arguments.
 fn calling(s0: State, name: str, words: i64) -> State {
     let mut s = s0;
@@ -902,13 +960,17 @@ fn failure(s0: State, o: m.Op, label: i64, fail: number.Fail, left: m.ValueId, r
             number.Arg.Left => s.values[left.n],
             number.Arg.Right => s.values[right.n],
             number.Arg.Result | number.Arg.Second => Where.Nothing,
+            number.Arg.Word(at) => {
+                s.cold = s.cold + number.moved("rax", at) + f"  mov qword ptr [{slot(k)}], rax\n";
+                Where.Nothing
+            }
             number.Arg.Text(text) => {
                 s.out.data = data.text(s.out.data, text);
                 Where.Text(n: s.out.data.got)
             }
             number.Arg.Code(n) => Where.Number(digits: f"{n}"),
         };
-        if fail.args[k] != number.Arg.Result && fail.args[k] != number.Arg.Second {
+        if value != Where.Nothing {
             s.cold = s.cold + pass(k, value);
         }
     }

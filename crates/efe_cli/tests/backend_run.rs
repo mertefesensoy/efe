@@ -1110,6 +1110,138 @@ fn weak_conversions() {
     whole_cases("weak_conversions", &[weak::conversions()], false);
 }
 
+/// The table of the weak ops in section 10 of `backend.md`: every op on every pair of edges.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn weak_arithmetic() {
+    whole_cases("weak_arithmetic", &[weak::arithmetic()], false);
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_weak_op() {
+    whole_cases(
+        "every_weak_op",
+        &[weak::arithmetic(), weak::conversions()],
+        true,
+    );
+}
+
+/// A bit operation changes the hint of a later error. So an error shows whether an op handed the mark
+/// on: each does from both sides, but a shift only sets its own, and `abs` drops it.
+#[test]
+fn marks_of_a_bit_operation() {
+    let kept = [
+        "M",
+        "!0 - 9",
+        "-M",
+        "M + 0",
+        "0 + M",
+        "M - 0",
+        "0 - M",
+        "M * 1",
+        "1 * M",
+        "M / 1",
+        "9000 / N",
+        "M % 5000",
+        "9000 % (M + 1)",
+        "M ** 1",
+        "(300 + S) ** N",
+        "M & 511",
+        "M | 1",
+        "1 ^ M",
+        "(300 + S) << 0",
+        "(300 + S) >> 0",
+        "if S == 0 { M } else { 0 }",
+        "300 + S & 511",
+    ];
+    let dropped = [
+        "abs(M)",
+        "300 + S",
+        "(300 + S) / 1",
+        "if S == 1 { M } else { 300 }",
+        "abs(-M)",
+    ];
+    let mut src = format!(
+        "{WHICH}let S = if which() < 0 {{ 1 }} else {{ 0 }};\nlet M = if S == 0 {{ 300 ^ S }} else {{ 1 }};\nlet N = M / 300;\nfn main() {{\n"
+    );
+    let all: Vec<&str> = kept.into_iter().chain(dropped).collect();
+    for (k, op) in all.iter().enumerate() {
+        src += &format!("    if which() == {k} {{ print(u8({op})); }}\n");
+    }
+    src += "}\n";
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("marks_of_a_bit_operation", &source);
+    for (k, op) in all.iter().enumerate() {
+        let got = show(&cases.agree(k));
+        assert!(got.contains("can't convert "), "{op}: {got}");
+        let hint = got.contains("= help: an untyped bit operation works on 64 bits");
+        assert_eq!(hint, k < kept.len(), "{op}: {got}");
+    }
+}
+
+/// No program can show the mark of `/` yet, since that needs a float. So here the runtime prints the
+/// code itself. What has to come is from section 4 of `backend.md`.
+#[test]
+fn codes_with_marks() {
+    let cases = [
+        ("7", 17),
+        ("S", 17),
+        ("LARGE", 18),
+        ("D", 17 + 32),
+        ("LARGE / 1", 18 + 32),
+        ("B", 17 + 64),
+        ("LARGE ^ 0", 18 + 64),
+        ("D + B", 17 + 96),
+        ("B - D", 17 + 96),
+        ("D * 1", 17 + 32),
+        ("1 * D", 17 + 32),
+        ("S % D", 17 + 32),
+        ("D ** 1", 17 + 32),
+        ("2 ** D", 17 + 32),
+        ("2 ** (D + 60)", 18 + 32),
+        ("-D", 17 + 32),
+        ("!D", 17 + 96),
+        ("!S", 17 + 64),
+        ("D & S", 17 + 96),
+        ("S | D", 17 + 96),
+        // The count of a shift gives no mark.
+        ("D << S", 17 + 96),
+        ("S << D", 17 + 64),
+        ("S >> D", 17 + 64),
+        ("D >> S", 17 + 96),
+        ("LARGE >> D", 17 + 64),
+        ("LARGE << (D - D)", 18 + 64),
+        ("abs(D)", 17),
+        ("abs(-B)", 17),
+        ("abs(LARGE / 1)", 18),
+        ("if S == 0 { D } else { S }", 17 + 32),
+        ("D - D", 17 + 32),
+    ];
+    let values: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let src = format!(
+        "fn yes(n: i64) -> bool {{ n > 0 }}\nlet S = if yes(1) {{ 0 }} else {{ 1 }};\nlet LARGE = if yes(1) {{ 18446744073709551615 }} else {{ 1 }};\nlet D = if yes(1) {{ (S + 7) / 2 }} else {{ 1 }};\nlet B = if yes(1) {{ S ^ 5 }} else {{ 1 }};\nfn main() {{ print({}); }}\n",
+        values.join(", ")
+    );
+    let shown = "output.number(wide.size_of(code, payload));";
+    let got = run_with_fault(
+        "codes_with_marks",
+        &src,
+        &[("print.efe", shown, "output.number(code);")],
+    );
+    let got = show(&got);
+    let got: Vec<&str> = got
+        .split_whitespace()
+        .skip(2)
+        .map(|w| w.trim_start_matches('-'))
+        .collect();
+    let want: Vec<String> = cases.iter().map(|c| c.1.to_string()).collect();
+    for ((op, want), got) in cases.iter().zip(&want).zip(&got) {
+        assert_eq!(want, got, "{}", op.0);
+    }
+    assert_eq!(got.len(), want.len());
+}
+
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,
 /// and a carriage return ends one of its lines. A tab follows a character of two bytes,
 /// because the blanks under a line would else be right even if they were counted in bytes.

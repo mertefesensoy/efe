@@ -31,6 +31,8 @@ pub enum Arg {
     /// The address of a constant text, and a number.
     Text(text: str),
     Code(n: i64),
+    /// A word that `mov` can take: one of the two of a number without a type.
+    Word(at: str),
 }
 
 pub let NONE = Code(missing: true, text: "", fails: [], labels: 0);

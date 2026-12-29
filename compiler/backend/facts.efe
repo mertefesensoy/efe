@@ -72,7 +72,10 @@ pub let PROGRAM_OPS = concat(
 );
 
 /// What a number without a type is covered for.
-let UNTYPED_OPS = ["const", "global.get", "if", "print", "convert", "adapt"];
+let UNTYPED_OPS = [
+    "const", "global.get", "if", "print", "convert", "adapt", "neg", "not", "abs", "add", "sub", "mul", "div", "rem", "pow",
+    "bitand", "bitor", "bitxor", "shl", "shr", "eq", "ne", "lt", "gt", "le", "ge",
+];
 
 /// Each op with each type, like `add i8`.
 fn each(ops: list[str], types: list[str]) -> list[str] {
@@ -267,6 +270,9 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                         // The checker makes no such line, but somebody may write it.
                         out = push(out, cannot(f.label, op.loc, f"`{name}` of `{source}` as `{types[op.ty.n]}`"));
                     }
+                    if len(out) == before && computes_one(op) && (types[on[0].n] == UNTYPED) != (types[op.ty.n] == UNTYPED) {
+                        out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` as `{types[op.ty.n]}`"));
+                    }
                     if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
                         out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
                     }
@@ -343,6 +349,20 @@ fn has_two_sides(op: m.Op) -> bool {
             m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => true,
             _ => false,
         },
+        _ => false,
+    }
+}
+
+/// True for an op whose result has the type of its first operand. A number without a type is two words, so
+/// a line that somebody wrote with another type would read or store one too few.
+fn computes_one(op: m.Op) -> bool {
+    match op.kind {
+        m.Kind.Neg(..) | m.Kind.Not(..) => true,
+        m.Kind.Binary(op: what, ..) => match what {
+            m.BinOp.Eq | m.BinOp.Ne | m.BinOp.Lt | m.BinOp.Gt | m.BinOp.Le | m.BinOp.Ge => false,
+            _ => true,
+        },
+        m.Kind.Builtin(name, ..) => name == m.Builtin.Abs,
         _ => false,
     }
 }
