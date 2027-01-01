@@ -20,7 +20,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use asm_common::{Random, assemble, cases, forms, golden, is_vex, setting, text, writers};
+use asm_common::{Random, assemble, cases, forms, golden, is_vex, kernel, setting, text, writers};
 
 /// The version that the goldens rest on, which is also the LLVM inside rustc 1.95.0. Raise
 /// it on purpose, together with the package in the workflow.
@@ -594,6 +594,7 @@ fn whole_files_are_equal() {
         "IMPORTS",
         "alignments()",
         "far()",
+        "kernel()",
     ];
     let mut sources = vec![
         text(&golden("text/hello.s")),
@@ -602,6 +603,7 @@ fn whole_files_are_equal() {
         IMPORTS.to_owned(),
         alignments(),
         far(),
+        kernel(),
     ];
     for name in ["pointers.s", "dump.s", "frames.s"] {
         names.push(name);

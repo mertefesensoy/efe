@@ -213,6 +213,25 @@ pub fn bless(path: &Path, assemble: impl FnOnce(&[String]) -> Vec<(String, Strin
     std::fs::write(path, out).expect("write the cases");
 }
 
+/// `backend.md`, whose section 12 has the table of AVX2 and F16C.
+pub fn backend() -> String {
+    text(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/self-hosting/backend.md"))
+}
+
+/// The kernel that `backend.md` shows, as a whole file: eight `f32` rounded to `bf16`.
+pub fn kernel() -> String {
+    let document = backend();
+    let (_, code) = document
+        .split_once("\n```asm\nrt.raw.bf16_8:\n")
+        .expect("the kernel");
+    let (code, _) = code.split_once("```\n").expect("its end");
+    format!(
+        ".intel_syntax noprefix\n.text\nrt.raw.bf16_8:\n{code}.section .rdata,\"dr\"\n\
+         rt.raw.lowest_bit:\n.long 1\nrt.raw.below_half:\n.long 0x7fff\n\
+         rt.raw.quiet_bit:\n.long 0x40\n"
+    )
+}
+
 // ----- The contract's list of forms -----
 
 /// The forms of rows as in `forms.txt`, one by one: `mov | r64,r64`.

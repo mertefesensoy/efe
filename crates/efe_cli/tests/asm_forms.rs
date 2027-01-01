@@ -5,7 +5,9 @@ mod asm_common;
 
 use std::collections::BTreeSet;
 
-use asm_common::{assemble, cases, compile, forms, golden, is_vex, on_stack, run, text};
+use asm_common::{
+    assemble, backend, cases, compile, forms, golden, is_vex, kernel, on_stack, run, text,
+};
 
 /// Prints `mnemonic | form` for all that the table takes, with the forms as in
 /// `forms.txt`. An instruction whose shape isn't in the table is refused (`encode.find`),
@@ -148,9 +150,7 @@ fn a_line_of_each_form() {
 /// The examples in the table of AVX2 and F16C forms in `backend.md`, which is a part of the
 /// contract: all of its rows but those of the integer instructions.
 fn avx_examples() -> Vec<String> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/self-hosting/backend.md");
-    let document = text(&path);
+    let document = backend();
     let (_, table) = document
         .split_once("\n### AVX2 and F16C, increment 8\n")
         .expect("the heading");
@@ -198,7 +198,7 @@ fn form_of(example: &str) -> String {
 
 /// The table of AVX2 and F16C in `backend.md` and the forms in `forms.txt`, in both
 /// directions. Each example is accepted, and stands in the file of cases, whose bytes
-/// `asm_llvm.rs` compares with LLVM's.
+/// `asm_llvm.rs` compares with LLVM's. The kernel below the table is accepted too.
 #[test]
 fn the_table_of_avx() {
     let examples = avx_examples();
@@ -221,8 +221,10 @@ fn the_table_of_avx() {
         ".intel_syntax noprefix\n.text\nfn.a:\n{}\n.data\nconst.1:\n.long 0\nconst.2:\n.quad 0\n",
         examples.join("\n")
     );
-    let got = &assemble(&[&source])[0];
-    assert!(got.starts_with("object 1\n"), "{got}\n{source}");
+    for source in [source, kernel()] {
+        let got = &assemble(&[&source])[0];
+        assert!(got.starts_with("object 1\n"), "{got}\n{source}");
+    }
 }
 
 /// In every AVX2 and F16C form, each vector register from 8 up and each address with one of
