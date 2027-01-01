@@ -21,6 +21,7 @@ import backend.convert as conversion;
 import backend.facts;
 import backend.floats;
 import backend.flow;
+import backend.formats;
 import backend.graph;
 import backend.hold;
 import backend.names;
@@ -46,6 +47,12 @@ pub fn function(out0: state.Out, module: m.Module, role: names.Role, f: m.Func, 
         // would be taken for the address of an object.
         let mut out = out0;
         out.problem = "the native backend can't compile a variable that may be read before it is set";
+        return out;
+    }
+    if hold.drops_behind_a_jump(f.body, s.plan) {
+        // No op that is covered has any. Without this, one that gets covered later would leave its objects behind.
+        let mut out = out0;
+        out.problem = "the native backend can't compile an op that leaves its region and then has something to drop";
         return out;
     }
     s.depths = graph.depths(f.body);
@@ -153,7 +160,7 @@ pub fn add(out0: state.Out, name: str, frame: i64, code: str) -> state.Out {
 ///
 /// **What is dropped after the op comes behind all of its regions.** An op that leaves its region drops nothing: what it
 /// gives on moves or gets a count, and what only other ways read was dropped before. (The `yield` of an `and_then` would,
-/// but that isn't covered.)
+/// but that isn't covered, and `function` refuses it.)
 fn op(s0: state.State, module: m.Module, b: m.Body, at: i64, end: state.End) -> state.State {
     let mut s = s0;
     let o = b.ops[at];
@@ -218,12 +225,18 @@ fn op(s0: state.State, module: m.Module, b: m.Body, at: i64, end: state.End) -> 
             s.code = s.code + state.load("rax", s.values[a.n]);
             state.computed(s, o, scalar.inverted(number.elem(module, b.values[a.n])), a, a)
         }
-        m.Kind.Convert(a) => numbers.converted(s, b, o, a),
+        m.Kind.Convert(a) => if is_text(module, o.ty) { formats.shown(s, b, o, a) } else { numbers.converted(s, b, o, a) },
         m.Kind.Adapt(a) => numbers.converted(s, b, o, a),
         m.Kind.Index(base, at: bounds) => texts.index(s, b, o, base, bounds[0]),
         m.Kind.Builtin(name, args, ..) => {
             if name == m.Builtin.Len {
                 return texts.length(s, o, args[0]);
+            }
+            if name == m.Builtin.Parse {
+                return formats.parsed(s, o, args[0]);
+            }
+            if name == m.Builtin.Format {
+                return formats.formatted(s, b, o, args[0], args[1]);
             }
             let of = number.elem(module, b.values[args[0].n]);
             let rounds = floats.rounding(name);

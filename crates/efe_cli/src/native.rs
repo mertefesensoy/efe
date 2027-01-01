@@ -42,8 +42,8 @@ const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` 
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/covered.efe`.
-const COVERED: &str = "whole numbers of every type, `f32`, `f64`, `bool`, constants outside \
-                       functions, functions, `if`, `match`, `while` loops, `for` loops over a \
+const COVERED: &str = "whole numbers of every type, `f32`, `f64`, `bool`, `str`, f-strings, constants \
+                       outside functions, functions, `if`, `match`, `while` loops, `for` loops over a \
                        range and printing";
 
 /// What the command line asks for.
@@ -451,7 +451,7 @@ mod tests {
         let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
                    local.set call print if while condition yield return unreachable match range \
                    for pow bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
-                   from_bits global.get adapt sqrt round floor ceil len index";
+                   from_bits global.get adapt sqrt round floor ceil len index format parse";
         assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");

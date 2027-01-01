@@ -115,3 +115,15 @@ fn a_variable_that_is_read_before_it_is_set() {
     let want = "error: main.efe:1:1: the native backend can't compile a variable that may be read before it is set";
     assert_eq!(compile(&[p]).remove(0), want);
 }
+
+/// The `yield` of an `and_then` drops the left side if nothing reads it later, and that code would stand behind a jump.
+/// `facts.efe` refuses an `and_then` before, but whoever covers it has to notice this too.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn nothing_is_dropped_behind_a_jump() {
+    let src = "fn both(a, b) -> _ { a && b }\nfn one(a: str, c: bool) -> str { if c { a } else { a + \"b\" } }\nfn main() { print(one(\"a\", true)); }\n";
+    let ir = program(src).ir;
+    let got = results(&tool("problems"), std::slice::from_ref(&ir)).remove(0);
+    let why = "the native backend can't compile an op that leaves its region and then has something to drop";
+    assert_eq!(got, format!("both: {why}\none: \nmain: \n"), "{ir}");
+}

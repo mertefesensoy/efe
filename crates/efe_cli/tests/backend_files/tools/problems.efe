@@ -1,0 +1,17 @@
+// For the tests: why the code of a function can't be made, for each one of a program. The argument is its IR. What
+// `facts.uncovered` refuses gets here too, since nobody asks it.
+
+import backend.body;
+import backend.data as data;
+import backend.names;
+import backend.state;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let module = parse.parse(args[0]).module;
+    for f in module.funcs {
+        let out = state.start([data.File(label: "", path: "main.efe", text: "")]);
+        print(f"{f.name}: {body.function(out, module, names.Role.Program, f, 0).problem}");
+    }
+    print("--");
+}
