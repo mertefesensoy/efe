@@ -222,11 +222,11 @@ impl Work<'_> {
     /// Takes many statements away at once: half of those in a block, then a quarter, and so on. The
     /// last block is first, and what nothing names any more goes with them. A large program gets small here.
     fn chunks(&mut self, file: usize) {
-        let files = unused(self.files.clone());
-        self.take([(0, files)].into_iter());
         let mut block = 0;
         loop {
             let Some(inner) = blocks(&self.files.0[file]).get(block).cloned() else {
+                let files = unused(self.files.clone());
+                self.take([(0, files)].into_iter());
                 return;
             };
             let mut size = inner.len() / 2;
@@ -354,14 +354,16 @@ fn top(lines: &[String]) -> Vec<Range<usize>> {
     out
 }
 
-/// The whole file, and what stands inside of each block, from the end of the file up. So `main` is first,
-/// which calls the functions of every case. Without these calls nothing names most of the file.
+/// What stands inside of each block, from the end of the file up, and then the whole file. So `main` is
+/// first, which calls the functions of every case. Without these calls nothing names most of the file.
+/// That matters because the backend needs many seconds for each question about a large program.
 fn blocks(lines: &[String]) -> Vec<Range<usize>> {
     let inner = (0..lines.len())
         .filter_map(|start| unit(lines, start).filter(|u| u.len() > 3))
         .map(|unit| unit.start + 1..unit.end - 1);
-    let mut out: Vec<Range<usize>> = std::iter::once(0..lines.len()).chain(inner).collect();
+    let mut out: Vec<Range<usize>> = inner.collect();
     out.sort_by_key(|r| (std::cmp::Reverse(r.end), r.start));
+    out.push(0..lines.len());
     out
 }
 
