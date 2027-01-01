@@ -81,6 +81,35 @@ fn efe_ir_never_writes_over_a_source_file() {
     }
 }
 
+/// A name that isn't valid UTF-8 is the same file too, though it can't be shown as it is. macOS has no such names.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_source_file_whose_name_is_not_text() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let folder = Folder::new("bytes");
+    let inside = folder.0.join(OsStr::from_bytes(b"x\xff"));
+    std::fs::create_dir_all(inside.join("parts")).expect("make a folder");
+    std::fs::write(inside.join("app.efe"), APP).expect("write a file");
+    std::fs::write(inside.join("parts/one.efe"), ONE).expect("write a file");
+    for (out, text) in [("app.efe", APP), ("parts/one.efe", ONE)] {
+        for command in ["ir", "build"] {
+            let got = Command::new(env!("CARGO_BIN_EXE_efe"))
+                .arg(command)
+                .arg(inside.join("app.efe"))
+                .arg("-o")
+                .arg(inside.join(out))
+                .output()
+                .expect("run the efe binary");
+            let said = String::from_utf8_lossy(&got.stderr).into_owned();
+            assert_eq!(got.status.code(), Some(2), "{said}");
+            assert!(said.contains("because it is the source file "), "{said}");
+            assert_eq!(folder.read(inside.join(out)), text.as_bytes());
+        }
+    }
+}
+
 /// Pipes, and devices without an end. If one were read, the command would wait or fill the memory. So each one
 /// has 10 seconds, and 4 GiB where the shell can set a limit.
 #[cfg(unix)]

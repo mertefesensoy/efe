@@ -159,9 +159,12 @@ fn texts_in_the_words_of_an_error() {
             "without `.gz` (`no\\u{9b}\\u{2066}`); ",
         ),
         ("parse_i64(\"\\u{1b}\\u{61c}\")", "\\u{1b}\\u{61c}"),
-        ("\"a\\u{200f}\"[2..]", "`\\u{200f}`"),
+        ("tail(\"a\\u{200f}\")", "inside the character `\\u{200f}`"),
     ] {
-        folder.write("app.efe", format!("fn main() {{\n    print({body});\n}}\n"));
+        folder.write(
+            "app.efe",
+            format!("fn main() {{\n    print({body});\n}}\nfn tail(s: str) -> str {{ s[2..] }}\n"),
+        );
         let out = folder.efe(&["run", "app.efe"]);
         let said = stderr(&out);
         assert_eq!(out.status.code(), Some(3), "{body}: {said}");

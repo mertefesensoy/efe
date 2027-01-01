@@ -111,7 +111,7 @@ tool or a library that the build uses.
 | `efe` reads no settings from the folder, and runs nothing that lies there | Read |
 | A file is written beside its destination under a new name and then renamed, so an interrupted write leaves the old file. A file with that name is never opened | Read `file_io.rs`. Test `file_io.rs`, `failed_replacement_cleans_up_and_keeps_the_destination` |
 | `efe build` and `efe ir` never write over a source file of the program | Tests `build.rs`, `a_file_that_must_stay_is_never_written`, and `strangers_folder.rs`, `efe_ir_never_writes_over_a_source_file` |
-| For the first file and for an import, `efe` reads only an ordinary file, after following links. A pipe, or a device such as `/dev/zero`, is an error, so neither can make `efe check` wait for ever or fill the memory. An ordinary file may still be as large as it likes | Test `strangers_folder.rs`, `not_ordinary`, on Linux and macOS |
+| For the first file and for an import, `efe` reads only an ordinary file, after following links. A pipe, or a device such as `/dev/zero`, is an error, so neither can make `efe check` wait for ever or fill the memory. An ordinary file may still be as large as it likes | Tests `strangers_folder.rs`, `an_import` and `the_first_file`, on Linux |
 
 | Doesn't protect | |
 |---|---|
