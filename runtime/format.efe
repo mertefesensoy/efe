@@ -105,7 +105,7 @@ fn number(s: u64, i: u64) -> u64 {
 pub fn whole(code: u64, payload: u64, s: u64) {
     let how = kind(read(s));
     if how == 0 {
-        let signed = if code < 7 || code % 32 == 17 { 17 } else { 18 };
+        let signed: u64 = if code < 7 || code % 32 == 17 { 17 } else { 18 };
         if wide.below(signed, payload) {
             output.byte(45);
         }
