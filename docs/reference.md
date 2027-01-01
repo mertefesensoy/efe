@@ -500,7 +500,7 @@ error: matmul inner dimensions don't match
     `from_utf8(b)`, checked, and `from_utf8_lossy(b)`, which replaces each
     bad part with U+FFFD. `bytes(s)` gives a `str`'s bytes.
   - `parse_<type>(s)` for each of the 15 types, and `parse_bool(s)`, read
-    exactly what `str` writes, plus a leading `+`: no spaces, `_` or `0x`.
+    exactly what `str` writes, plus a leading `+`: no second sign, no spaces, `_` or `0x`.
     So `parse_t(str(x))` gives back `x`, bit for bit, for every value of
     every type except NaN, which reads back as a NaN (and `NaN != NaN`).
 - **Interpolated strings** (decisions 110, 112, 123): only `f"…"`

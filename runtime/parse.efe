@@ -30,17 +30,12 @@ pub fn whole(s: u64, to: u64) -> u64 {
     let mut i: u64 = 0;
     while i < n {
         let b = raw.load8(s + 32 + i);
-        if b == 45 && i == 1 && state == 1 && !negative {
-            // The interpreter takes a `+` off the front, and then reads `-5`.
+        state = decimals.next(state, b);
+        if state > 2 {
+            fail.unreadable(s, to);
+        }
+        if b == 45 {
             negative = true;
-        } else {
-            state = decimals.next(state, b);
-            if state > 2 {
-                fail.unreadable(s, to);
-            }
-            if b == 45 {
-                negative = true;
-            }
         }
         if state == 2 {
             let digit = b - 48;

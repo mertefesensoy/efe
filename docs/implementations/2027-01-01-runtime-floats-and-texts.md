@@ -90,7 +90,7 @@ of 2, so `n` bytes added one by one are copied fewer than `2n` times in all.
 - **Exact whole numbers, and no tables.** Ryu and Eisel-Lemire are faster, but need tables of up to 10 KB or a second way for hard cases. What that costs is measured in section 6. A faster way for ordinary numbers
   comes after increment 6, with this exact version as its reference, unless a test gets too slow because of it before then.
 - **The digits stand in `.data`.** In `.bss` they would cost no bytes of the file, but need one more function of `raw`. That can change with the next block there.
-- **`parse_i64("+-5")` is -5,** as in the interpreter, though the grammar in `crates/efe_interp/src/parse.rs` allows one sign. The native result follows the interpreter. One branch in `parse.whole` does that.
+- **`parse_i64("+-5")` is -5,** as in the interpreter, though the grammar in `crates/efe_interp/src/parse.rs` allows one sign. The native result follows the interpreter. One branch in `parse.whole` does that. Both were corrected afterwards ([record](2027-01-01-one-sign.md)).
 - **`raw.pool()`** is a new name that `backend.md` doesn't have. It is the block with the free lists, in `.bss`.
 - **The message without memory** is ``there isn't enough memory for a `str` of N bytes``. Section 11 of `backend.md` asks for the interpreter's message about a tensor, which would name a shape that a text
   doesn't have. The interpreter has no message of its own for a text: there, the process ends.
