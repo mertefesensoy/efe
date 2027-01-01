@@ -993,7 +993,7 @@ runs (2026-12-17):
      2.104634 (Windows, this machine). The run is deterministic on one
      platform (another system's `exp` and `tanh` may differ in the last
      bit; since 2027-01-01 it is the same on every system, and these numbers
-     are from before), so any change that moves them here must be explained in its pull
+     stayed the same), so any change that moves them here must be explained in its pull
      request, as with MNIST's 94.95%.
 104. **All 22 Stage 4 building choices are accepted** (2026-12-17; record
      section 5), among them: `randint` is half-open with `i64` values;
@@ -2829,8 +2829,9 @@ constants as patterns, unreachable arms, and the example.
   markers, and keep anything the test must change inside them.
 - **The expected Tiny Shakespeare result** is seed 0's training 1.9564474
   and held-out 2.104634 (decision 103), on Windows. The run is
-  deterministic on every system since 2027-01-01, and these numbers are from
-  before: a change that moves them must be explained in its pull request.
+  deterministic on every system since 2027-01-01, and seed 0 gives these
+  numbers on all three: a change that moves them must be explained in its
+  pull request.
 - **CI text test headroom** is remeasured with
   `EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`
   (a line per seed, about 4.5 minutes). Its phrase has ten distinct bytes on

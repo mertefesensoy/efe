@@ -136,8 +136,11 @@ A NaN from these functions now always has the same bits. Before, its sign could 
 `docs/examples.md` shows the new 16th loss. **No expected number in a test changed, no golden of trees, types or IR, and no tolerance got
 wider.** The test of the pages has none any more.
 
-**Not checked: the results with real data** in `reference.md` and `training.md`, which are 94.95% for MNIST, and 1.9564474, 2.104634 and a written passage for Tiny
-Shakespeare. They come from the old functions. The data is only on a laptop, and `efe.sh` refused each run there for want of memory.
+**With the real data nothing changes.** Both training examples ran on GitHub in full length, with the data that `reference.md` names and its checksums:
+
+- **Before and after, on Windows:** seeds 0, 1 and 2 of both examples print the same output, byte for byte. Before is `db1c45f`.
+- **On Windows, Linux and macOS:** seed 0 of both prints the same output with the new functions.
+- **The numbers of the pages are right:** 94.95% for MNIST, 1.9564474 and 2.104634 for Tiny Shakespeare, the tables of the three seeds, and the written passage.
 
 ### Time
 
@@ -164,6 +167,19 @@ one version differ by up to 6%.
 
 **In a debug build** `own_math` takes 16 to 25 seconds, so CI can run it there.
 
+**In full length, with the real data,** one run each on Windows, before and after on the same runner:
+
+| Program | Seed | Before | After | |
+|---|---:|---:|---:|---:|
+| `mnist_mlp.efe` | 0 | 9.0 s | 9.1 s | +1% |
+| | 1 | 8.6 s | 9.4 s | +9% |
+| | 2 | 9.2 s | 9.7 s | +5% |
+| `tiny_transformer.efe` | 0 | 328.6 s | 345.3 s | +5% |
+| | 1 | 404.5 s | 412.7 s | +2% |
+| | 2 | 397.4 s | 412.0 s | +4% |
+
+With the new functions seed 0 took 6.8 s and 313.6 s on Linux, and 7.2 s and 375.5 s on macOS. The old version wasn't run there.
+
 ### Planted faults
 
 40 faults, one at a time, on Linux and on Windows, at 771b1a7. 33 of them put one call back to the platform's library, one for each place.
@@ -177,8 +193,8 @@ one version differ by up to 6%.
 
 - `f64` and `**` with all arguments. No run can go through 2^64 of them.
 - The five functions for all 2^32 arguments in a debug build. Rust 1.85 only ran `cargo check`, over the whole workspace, without errors.
-- Training in full length, or on macOS, for its time.
-- Real training data, as said above.
+- How much slower full training got on Linux and macOS.
+- Seeds 1 and 2 with the real data on Linux and macOS.
 
 **An independent check** by an agent that wrote none of it, on Linux, Windows and macOS: 1,033,457 results against exact values from Python's whole numbers, none wrong. The worst
 errors were 0.5064 ulp for `exp` in `f64`, 0.5366 for `tanh` and 0.5166 for `**`. 966 programs with infinities, NaNs and wrong arguments had the same status and message before
