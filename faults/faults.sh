@@ -50,6 +50,6 @@ tests="-p efe_lexer -p efe_parser"
 x=crates/efe_parser/src/parser/exprs.rs
 fault "a comment counts as a value" "a_hole_without_a_value_keeps_its_place" r crates/efe_lexer/src/lexer.rs 'inner.tokens.len() <= 1' 'inner.tokens.is_empty()'
 fault "the parser of a hole begins at 0" "escapes its parent" r $x 'sub.from = base + start;' ''
-fault "the parser of a hole begins at the string" "escapes its parent" r $x 'sub.from = base + start;' 'sub.from = base - 2;'
+fault "the parser of a hole begins at the string" "begins before" r $x 'sub.from = base + start;' 'sub.from = base - 2;'
 echo "found $found, not found $missed"
 [ "$missed" = 0 ]
