@@ -172,6 +172,7 @@ fn typed(xs: u64, n: u64, item: u64) -> u64 {
         raw.store64(p + 8, types.list_of(new));
         raw.drop(node);
     }
+    raw.drop(new);
     p
 }
 

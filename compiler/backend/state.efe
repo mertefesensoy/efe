@@ -10,7 +10,6 @@ import backend.convert as conversion;
 import backend.data as data;
 import backend.facts;
 import backend.graph;
-import backend.hold;
 import backend.names;
 import backend.number;
 import backend.weak;
@@ -33,14 +32,12 @@ pub struct Out {
     counted: bool;
     /// Whether they count their blocks.
     blocks: bool;
-    /// Whether counts have the other encoding, for a test (`count.efe`).
-    other_counts: bool;
     /// Why the last function can't be compiled, or "".
     problem: str;
 }
 
 pub fn start(files: list[data.File]) -> Out {
-    Out(text: "", functions: [], label: 1000, data: data.start(files), calls: [:], frames: [:], counted: false, blocks: false, other_counts: false, problem: "")
+    Out(text: "", functions: [], label: 1000, data: data.start(files), calls: [:], frames: [:], counted: false, blocks: false, problem: "")
 }
 
 /// Where a value is.
@@ -64,8 +61,6 @@ pub enum Todo {
     Region(id: m.RegionId, next: i64, end: End),
     /// Lines between two regions.
     Lines(text: str),
-    /// What these roots hold is dropped: after an op, or on the way out of a loop.
-    Drops(roots: list[i64]),
 }
 
 /// Where the `yield` of a region leaves its value, if it has one, and the label it jumps to.
@@ -85,8 +80,6 @@ pub struct State {
     values: list[Where];
     slots: list[Where];
     todo: list[Todo];
-    /// Who holds what at each op. The runtime counts by itself, so there this is empty.
-    plan: hold.Plan;
     /// How many blocks of the function are open in each region, and in the one at hand.
     depths: list[i64];
     depth: i64;
@@ -94,14 +87,6 @@ pub struct State {
     homes: i64;
     /// The most words of arguments that a call here takes.
     most: i64;
-}
-
-/// The state before the first op. No value has a place yet.
-pub fn fresh(out: Out, module: m.Module, role: names.Role, label: str) -> State {
-    State(
-        out: out, module: module, role: role, label: label, code: "", cold: "", values: [], slots: [], todo: [],
-        plan: hold.nobody(), depths: [], depth: 0, homes: 0, most: 0,
-    )
 }
 
 /// True for a function that counts its calls: one of a program that has to.
@@ -338,9 +323,7 @@ pub fn address(s: State, o: m.Op) -> Where {
 /// Gives the result of `o` a home, and stores it there: `rax`, and `rdx` too for a number without a type.
 pub fn store(s0: State, o: m.Op) -> State {
     let mut s = home(s0, o);
-    // On a line of its own: a read of all of `s` between that of `s.code` and the write would copy the code.
-    let line = kept(address(s, o));
-    s.code = s.code + line;
+    s.code = s.code + kept(address(s, o));
     s
 }
 

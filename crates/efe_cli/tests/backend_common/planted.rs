@@ -1,5 +1,5 @@
 //! The planted cases of the scan for counts: all those of the model that the design was
-//! checked with, up to its seventh check, and some more.
+//! checked with, up to its seventh check, but for `rt.free.object`, and some more.
 //!
 //! A piece that starts with a label stands by itself. Any other is put into `BODY`.
 
@@ -7,7 +7,7 @@
 pub const BODY: &str = "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n";
 
 /// Pieces in which the scan has to find one line each.
-pub const PLANTED: [&str; 179] = [
+pub const PLANTED: [&str; 177] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -71,9 +71,6 @@ pub const PLANTED: [&str; 179] = [
     "mov ecx, dword ptr [rip + rt.raw.state + 8]",
     "mov ecx, dword ptr [16]",
     "call rt.raw.copy_up",
-    // Only `drop` frees an object.
-    "call rt.free.object",
-    "rt.list.push:\n  call rt.free.object",
     "call rt.raw.fill",
     "call rt.raw.dot_f32_8",
     "call rt.raw.matmul_f32_16",
@@ -208,7 +205,7 @@ pub const PLANTED: [&str; 179] = [
 
 /// Lines that a mark or the name of a function doesn't excuse: the label before them, the
 /// line, and the marks that the text may have.
-pub const UNEXCUSED: [(&str, &str, &[&str]); 29] = [
+pub const UNEXCUSED: [(&str, &str, &[&str]); 27] = [
     ("rt.raw.copy_count:", "add dword ptr [rcx], 1", &[]),
     ("rt.raw.copy:", "mov rbp, rax", &[]),
     ("rt.raw.dot_i64:", "mov eax, dword ptr [rip + str.3]", &[]),
@@ -219,12 +216,6 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 29] = [
     ),
     ("fn.f:", "mov rbp, rax   # count", &["count"]),
     ("fn.f:", "call rt.raw.copy   # plain", &["plain"]),
-    ("rt.list.push:", "call rt.free.object   # plain", &["plain"]),
-    (
-        "rt.list.push:",
-        "lea rax, [rip + rt.free.object]   # count",
-        &["count"],
-    ),
     (
         "fn.f:",
         "mov eax, dword ptr [rip + list.3]   # count",
@@ -355,14 +346,13 @@ pub const FINE: [&str; 47] = [
 ];
 
 /// The same, with the marks that they need.
-pub const MARKED: [&str; 7] = [
+pub const MARKED: [&str; 6] = [
     "fn.f:\n.L1:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
     "_start:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
     "fn.f:\n  sub rcx, 4096   # one page\n\n  # Touch it.\n  mov dword ptr [rcx], eax   # plain",
     "rt.heap.alloc:\n  mov rax, qword ptr [rax]   # plain",
     "fn.f:\n  cmp dword ptr [rax], 1   # count",
     "rt.list.push:\n  cmp dword ptr [rax], 1   # count",
-    "fn.f:\n  call rt.free.object   # count",
 ];
 
 /// What the scan can't see (section 6). If it finds one of these one day, the design says too little.

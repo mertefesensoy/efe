@@ -30,9 +30,6 @@ const NO_ADDRESS: [&str; 1] = ["rt.raw.has_avx2"];
 const COUNTERS: [&str; 2] = ["rt.raw.calls", BLOCKS];
 const BLOCKS: &str = "rt.raw.blocks";
 const TOP: &str = "rt.raw.top";
-/// Only a count that reaches 0 may free an object.
-const FREE: &str = "rt.free.object";
-const CALL_FREE: &str = "call rt.free.object";
 /// The instructions that only read an operand in memory that stands first.
 const READS: [&str; 7] = ["cmp", "test", "mul", "imul", "div", "idiv", "call"];
 const STACK: [&str; 8] = ["rsp", "esp", "sp", "spl", "rbp", "ebp", "bp", "bpl"];
@@ -124,9 +121,6 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
                 };
                 if !why.is_empty() && !excused {
                     bad(why);
-                // `drop` prints the one call, and nobody else needs it.
-                } else if st.contains(FREE) && (st, mark) != (CALL_FREE, Some("count")) {
-                    bad("`rt.free.object` outside of `drop`");
                 }
             }
             place.lowered = place.lowered || st.starts_with("sub rsp, ");

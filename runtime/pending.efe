@@ -1,0 +1,58 @@
+// What a walk through objects in objects still has to do: a stack in the heap, so that no depth needs more of the
+// program's own stack (`backend.md`, section 8).
+//
+// An entry is three words. A walk without entries has 0 for the stack, and needs no memory. The block belongs to the
+// walk alone: nobody counts it, and `done` gives it back.
+
+import bounds;
+import memory;
+import raw;
+import sizes;
+
+/// The stack with one entry more.
+pub fn push(stack: u64, a: u64, b: u64, i: u64) -> u64 {
+    let n: u64 = if stack == 0 { 0 } else { raw.load64(stack + 16) };
+    let mut s = stack;
+    if stack == 0 || n == raw.load64(stack + 24) {
+        s = larger(stack, n);
+    }
+    raw.store64(s + 32 + n * 24, a);
+    raw.store64(s + 40 + n * 24, b);
+    raw.store64(s + 48 + n * 24, i);
+    raw.store64(s + 16, n + 1);
+    s
+}
+
+/// A block with about twice the room, or the first one.
+fn larger(stack: u64, n: u64) -> u64 {
+    let bytes = sizes.grown(if n == 0 { 512 } else { 56 + n * 24 });
+    let p = memory.object(bytes, 0, raw.types());
+    if p == 0 { bounds.memory(0); }
+    raw.store64(p + 24, (bytes - 32) / 24);
+    if stack != 0 {
+        raw.copy(p + 32, stack + 32, n * 24);
+        done(stack);
+    }
+    p
+}
+
+/// How many entries there are.
+pub fn size(stack: u64) -> u64 {
+    if stack == 0 { 0 } else { raw.load64(stack + 16) }
+}
+
+/// The word `k` of the last entry, from 0 to 2.
+pub fn last(stack: u64, k: u64) -> u64 {
+    raw.load64(stack + 8 + raw.load64(stack + 16) * 24 + k * 8)
+}
+
+/// Takes the last entry away.
+pub fn pop(stack: u64) {
+    raw.store64(stack + 16, raw.load64(stack + 16) - 1);
+}
+
+pub fn done(stack: u64) {
+    if stack != 0 {
+        memory.release(stack, 32 + raw.load64(stack + 24) * 24);
+    }
+}

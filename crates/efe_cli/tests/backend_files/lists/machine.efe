@@ -5,15 +5,16 @@
 // `n` with a code and a payload, `t` with a length, `:` and as many bytes, `k` for a constant text, or `g` with the
 // number of a list.
 
+import equals;
 import joined;
 import lists;
+import memory;
 import output;
+import pending;
 import raw;
-import shortest;
+import shows;
 import sizes;
-import strings;
 import types;
-import wide;
 import widths;
 
 // From 0 to 7 the lists, or 0. 8 and 9: the code and the payload of the last item. 10: the script. 11: where it goes on.
@@ -97,7 +98,7 @@ fn node(k: u64) -> u64 {
 }
 
 fn step(op: u64) {
-    if op == 97 { let xs = slot(number()); output.number(raw.load64(xs + 16)); output.byte(32); shown2(xs); typed(xs); output.byte(10); return; }
+    if op == 97 { let xs = slot(number()); output.number(raw.load64(xs + 16)); output.byte(32); shows.list(xs); typed(xs); output.byte(10); return; }
     if op == 98 { output.number(full(number())); output.byte(10); return; }
     if op == 113 {
         let mut i: u64 = 0;
@@ -106,8 +107,13 @@ fn step(op: u64) {
         output.byte(10);
         return;
     }
+    if op == 69 { let a = slot(number()); equal(a, slot(number())); return; }
+    if op == 74 { let a = slot(number()); joins(a, slot(number())); return; }
     if op == 119 { raw.store64(raw.state() + 648, number() + 1); return; }
     let r = number();
+    if op == 75 { replace(r, node(number())); return; }
+    if op == 76 { let of = slot(number()); replace(r, types.list_of(of)); return; }
+    if op == 82 { replace(r, record(number(), number(), number())); return; }
     if op == 101 { replace(r, empty(number())); return; }
     if op == 104 { replace(r, lists.make(node(45), 255, 0)); return; }
     if op == 109 { replace(r, made(number())); return; }
@@ -125,6 +131,8 @@ fn step(op: u64) {
     }
     if op == 122 { one(xs, lists.last(xs)); }
     if op == 114 { set_slot(r, many(xs, number())); }
+    if op == 121 { set_slot(r, nested(xs, number())); }
+    if op == 117 { set_slot(r, texts(xs, number())); }
     if op == 105 { let c = number(); let i = number(); item(); set_slot(r, lists.insert(xs, c, i, slot(8), slot(9))); }
     if op == 100 { let c = number(); set_slot(r, lists.remove(xs, c, number())); }
     if op == 115 { let c = number(); let i = number(); item(); set_slot(r, lists.set(xs, c, i, slot(8), slot(9))); }
@@ -169,6 +177,32 @@ fn many(list: u64, n: u64) -> u64 {
     xs
 }
 
+/// A list around the list, and so on, `n` times. Each has a type of its own, around that of the one inside.
+fn nested(list: u64, n: u64) -> u64 {
+    let mut xs = list;
+    let mut i: u64 = 0;
+    while i < n {
+        xs = lists.first(1, 0, xs);
+        i = i + 1;
+    }
+    xs
+}
+
+/// Pushes `n` texts with three bytes, each an object of its own.
+fn texts(list: u64, n: u64) -> u64 {
+    let mut xs = list;
+    let mut i: u64 = 0;
+    while i < n {
+        let p = joined.make(3);
+        raw.store8(p + 32, 97 + i % 26);
+        raw.store8(p + 33, 98);
+        raw.store8(p + 34, 99);
+        xs = lists.push(xs, 0, p);
+        i = i + 1;
+    }
+    xs
+}
+
 /// Replaces the item `i`, which moves out first, as it does in `xs[i] = f(xs[i])`. With `shared`, somebody else gets
 /// hold of the list before the new item is there.
 fn moved(r: u64, xs: u64, shared: u64, i: u64) {
@@ -188,69 +222,16 @@ fn moved(r: u64, xs: u64, shared: u64, i: u64) {
 
 // ----- Showing -----
 
-// The runtime has no recursion, so there is a function for each depth.
-
+/// The item `i` alone, as `print(xs[i])` shows it.
 fn one(xs: u64, i: u64) {
     let c = lists.code(xs, i);
     let p = lists.payload(xs, i);
-    if c != 0 { leaf(c, p); }
+    if c != 0 { shows.number(c, p); }
     if c == 0 {
-        if raw.load32(raw.load64(p + 8) + 4) == 3 { output.text(p); } else { shown1(p); }
+        if raw.load32(raw.load64(p + 8) + 4) == 3 { output.text(p); } else { shows.list(p); }
         raw.drop(p);
     }
     output.byte(10);
-}
-
-fn shown2(xs: u64) {
-    output.byte(91);
-    let mut i: u64 = 0;
-    while i < raw.load64(xs + 16) {
-        if i > 0 { output.text(raw.text(", ")); }
-        let c = lists.code(xs, i);
-        let p = lists.payload(xs, i);
-        if c == 0 && raw.load32(raw.load64(p + 8) + 4) == 6 { shown1(p); } else { leaf(c, p); }
-        if c == 0 { raw.drop(p); }
-        i = i + 1;
-    }
-    output.byte(93);
-}
-
-fn shown1(xs: u64) {
-    output.byte(91);
-    let mut i: u64 = 0;
-    while i < raw.load64(xs + 16) {
-        if i > 0 { output.text(raw.text(", ")); }
-        let c = lists.code(xs, i);
-        let p = lists.payload(xs, i);
-        if c == 0 && raw.load32(raw.load64(p + 8) + 4) == 6 { shown0(p); } else { leaf(c, p); }
-        if c == 0 { raw.drop(p); }
-        i = i + 1;
-    }
-    output.byte(93);
-}
-
-fn shown0(xs: u64) {
-    output.byte(91);
-    let mut i: u64 = 0;
-    while i < raw.load64(xs + 16) {
-        if i > 0 { output.text(raw.text(", ")); }
-        let p = lists.payload(xs, i);
-        leaf(lists.code(xs, i), p);
-        if raw.load32(xs + 4) == 0 { raw.drop(p); }
-        i = i + 1;
-    }
-    output.byte(93);
-}
-
-fn leaf(c: u64, p: u64) {
-    if c == 0 { strings.quoted(p, 0); return; }
-    if c == 1 { output.text(if p == 1 { raw.text("true") } else { raw.text("false") }); return; }
-    if c == 13 { shortest.single(p); return; }
-    if c == 14 { shortest.double(p); return; }
-    if c == 20 { output.text(raw.text("()")); return; }
-    let sign: u64 = if c < 7 || c == 17 { 17 } else { 18 };
-    if wide.below(sign, p) { output.byte(45); }
-    output.number(wide.size_of(sign, p));
 }
 
 /// The type of a list of objects has to hold that of each item. If it doesn't, this says so, and the output differs.
@@ -260,9 +241,64 @@ fn typed(xs: u64) {
     let mut i: u64 = 0;
     while i < raw.load64(xs + 16) {
         let p = raw.load64(xs + 32 + i * 8);
-        if types.joined(of, raw.load64(p + 8)) != of { output.text(raw.text(" of a type that says less")); }
+        if !types.holds(of, raw.load64(p + 8)) { output.text(raw.text(" of a type that says less")); }
         i = i + 1;
     }
+}
+
+// ----- Comparing, and types -----
+
+fn equal(a: u64, b: u64) {
+    output.text(if equals.lists(a, b) { raw.text("true") } else { raw.text("false") });
+    output.byte(10);
+}
+
+/// A type node for the struct (8) or the enum (9) `def`, with `n` parts, which are the lists of numbers that follow.
+fn record(kind: u64, def: u64, n: u64) -> u64 {
+    let p = memory.object(32 + n * 8, kind, raw.types());
+    raw.store32(p + 16, 0);
+    raw.store32(p + 20, n);
+    raw.store64(p + 24, def);
+    let mut i: u64 = 0;
+    while i < n {
+        let part = slot(number());
+        raw.keep(part);
+        raw.store64(p + 32 + i * 8, part);
+        i = i + 1;
+    }
+    p
+}
+
+/// Shows the type that holds both, or `none`, and whether the first one holds the second.
+fn joins(a: u64, b: u64) {
+    let p = types.joined(a, b);
+    if p == 0 { output.text(raw.text("none")); } else { shown(p); }
+    if p == a { output.text(raw.text(" the first")); }
+    if p == b { output.text(raw.text(" the second")); }
+    output.text(if types.holds(a, b) { raw.text(" holds") } else { raw.text(" lacks") });
+    output.byte(10);
+    if p != 0 { raw.drop(p); }
+}
+
+/// A type as its kind, its number and how many parts it has, and then its parts.
+fn shown(p: u64) {
+    let mut stack = pending.push(0, p, 0, 0);
+    while pending.size(stack) > 0 {
+        let x = pending.last(stack, 0);
+        pending.pop(stack);
+        output.number(raw.load32(x + 4));
+        output.byte(58);
+        output.number(raw.load64(x + 24));
+        output.byte(58);
+        let mut i = raw.load32(x + 20);
+        output.number(i);
+        output.byte(32);
+        while i > 0 {
+            i = i - 1;
+            stack = pending.push(stack, raw.load64(x + 32 + i * 8), 0, 0);
+        }
+    }
+    pending.done(stack);
 }
 
 // ----- Every size of a block -----

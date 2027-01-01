@@ -1,0 +1,122 @@
+// `==` of two lists: the same length, and items that are equal in order, as the interpreter has it
+// (`crates/efe_interp/src/interp.rs`, `records_equal`).
+//
+// The same object isn't always equal to itself, since a NaN inside never is. So no address is compared.
+
+import bounds;
+import pending;
+import raw;
+import strings;
+import wide;
+import widths;
+
+/// `a == b`, for two lists of one type. Nothing here calls itself: lists in lists that are still to compare stand in
+/// `pending.efe`. One that is the last item of its list needs no entry there, so a long chain needs no memory.
+pub fn lists(a: u64, b: u64) -> bool {
+    let mut x = a;
+    let mut y = b;
+    let mut i: u64 = 0;
+    let mut stack: u64 = 0;
+    let mut same = begins(x, y);
+    // How many items of `x` are objects. Numbers are compared at once.
+    let mut n = objects(x);
+    while same && (i < n || pending.size(stack) > 0) {
+        if i == n {
+            x = pending.last(stack, 0);
+            y = pending.last(stack, 1);
+            i = pending.last(stack, 2);
+            n = objects(x);
+            pending.pop(stack);
+        } else {
+            let p = raw.load64(x + 32 + i * 8);
+            let q = raw.load64(y + 32 + i * 8);
+            i = i + 1;
+            let kind = raw.load32(raw.load64(p + 8) + 4);
+            if kind == 3 {
+                same = strings.equal(p, q);
+            } else {
+                if kind != 6 { bounds.unfit(); }
+                same = begins(p, q);
+                if same && objects(p) > 0 {
+                    if i < n { stack = pending.push(stack, x, y, i); }
+                    x = p;
+                    y = q;
+                    i = 0;
+                    n = objects(p);
+                }
+            }
+        }
+    }
+    pending.done(stack);
+    same
+}
+
+fn objects(xs: u64) -> u64 {
+    if raw.load32(xs + 4) == 0 { raw.load64(xs + 16) } else { 0 }
+}
+
+/// Whether two lists have the same length and, if they hold numbers, the same ones. Objects are left to the caller.
+fn begins(a: u64, b: u64) -> bool {
+    let n = raw.load64(a + 16);
+    if n != raw.load64(b + 16) { return false; }
+    let tag = raw.load32(a + 4);
+    if n == 0 || tag == 0 || tag == 20 { return true; }
+    if tag != raw.load32(b + 4) { bounds.unfit(); }
+    if tag < 11 { return bytes(a, b, n * widths.step(tag)); }
+    let mut i: u64 = 0;
+    while i < n && item(a, b, tag, i) {
+        i = i + 1;
+    }
+    i == n
+}
+
+/// Whether `n` bytes of items are the same.
+fn bytes(a: u64, b: u64, n: u64) -> bool {
+    let mut i: u64 = 0;
+    // Eight at a time, as long as there are eight.
+    while n - i >= 8 && raw.load64(a + 32 + i) == raw.load64(b + 32 + i) {
+        i = i + 8;
+    }
+    while i < n && raw.load8(a + 32 + i) == raw.load8(b + 32 + i) {
+        i = i + 1;
+    }
+    i == n
+}
+
+/// Whether the items `i` are equal: floats, or numbers without a type.
+fn item(a: u64, b: u64, tag: u64, i: u64) -> bool {
+    if tag == 14 { return float(raw.load64(a + 32 + i * 8), raw.load64(b + 32 + i * 8), tag); }
+    if tag == 13 { return float(raw.load32(a + 32 + i * 4), raw.load32(b + 32 + i * 4), tag); }
+    if tag < 13 { return float(raw.load16(a + 32 + i * 2), raw.load16(b + 32 + i * 2), tag); }
+    if tag < 17 { return float(raw.load8(a + 32 + i), raw.load8(b + 32 + i), tag); }
+    let c = raw.load64(a + 32 + i * 16);
+    let d = raw.load64(b + 32 + i * 16);
+    let v = raw.load64(a + 40 + i * 16);
+    let w = raw.load64(b + 40 + i * 16);
+    if c % 32 == 19 && d % 32 == 19 { return float(v, w, 14); }
+    if c % 32 == 19 || d % 32 == 19 { bounds.unfit(); }
+    v == w && wide.below(c % 32, v) == wide.below(d % 32, w)
+}
+
+/// Whether two floats with these bits are equal. A NaN is equal to nothing, and 0 is equal to -0.
+fn float(v: u64, w: u64, code: u64) -> bool {
+    let sign = half(code);
+    if v % sign > infinity(code) { return false; }
+    v == w || v % sign == 0 && w % sign == 0
+}
+
+/// The bit of the sign.
+fn half(code: u64) -> u64 {
+    if code == 14 { return 9223372036854775808; }
+    if code == 13 { return 2147483648; }
+    if code < 13 { 32768 } else { 128 }
+}
+
+/// The largest bits without the sign that are no NaN: those of infinity, and of 448 in `f8e4m3`, which has none.
+fn infinity(code: u64) -> u64 {
+    if code == 14 { return 9218868437227405312; }
+    if code == 13 { return 2139095040; }
+    if code == 11 { return 31744; }
+    if code == 12 { return 32640; }
+    if code == 15 { 126 } else { 124 }
+}

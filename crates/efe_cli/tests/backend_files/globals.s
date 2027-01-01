@@ -10,14 +10,6 @@ fn.seven:
   mov qword ptr [rsp], rax
   call rt.print.text
   call rt.print.line
-  mov rax, qword ptr [rbp + 16]
-  cmp dword ptr [rax], 0   # count
-  jle .L1000
-  sub dword ptr [rax], 1   # count
-  jne .L1000
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1000:
   # 3:43 const
   # 3:43 return
   mov rax, 7
@@ -58,14 +50,6 @@ fn.print_all:
   mov qword ptr [rsp], rax
   call rt.print.boolean
   call rt.print.line
-  mov rax, qword ptr [rbp + 16]
-  cmp dword ptr [rax], 0   # count
-  jle .L1001
-  sub dword ptr [rax], 1   # count
-  jne .L1001
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1001:
   # 11:22 return
   lea rsp, [rbp]
   pop rbp
@@ -85,14 +69,10 @@ fn.main:
   # 15:20 add
   mov rax, qword ptr [rbp - 16]
   add rax, 1
-  jo .L1002
+  jo .L1000
   mov qword ptr [rbp - 24], rax
   # 15:35 global.get
   mov rax, qword ptr [rip + global.NAME]
-  cmp dword ptr [rax], 0   # count
-  jle .L1003
-  add dword ptr [rax], 1   # count
-.L1003:
   mov qword ptr [rbp - 32], rax
   # 15:5 print
   mov dword ptr [rbp - 4], 4
@@ -108,19 +88,11 @@ fn.main:
   mov qword ptr [rsp], rax
   call rt.print.text
   call rt.print.line
-  mov rax, qword ptr [rbp - 32]
-  cmp dword ptr [rax], 0   # count
-  jle .L1004
-  sub dword ptr [rax], 1   # count
-  jne .L1004
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1004:
   # 13:11 return
   lea rsp, [rbp]
   pop rbp
   ret
-.L1002:
+.L1000:
   mov dword ptr [rbp - 4], 3
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rsp], rax
@@ -179,7 +151,7 @@ fn.BIG$20$init:
   # 7:11 if
   mov rax, qword ptr [rbp - 24]
   test rax, rax
-  je .L1005
+  je .L1001
   # 7:24 global.get
   mov rax, qword ptr [rip + global.$3b1$]
   mov qword ptr [rbp - 40], rax
@@ -193,14 +165,14 @@ fn.BIG$20$init:
   # 7:24 yield
   mov rax, qword ptr [rbp - 48]
   mov qword ptr [rbp - 32], rax
-  jmp .L1006
-.L1005:
+  jmp .L1002
+.L1001:
   # 7:11 const
   # 7:11 yield
   mov rax, 0
   mov qword ptr [rbp - 32], rax
-  jmp .L1006
-.L1006:
+  jmp .L1002
+.L1002:
   # 7:11 return
   mov rax, qword ptr [rbp - 32]
   lea rsp, [rbp]
@@ -228,10 +200,6 @@ fn.NOTHING$20$init:
   mov dword ptr [rbp - 4], 0
   # 9:25 global.get
   mov rax, qword ptr [rip + global.NAME]
-  cmp dword ptr [rax], 0   # count
-  jle .L1007
-  add dword ptr [rax], 1   # count
-.L1007:
   mov qword ptr [rbp - 16], rax
   # 9:15 call
   mov dword ptr [rbp - 4], 6

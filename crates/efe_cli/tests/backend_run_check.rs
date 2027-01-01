@@ -203,13 +203,6 @@ fn random(seed: u64, steps: u64) {
         raw.store64(place + 8, size);
         i = i + 1;
     }
-    i = 0;
-    while i < 640 {
-        let left = raw.load64(table + 32 + i);
-        if left != 0 { raw.drop(left); }
-        i = i + 16;
-    }
-    raw.drop(table);
     output.number(bad);
     output.byte(32);
     output.number(none);

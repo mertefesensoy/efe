@@ -32,6 +32,8 @@ const COMPILER: &[Change] = &[
     Row(name: \"lists.set\", args: [\"u64\", \"u64\", \"u64\", \"u64\", \"u64\"], result: \"u64\"),
     Row(name: \"lists.concat\", args: [\"u64\", \"u64\"], result: \"u64\"),
     Row(name: \"lists.slice\", args: [\"u64\", \"u64\", \"u64\", \"u64\", \"u64\"], result: \"u64\"),
+    Row(name: \"equals.lists\", args: [\"u64\", \"u64\"], result: \"bool\"),
+    Row(name: \"shows.list\", args: [\"u64\"], result: \"()\"),
     Row(name: \"fail.internal\", args: [\"u64\"], result: \"()\"),\n",
     ),
     (
@@ -61,64 +63,61 @@ const COMPILER: &[Change] = &[
     ),
     (
         "backend/count.efe",
-        "    let less = if s.out.other_counts { \"  sub dword ptr [rip + rt.raw.alive], 1\\n\" } else { \"\" };\n",
-        "    let less = \"\";\n",
-    ),
-    (
-        "backend/count.efe",
-        "    s.code = s.code + \"  mov rax, qword ptr [rbp + 16]\\n",
-        "    s.code = s.code + \"  sub dword ptr [rip + rt.raw.alive], 1\\n  mov rax, qword ptr [rbp + 16]\\n",
-    ),
-    (
-        "backend/count.efe",
-        "    if what == \"keep\" { keep(s) } else { drop(s) }\n",
+        "    let after = f\".L{s.out.label}\";\n",
         "    if what == \"linked\" {
         s.code = s.code + \"  mov rax, qword ptr [rax]   # count\\n\";
         return s;
     }
+    // The link of a dead object: the next one's address, divided by 16, above the 20 bits of its own tag.
     let link = \"  mov edx, dword ptr [rax + 4]\\n  shl rcx, 16\\n  or rcx, rdx\\n  mov qword ptr [rax], rcx   # count\\n\";
     if what == \"link\" {
         s.code = s.code + state.load(\"rcx\", s.values[args[1].n]) + link;
         return s;
     }
-    if what == \"drop_later\" {
-        s = sound(s);
-        let after = f\".L{s.out.label}\";
-        s.out.label = s.out.label + 1;
-        let one = number(s.out, 1) - number(s.out, 0);
-        let at_zero = if s.out.other_counts { \"  cmp dword ptr [rax], 1   # count\\n\" } else { \"\" };
-        s.code = s.code + state.load(\"rcx\", s.values[args[1].n])
-            + f\"  cmp dword ptr [rax], 0   # count\\n  jle {after}\\n  sub dword ptr [rax], {one}   # count\\n\" + at_zero + f\"  jne {after}\\n\"
-            + link + f\"  mov rcx, rax\\n{after}:\\n  mov rax, rcx\\n\";
-        return s;
-    }
-    if what == \"keep\" { keep(s) } else { drop(s) }
+    let after = f\".L{s.out.label}\";
 ",
     ),
     (
+        "backend/count.efe",
+        "    // `drop`: one holder less.",
+        "    if what == \"drop_later\" {
+        // `rcx` is the first object of the chain, and then this one if nobody holds it any more.
+        s.code = s.code + state.load(\"rcx\", s.values[args[1].n])
+            + f\"  cmp dword ptr [rax], 0   # count\\n  jle {after}\\n  sub dword ptr [rax], 1   # count\\n  jne {after}\\n\"
+            + link + f\"  mov rcx, rax\\n{after}:\\n  mov rax, rcx\\n\";
+        return s;
+    }
+    // `drop`: one holder less.",
+    ),
+    (
         "backend/data.efe",
-        "    out = out + f\".p2align 4\\ntype.str:\\n  .long {constant}, 3\\n  .quad 0, 0, 0\\n\";\n",
-        "    out = out + nodes(constant);\n",
+        "  .quad 0, {n}, {n}\\n\"",
+        "  .quad type.str\\n  .quad {n}, {n}\\n\"",
+    ),
+    (
+        "backend/data.efe",
+        "    out = out + \".p2align 4\\ntype.str:\\n  .long 0, 3\\n  .quad 0, 0, 0\\n\";\n",
+        "    out = out + nodes();\n",
     ),
     (
         "backend/data.efe",
         "fn table(log2: i64,",
         "/// The type nodes without parts, and behind them a list of each (`runtime/types.efe`): 48 bytes for each node. Then
 /// an empty list of each, with 32 bytes.
-fn nodes(constant: i64) -> str {
+fn nodes() -> str {
     let mut out = \".p2align 4\\n\";
     for k in 0..24 {
-        out = out + label(k) + f\":\\n  .long {constant}, {kind(k)}\\n  .quad type.0\\n  .long {flags(k) + 8}, 0\\n\"
+        out = out + label(k) + f\":\\n  .long 0, {kind(k)}\\n  .quad type.0\\n  .long {flags(k) + 8}, 0\\n\"
             + f\"  .quad {if k < 20 { k } else { 0 }}, 0, 0\\n\";
     }
     for k in 0..24 {
-        out = out + label(k + 24) + f\":\\n  .long {constant}, 6\\n  .quad type.0\\n  .long {flags(k) + 8}, 1\\n  .quad 0\\n  .quad \" + label(k)
+        out = out + label(k + 24) + f\":\\n  .long 0, 6\\n  .quad type.0\\n  .long {flags(k) + 8}, 1\\n  .quad 0\\n  .quad \" + label(k)
             + \"\\n  .quad 0\\n\";
     }
     for k in 0..24 {
         let tag = if k == 21 { 255 } else if k == 18 || k == 19 { 17 } else if k > 20 { 0 } else { k };
         let room = if k == 20 { 9223372036854775807 } else { 0 };
-        out = out + f\"empty.{k}:\\n  .long {constant}, {tag}\\n  .quad \" + label(k + 24) + f\"\\n  .quad 0, {room}\\n\";
+        out = out + f\"empty.{k}:\\n  .long 0, {tag}\\n  .quad \" + label(k + 24) + f\"\\n  .quad 0, {room}\\n\";
     }
     out
 }
@@ -172,7 +171,7 @@ pub fn drop_later(p: u64, head: u64) -> u64 { 0 }
 
 /// Windows' handle of stdout",
     ),
-    ("runtime.efe", "import free;\n", "import free;\nimport lists;\n"),
+    ("runtime.efe", "import free;\n", "import equals;\nimport free;\nimport lists;\nimport shows;\n"),
 ];
 
 /// Only these tests have them: the script in place of a text, a limit on the blocks that Windows gives, how many objects
