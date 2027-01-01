@@ -70,8 +70,6 @@ mod misfits;
 mod moves;
 mod ops;
 mod parse;
-#[doc(hidden)]
-pub mod probe;
 #[cfg(test)]
 mod put_back;
 mod rng;
