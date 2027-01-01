@@ -4,11 +4,13 @@
 
 mod backend_common;
 
+use std::process::Command;
+
 use backend_common::float_text::{self, A_ROUND};
 use backend_common::floats;
-use backend_common::native::{agrees, show, whole_cases};
+use backend_common::native::{agrees, build, folder, output, show, whole_cases};
 use backend_common::random::seeds;
-use backend_common::{file, program, text};
+use backend_common::{compile, file, program, text};
 
 /// Runs a program natively and in the interpreter, and compares both with what Rust says.
 #[track_caller]
@@ -92,4 +94,25 @@ fn float_programs_print() {
         let ran = agrees(&format!("float_programs_print{seed}"), &program(&source));
         assert_eq!(ran.status.code(), Some(0), "seed {seed}: {}", show(&ran));
     }
+}
+
+/// A constant that no `f32` holds, which the checker refuses. In an IR that somebody wrote it stops
+/// the program where it meets an `f32`, and `f32(…)` makes an infinity of it.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn a_constant_too_large_for_an_f32_stops() {
+    let mut program = program(
+        "fn same(a: f32) -> f32 { a }\nfn main() {\n    let n = 2.5;\n    print(n, f32(n));\n    print(same(n));\n}\n",
+    );
+    let old = "const 2.5 : {float}";
+    assert_eq!(program.ir.matches(old).count(), 1, "{}", program.ir);
+    program.ir = program.ir.replace(old, "const -1e39 : {float}");
+    let folder = folder("a_constant_too_large_for_an_f32_stops");
+    let got = compile(&[program]).remove(0);
+    let ran = output(&mut Command::new(build(&folder, &got, &str::to_owned)));
+    assert_eq!(ran.status.code(), Some(3), "{}", show(&ran));
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "-1e39 -inf\n");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    let why = "runtime error: can't convert -1e39 to `f32`, whose largest finite value is 3.4028235e38\n  --> main.efe:5:16\n";
+    assert!(said.starts_with(why), "{said}");
 }
