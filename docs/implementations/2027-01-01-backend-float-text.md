@@ -83,7 +83,7 @@ aren't all ones. The smallest size that rounds to an infinity is the middle betw
 ## 6. Verification
 
 **The normal run** of the branch, with the runtime of lane B's first milestone: [53139646433](https://github.com/mertefesensoy/efe/actions/runs/53139646433). Linux: 1535 tests passed and 8 are
-left out. Windows: 62 and 62 passed. After it, one special case was taken out (the last planted fault below), and the same run passes with that.
+left out. Windows: 62 and 62 passed. After it, one special case was taken out (the last planted fault below). The run of the branch's last commit covers that.
 The tests of this step compare each native program with `efe run`, byte for byte. Those of the first three points also compare it with what Rust computes:
 
 - **Printing:** every power of 2 of both types with the numbers beside it and the other sign; each power of ten from 1e-8 to 1e20, and 16 hard numbers, each with four neighbours in both types,
@@ -107,7 +107,7 @@ floats as whole numbers beside the 2,619 numbers that fit. No difference.
 | `adapted` | None in `global.get`; the check also in `f32(…)`; an infinity refused; the sign not left out; another number in the error; `f64` in the error; every constant taken as one that fits |
 | Refusals | `adapt` of a float to any type; `convert` to a number without a type |
 
-The golden notices most of them by itself, since it has the text. Of the 16 that change what a program does, 15 were also noticed by a native program. For the other, every constant taken as one that fits, the
+The golden notices most of them by itself, since it has the text. Of the 17 that change what a program does, 16 were also noticed by a native program. For the other, every constant taken as one that fits, the
 native test wasn't among those that were run; a test of the text noticed it.
 
 **The one that nothing noticed** was a case of its own for a constant in `f32(…)`. Without it, the program makes the same infinity while it runs. So the case changed no result, and it is gone.
