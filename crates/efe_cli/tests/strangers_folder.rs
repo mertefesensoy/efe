@@ -1,0 +1,176 @@
+//! `efe` in a folder that somebody else has made: it reads only ordinary files, so nothing there can make it
+//! wait for ever or fill the memory, and it never writes over a source file.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A folder for one test, removed when dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("efe_stranger_{}_{tag}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("make a folder");
+        Self(path)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.0.join(name);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("make a folder");
+        std::fs::write(path, text).expect("write a file");
+    }
+
+    fn read(&self, name: impl AsRef<Path>) -> Vec<u8> {
+        std::fs::read(self.0.join(name)).expect("read a file")
+    }
+
+    fn efe(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_efe"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .expect("run the efe binary")
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const APP: &str = "import parts.one;\nfn main() { print(one.f()); }\n";
+const ONE: &str = "pub fn f() -> i64 { 1 }\n";
+
+#[test]
+fn efe_ir_never_writes_over_a_source_file() {
+    let folder = Folder::new("ir");
+    folder.write("own.efe", "fn main() { }\n");
+    folder.write("app.efe", APP);
+    folder.write("parts/one.efe", ONE);
+    let refuses = |file: &str, out: &str, source: &str| {
+        let got = folder.efe(&["ir", file, "-o", out]);
+        let said = String::from_utf8_lossy(&got.stderr).into_owned();
+        assert_eq!(got.status.code(), Some(2), "{file} {out}: {said}");
+        assert_eq!(
+            said,
+            format!("error: `efe ir` won't write {out}, because it is the source file {source}\n")
+        );
+    };
+    refuses("own.efe", "own.efe", "own.efe");
+    refuses("own.efe", "parts/../own.efe", "own.efe");
+    refuses("app.efe", "app.efe", "app.efe");
+    let one = Path::new(".").join("parts").join("one.efe");
+    refuses("app.efe", "parts/one.efe", one.to_str().unwrap());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("own.efe", folder.0.join("link.ir")).expect("make a link");
+        refuses("own.efe", "link.ir", "own.efe");
+    }
+    assert_eq!(folder.read("own.efe"), b"fn main() { }\n");
+    assert_eq!(folder.read("app.efe"), APP.as_bytes());
+    assert_eq!(folder.read("parts/one.efe"), ONE.as_bytes());
+
+    // A file that isn't part of the program is replaced, as before, and so is an older result.
+    for file in ["own.efe", "app.efe"] {
+        for _ in 0..2 {
+            let got = folder.efe(&["ir", file, "-o", "out.ir"]);
+            assert_eq!(got.status.code(), Some(0));
+            assert_eq!(folder.read("out.ir"), folder.efe(&["ir", file]).stdout);
+        }
+    }
+}
+
+/// Pipes, and devices without an end. If one were read, the command would wait or fill the memory. So each one
+/// has 10 seconds, and 4 GiB where the shell can set a limit.
+#[cfg(unix)]
+mod not_ordinary {
+    use super::{APP, Folder};
+    use std::os::unix::fs::symlink;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// The exit status and stderr of a command that has to end.
+    #[track_caller]
+    fn ends(folder: &Folder, args: &[&str]) -> (Option<i32>, String) {
+        let mut child = Command::new("sh")
+            .args(["-c", "ulimit -v 4194304 2>/dev/null; exec \"$0\" \"$@\""])
+            .arg(env!("CARGO_BIN_EXE_efe"))
+            .args(args)
+            .current_dir(&folder.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run the efe binary");
+        let begin = Instant::now();
+        while child.try_wait().expect("ask for the command").is_none() {
+            if begin.elapsed() > Duration::from_secs(10) {
+                child.kill().expect("end the command");
+                child.wait().expect("the end of the command");
+                panic!("{args:?} didn't end");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let out = child.wait_with_output().expect("stderr");
+        let said = String::from_utf8(out.stderr).expect("UTF-8");
+        (out.status.code(), said)
+    }
+
+    fn pipe(folder: &Folder, name: &str) {
+        let made = Command::new("mkfifo").arg(folder.0.join(name)).status();
+        assert!(made.expect("run mkfifo").success());
+    }
+
+    #[test]
+    fn an_import() {
+        let folder = Folder::new("import");
+        folder.write("app.efe", APP);
+        std::fs::create_dir(folder.0.join("parts")).expect("make a folder");
+        let one = folder.0.join("parts/one.efe");
+        pipe(&folder, "pipe");
+        let refuses = |what: &str| {
+            for command in ["check", "ir", "run", "build"] {
+                let (status, said) = ends(&folder, &[command, "app.efe"]);
+                assert_eq!(status, Some(1), "{what}: {said}");
+                let want = "error: cannot read ./parts/one.efe: it isn't an ordinary file\n --> app.efe:1:1\n";
+                assert!(said.starts_with(want), "{what}: {said}");
+            }
+        };
+        pipe(&folder, "parts/one.efe");
+        refuses("a pipe");
+        for target in ["../pipe", "/dev/zero", "/dev/null"] {
+            std::fs::remove_file(&one).expect("remove the old one");
+            symlink(target, &one).expect("make a link");
+            refuses(target);
+        }
+        // A link to an ordinary file is fine.
+        std::fs::remove_file(&one).expect("remove the old one");
+        folder.write("real.txt", super::ONE);
+        symlink("../real.txt", &one).expect("make a link");
+        assert_eq!(ends(&folder, &["check", "app.efe"]).0, Some(0));
+    }
+
+    #[test]
+    fn the_first_file() {
+        let folder = Folder::new("first");
+        pipe(&folder, "pipe.efe");
+        symlink("/dev/zero", folder.0.join("zero.efe")).expect("make a link");
+        for file in ["pipe.efe", "zero.efe", "/dev/zero"] {
+            for command in ["check", "ir", "run", "build"] {
+                let want = format!("error: cannot read {file}: it isn't an ordinary file\n");
+                assert_eq!(ends(&folder, &[command, file]), (Some(2), want));
+            }
+        }
+        // A folder and a file that isn't there keep their own errors.
+        for file in [".", "gone.efe"] {
+            let (status, said) = ends(&folder, &["check", file]);
+            assert_eq!(status, Some(2));
+            assert!(
+                said.starts_with(&format!("error: cannot read {file}: ")),
+                "{said}"
+            );
+            assert!(!said.contains("ordinary"), "{said}");
+        }
+    }
+}

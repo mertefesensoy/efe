@@ -100,10 +100,7 @@ fn load_with(
     if imports.is_empty() {
         return Ok(None);
     }
-    let root = entry
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let root = root(entry);
     let entry_identity = entry.canonicalize().ok();
     let mut stack = vec![File {
         module: None,
@@ -151,6 +148,22 @@ fn load_with(
         }
     }
     Ok(Some(sources))
+}
+
+/// The folder where the imports of a program start: that of its entry file.
+fn root(entry: &Path) -> &Path {
+    entry
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// The file of a module that [`load`] has found. The path in [`Sources`] is a text for messages.
+pub(super) fn path_of(entry: &Path, module: &str) -> PathBuf {
+    let mut path = root(entry).to_owned();
+    path.extend(module.split('.'));
+    path.as_mut_os_string().push(".efe");
+    path
 }
 
 fn imports(path: &Path, text: &str, parsed: &ParseOutput<'_>) -> Result<Vec<Import>, Report> {

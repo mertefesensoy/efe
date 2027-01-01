@@ -25,8 +25,8 @@ use efe_parser::Span;
 use efe_resolve::{LineIndex, Sources};
 
 use crate::{
-    RUN_STACK, USAGE, compile_path, entry_args, on_big_stack, read_source, shown, toolchain,
-    with_path,
+    RUN_STACK, USAGE, compile_path, entry_args, on_big_stack, read_source, shown, source_at,
+    toolchain, with_path,
 };
 
 /// How the backend starts the message for a part of the language that it doesn't cover.
@@ -115,31 +115,23 @@ impl Outputs {
 
     /// Why these files can't be written, if one is a source file of the program or two are
     /// the same.
-    fn conflict(&self, sources: &[&Path]) -> Option<String> {
+    fn conflict(&self, entry: &Path, sources: Option<&Sources>) -> Option<String> {
         let all = self.all();
         for (i, path) in all.iter().enumerate() {
-            let shown = shown(path);
-            if let Some(source) = sources.iter().find(|s| same_file(s, path)) {
-                let source = crate::shown(source);
-                return Some(format!(
-                    "`efe build` won't write {shown}, because it is the source file {source}"
-                ));
+            if let Some(message) = source_at(path, entry, sources, "build") {
+                return Some(message);
             }
             // Some systems take `app.IR` and `app.ir` for one file.
             let same = |p: &&Path| p.as_os_str().eq_ignore_ascii_case(path);
             if all[..i].iter().any(same) {
                 return Some(format!(
-                    "`--keep` writes {shown} too, so `-o` needs another name"
+                    "`--keep` writes {} too, so `-o` needs another name",
+                    shown(path)
                 ));
             }
         }
         None
     }
-}
-
-/// Whether both paths lead to one file that exists.
-fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// A source file of the program: its module (`""` for the entry file), its path and its text.
@@ -149,8 +141,7 @@ struct Source {
     text: String,
 }
 
-/// The program's files, the entry file first. `entry` is its path as it was typed, because
-/// `conflict` opens it.
+/// The program's files, the entry file first. `entry` is its path as it was typed.
 fn source_files(entry: &str, src: &str, sources: Option<&Sources>) -> Vec<Source> {
     let mut out = vec![Source {
         module: String::new(),
@@ -216,8 +207,7 @@ fn run(request: &Request) -> Result<String, Failed> {
 
     let files = source_files(&named, &text, sources.as_ref());
     let outputs = Outputs::new(request);
-    let paths: Vec<&Path> = files.iter().map(|f| Path::new(&f.path)).collect();
-    if let Some(message) = outputs.conflict(&paths) {
+    if let Some(message) = outputs.conflict(entry, sources.as_ref()) {
         return Err(refuse(message));
     }
     let ir = match &sources {

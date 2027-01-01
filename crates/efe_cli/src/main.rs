@@ -212,7 +212,8 @@ fn ir_args(args: impl Iterator<Item = OsString>) -> Result<(OsString, Option<OsS
 /// Checks one file and prints its IR on stdout, or with `-o` writes exactly
 /// its bytes to `out` (decisions 234 and 237): the canonical text an IR
 /// reader accepts, whatever the shell would do to stdout. Diagnostics go to
-/// stderr as for `efe check`, and a failed check writes nothing.
+/// stderr as for `efe check`, and a failed check writes nothing. A source file of
+/// the program is never written over.
 fn ir_file(file: &OsString, out: Option<&std::ffi::OsStr>) -> ExitCode {
     let path = Path::new(file);
     let shown = shown(path);
@@ -225,15 +226,22 @@ fn ir_file(file: &OsString, out: Option<&std::ffi::OsStr>) -> ExitCode {
     };
     let result = on_big_stack(CHECK_STACK, || ir_source(path, &shown, &text));
     match result {
-        Ok(Ok(ir)) => match out {
+        Ok(Ok((ir, sources))) => match out.map(Path::new) {
             None => write_stdout(&ir),
-            Some(out) => match efe_interp::write_file(Path::new(out), ir.as_bytes()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("error: cannot write {}: {e}", shown(Path::new(out)));
-                    ExitCode::from(2)
+            Some(out) => {
+                let write = || {
+                    efe_interp::write_file(out, ir.as_bytes())
+                        .map_err(|e| format!("cannot write {}: {e}", crate::shown(out)))
+                };
+                let refused = source_at(out, path, sources.as_ref(), "ir");
+                match refused.map_or_else(write, Err) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(message) => {
+                        eprintln!("error: {message}");
+                        ExitCode::from(2)
+                    }
                 }
-            },
+            }
         },
         Ok(Err(report)) => {
             eprint!("{report}");
@@ -246,9 +254,14 @@ fn ir_file(file: &OsString, out: Option<&std::ffi::OsStr>) -> ExitCode {
     }
 }
 
-/// The IR text of `src`, or the report to print instead: every diagnostic
-/// and the summary line, or the verifier's findings.
-fn ir_source(entry: &Path, path: &str, src: &str) -> Result<String, String> {
+/// The IR text of `src` with the program's files, if there is more than one, or
+/// the report to print instead: every diagnostic and the summary line, or the
+/// verifier's findings.
+fn ir_source(
+    entry: &Path,
+    path: &str,
+    src: &str,
+) -> Result<(String, Option<efe_resolve::Sources>), String> {
     let (module, sources) = compile_path(entry, path, src)?;
     let broken = efe_ir::verify(&module);
     if !broken.is_empty() {
@@ -258,10 +271,11 @@ fn ir_source(entry: &Path, path: &str, src: &str) -> Result<String, String> {
         }
         return Err(out);
     }
-    Ok(match &sources {
+    let ir = match &sources {
         Some(sources) => efe_ir::print_sources(&module, sources),
         None => efe_ir::print(&module, src),
-    })
+    };
+    Ok((ir, sources))
 }
 
 fn compile_path(
@@ -538,9 +552,46 @@ fn shown(path: &Path) -> String {
     visible(&path.display().to_string()).into_owned()
 }
 
+/// Why a command can't write `out`: it is one of the program's source files, also under another
+/// name. `None` if it may. `entry` is the file that the command got.
+fn source_at(
+    out: &Path,
+    entry: &Path,
+    sources: Option<&efe_resolve::Sources>,
+    command: &str,
+) -> Option<String> {
+    let modules = sources.into_iter().flat_map(efe_resolve::Sources::files);
+    let modules = modules.filter_map(|file| Some(modules::path_of(entry, file.module.as_ref()?)));
+    let source = std::iter::once(entry.to_owned())
+        .chain(modules)
+        .find(|source| same_file(source, out))?;
+    Some(format!(
+        "`efe {command}` won't write {}, because it is the source file {}",
+        shown(out),
+        shown(&source)
+    ))
+}
+
+/// Whether both paths lead to one file that exists.
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Reads a file as UTF-8 text. The lexer works on `&str`, so invalid UTF-8 is
 /// rejected here, at the boundary, with the offset of the first bad byte.
+///
+/// Only an ordinary file is read, after following links. A pipe in a stranger's
+/// folder would let the command wait for ever, and a device such as `/dev/zero`
+/// has no end. The question comes before the file is opened, because opening a
+/// pipe already waits. What can't be asked, and a folder, get the error of
+/// reading them.
 fn read_source(path: &Path) -> Result<String, String> {
+    if std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
+        return Err(format!(
+            "cannot read {}: it isn't an ordinary file",
+            shown(path)
+        ));
+    }
     let bytes = std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", shown(path)))?;
     String::from_utf8(bytes).map_err(|err| {
         let offset = err.utf8_error().valid_up_to();
