@@ -152,7 +152,7 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
          4 |     print(\"ü\", exp(1.5));\n  \
            |                ^^^^^^^^\n  \
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
-         whole numbers of every type, `f32`, `f64`, `bool`, constants outside functions, functions, `if`, `match`, `while` loops, \
+         whole numbers of every type, `f32`, `f64`, `bool`, `str`, f-strings, constants outside functions, functions, `if`, `match`, `while` loops, \
          `for` loops over a range and printing so far\n  \
            = note: for a bug report: the native backend can't compile `exp` yet\n",
         path.display()

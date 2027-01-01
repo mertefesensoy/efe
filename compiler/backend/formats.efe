@@ -1,0 +1,88 @@
+// The code that makes a text of a value, for `str(x)` and the parts of an f-string, and that reads a value from a
+// text. The runtime does the work (`runtime/format.efe`, `parse.efe` and `texts.efe`).
+//
+// **Between `texts.begin` and `texts.end` stands nothing but the calls that write one value.** All parts of an f-string
+// are ops of their own, so a part that calls a function with an f-string is finished before the next one begins.
+
+import backend.count;
+import backend.floats;
+import backend.number;
+import backend.printing;
+import backend.specs;
+import backend.state;
+import backend.weak;
+import ir.module as m;
+
+/// `str(a)`: what `print` shows. A text stays the same object, with one more holder.
+pub fn shown(s0: state.State, b: m.Body, o: m.Op, a: m.ValueId) -> state.State {
+    let mut s = state.placed(s0, o);
+    if s.module.types[b.values[a.n].n] == m.Type.Str {
+        s.code = s.code + state.load("rax", s.values[a.n]);
+        return state.store(count.keep(s), o);
+    }
+    s = state.call(s, "rt.texts.begin", []);
+    let module = s.module;
+    s = printing.printed(s, module, b, a);
+    state.store(state.call(s, "rt.texts.end", []), o)
+}
+
+/// `a` by the format spec `of`, a constant that `facts` has read already.
+pub fn formatted(s0: state.State, b: m.Body, o: m.Op, a: m.ValueId, of: m.ValueId) -> state.State {
+    let spec = match s0.values[of.n] {
+        state.Where.Text(n) => specs.read(s0.out.data.texts[n]),
+        _ => { return state.missing(s0, o); }
+    };
+    let e = number.elem(s0.module, b.values[a.n]);
+    let is_text = s0.module.types[b.values[a.n].n] == m.Type.Str;
+    let writes = spec.places || spec.based;
+    if !spec.wide && !writes {
+        return shown(s0, b, o, a);
+    }
+    let mut s = state.placed(s0, o);
+    if is_text {
+        // `texts.padded` takes it.
+        s.code = s.code + state.load("rax", s.values[a.n]);
+        s = count.keep(s);
+    } else {
+        s = state.call(s, "rt.texts.begin", []);
+        if writes {
+            let side = match s.values[a.n] {
+                state.Where.Pair(..) => state.side(s.values[a.n]),
+                state.Where.Home(at) => weak.Side(payload: f"qword ptr [{at}]", code: f"{number.code_of(e)}"),
+                state.Where.Number(digits) => weak.Side(payload: digits, code: if e == m.Elem.WeakInt { weak.code_of(digits) } else { f"{number.code_of(e)}" }),
+                // No number is anywhere else. The assembler stops at this.
+                _ => weak.Side(payload: "no payload", code: "no code"),
+            };
+            let name = if spec.based { "rt.format.whole" } else { "rt.format.float" };
+            s.code = s.code + number.moved("rax", side.code) + f"  mov qword ptr [{state.slot(0)}], rax\n" + number.moved("rax", side.payload)
+                + f"  mov qword ptr [{state.slot(1)}], rax\n" + state.pass(2, s.values[of.n]);
+            s = state.calling(s, name, 3);
+            s.code = s.code + f"  call {name}\n";
+        } else {
+            let module = s.module;
+            s = printing.printed(s, module, b, a);
+        }
+        s = state.call(s, "rt.texts.end", []);
+    }
+    if spec.wide {
+        let numeric = if is_text || e == m.Elem.Bool { "0" } else { "1" };
+        s.code = s.code + f"  mov qword ptr [{state.slot(0)}], rax\n" + state.pass(1, s.values[of.n]) + state.pass(2, state.Where.Number(digits: numeric));
+        s = state.calling(s, "rt.texts.padded", 3);
+        s.code = s.code + "  call rt.texts.padded\n";
+    }
+    state.store(s, o)
+}
+
+/// The value of the type of `o` that the text `a` says.
+pub fn parsed(s0: state.State, o: m.Op, a: m.ValueId) -> state.State {
+    let mut s = state.placed(s0, o);
+    let of = number.elem(s.module, o.ty);
+    if of == m.Elem.Bool {
+        return state.store(state.call(s, "rt.parse.boolean", [a]), o);
+    }
+    let name = if number.width(of) > 0 { "rt.parse.whole" } else { "rt.parse.float" };
+    s.code = s.code + state.pass(0, s.values[a.n]) + state.pass(1, state.Where.Number(digits: f"{number.code_of(of)}"));
+    s = state.calling(s, name, 2);
+    s.code = s.code + f"  call {name}\n";
+    state.store(s, o)
+}
