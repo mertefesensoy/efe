@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use efe_lexer::visible;
 use efe_parser::Span;
 use efe_resolve::LineIndex;
 
@@ -144,6 +145,7 @@ fn render_error(
     let lines = LineIndex::new(src);
     let user_lines = LineIndex::new(prelude_src);
     let (line, col) = lines.position(span.start);
+    let path = visible(path);
     let report = efe_lexer::render_report(src, span, line, col, &err.message, err.hint.as_deref());
     let mut out = String::with_capacity(report.len() + 64);
     for (i, l) in report.split_inclusive('\n').enumerate() {
@@ -177,7 +179,10 @@ fn render_error(
                 None => (call_path, call_lines.position(call.start)),
             },
         };
-        out.push_str(&format!("{gutter}= note: called from {file}:{l}:{c}\n"));
+        out.push_str(&format!(
+            "{gutter}= note: called from {}:{l}:{c}\n",
+            visible(file)
+        ));
     }
     out
 }

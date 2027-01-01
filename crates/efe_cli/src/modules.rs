@@ -6,10 +6,11 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use efe_lexer::visible;
 use efe_parser::{ParseOutput, Span};
 use efe_resolve::{LineIndex, Sources};
 
-use crate::{read_source, with_path};
+use crate::{read_source, shown, with_path};
 
 type Report = (String, usize);
 
@@ -196,14 +197,14 @@ fn find_module(
         // also find differently cased entries. Match the stored names first.
         let listing = directories
             .listing(&path)
-            .map_err(|err| format!("cannot find module `{module}` in {}: {err}", path.display()))?;
+            .map_err(|err| format!("cannot find module `{module}` in {}: {err}", shown(&path)))?;
         if !listing.names.contains(OsStr::new(&name)) {
             if let Some(err) = &listing.error {
-                return Err(format!("cannot read {}: {err}", path.display()));
+                return Err(format!("cannot read {}: {err}", shown(&path)));
             }
             return Err(format!(
                 "cannot find module `{module}`: expected exact on-disk name `{name}` in {}",
-                path.display()
+                shown(&path)
             ));
         }
         path.push(name);
@@ -248,9 +249,9 @@ fn cycle(stack: &[File], start: usize, closing: Span) -> Report {
         let _ = writeln!(
             report,
             "  = note: {} imports {} at {}:{line}:{col}",
-            name(file),
-            name(target),
-            file.path.display()
+            visible(name(file)),
+            visible(name(target)),
+            shown(&file.path)
         );
     }
     report.push('\n');

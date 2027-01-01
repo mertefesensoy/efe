@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::chars::is_line_break;
+use crate::visible::{visible, visible_line, width};
 use crate::{LexError, Span};
 
 /// Renders `err` as a multi-line report: the message, its position, the source
@@ -22,6 +23,10 @@ use crate::{LexError, Span};
 /// multi-byte characters such as `θ`. Tabs before the span are copied into the
 /// caret line so the carets stay aligned in a terminal. Wide characters such as
 /// CJK or emoji still take one caret each.
+///
+/// Control characters, and those that change the direction of text, are shown as
+/// `\u{1b}` everywhere in the report ([`visible`]). The carets cover that whole form,
+/// and the position still counts one column for it. Only a tab in the source line stays.
 ///
 /// `src` should be the text `err` came from. Never panics: a span that does not
 /// fit `src` is clamped to it.
@@ -141,35 +146,39 @@ fn render(
     let before = src.get(line_start..start).unwrap_or("");
     let marked = src.get(start..end.min(line_end)).unwrap_or("");
 
-    let padding: String = before
-        .chars()
-        .map(|c| if c == '\t' { '\t' } else { ' ' })
-        .collect();
-    let carets = "^".repeat(marked.chars().count().max(1));
+    let mut padding = String::new();
+    for c in before.chars() {
+        if c == '\t' {
+            padding.push('\t');
+        } else {
+            padding.extend(std::iter::repeat_n(' ', width(c)));
+        }
+    }
+    let carets = "^".repeat(marked.chars().map(width).sum::<usize>().max(1));
 
     let line_no = line.to_string();
     let gutter = " ".repeat(line_no.len());
 
     let mut out = String::new();
     // Writing to a String cannot fail.
-    let _ = writeln!(out, "error: {message}");
+    let _ = writeln!(out, "error: {}", visible(message));
     let _ = writeln!(out, "{gutter}--> {line}:{col}");
     let _ = writeln!(out, "{gutter} |");
-    let _ = writeln!(out, "{line_no} | {line_text}");
+    let _ = writeln!(out, "{line_no} | {}", visible_line(line_text));
     match label {
         Some(label) => {
             let label: String = label
                 .chars()
                 .map(|c| if is_line_break(c) { ' ' } else { c })
                 .collect();
-            let _ = writeln!(out, "{gutter} | {padding}{carets} {label}");
+            let _ = writeln!(out, "{gutter} | {padding}{carets} {}", visible(&label));
         }
         None => {
             let _ = writeln!(out, "{gutter} | {padding}{carets}");
         }
     }
     if let Some(hint) = hint {
-        let _ = writeln!(out, "{gutter} = help: {hint}");
+        let _ = writeln!(out, "{gutter} = help: {}", visible(hint));
     }
     out
 }
@@ -354,6 +363,41 @@ mod tests {
         assert_eq!(
             out,
             "error: m\n --> 1:1\n  |\n1 | a + (b\n  | ^^^^^^ two lines\n"
+        );
+    }
+
+    /// Before the carets, under them and behind them, with a tab, and next to the letters
+    /// `\u{1b}`, which the source really has.
+    #[test]
+    fn hidden_characters_are_shown_and_the_carets_stay_under_their_place() {
+        let src = "\t\u{1b}\u{202e}ä\\u{1b} = x\u{7f}\ty; //\u{85}\u{200b}";
+        let start = src.find('x').unwrap();
+        let end = src.find(';').unwrap();
+        let out = render_report(src, Span::new(start, end), 1, 14, "m", None);
+        assert_eq!(
+            out,
+            format!(
+                "error: m\n --> 1:14\n  |\n1 | \t\\u{{1b}}\\u{{202e}}ä\\u{{1b}} = x\\u{{7f}}\ty; //\\u{{85}}\u{200b}\n  | \t{}{}\n",
+                " ".repeat(6 + 8 + 1 + 6 + 3),
+                "^".repeat(1 + 6 + 1 + 1)
+            )
+        );
+    }
+
+    #[test]
+    fn hidden_characters_in_the_words_are_shown_too() {
+        let out = render_labeled_report(
+            "x",
+            Span::new(0, 1),
+            1,
+            1,
+            "a\u{1b}[2J\nb\t",
+            "c\u{2066}\nd",
+            Some("e\u{9b}f"),
+        );
+        assert_eq!(
+            out,
+            "error: a\\u{1b}[2J\\u{a}b\\u{9}\n --> 1:1\n  |\n1 | x\n  | ^ c\\u{2066} d\n  = help: e\\u{9b}f\n"
         );
     }
 
