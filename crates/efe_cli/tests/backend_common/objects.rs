@@ -306,9 +306,11 @@ fn complete(n: u64) -> u64 {
 
 /// How many bytes the buffer holds. There is room for at least one more.
 fn used() -> u64 {
-    if raw.load64(raw.state() + 32) == 65536 {
-        flush();
+    let n = raw.load64(raw.state() + 32);
+    if n < 65536 {
+        return n;
     }
+    flush();
     raw.load64(raw.state() + 32)
 }
 ",
