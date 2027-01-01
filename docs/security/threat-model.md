@@ -111,7 +111,7 @@ tool or a library that the build uses.
 | `efe` reads no settings from the folder, and runs nothing that lies there | Read |
 | A file is written beside its destination under a new name and then renamed, so an interrupted write leaves the old file. A file with that name is never opened | Read `file_io.rs`. Test `file_io.rs`, `failed_replacement_cleans_up_and_keeps_the_destination` |
 | `efe build` and `efe ir` don't write over a source file of the program, also under another spelling of its path or through a link. One exception on macOS stands below | Tests `build.rs`, `a_file_that_must_stay_is_never_written`, `strangers_folder.rs` and `strangers_paths.rs` |
-| An import is only read if the system says that it is an ordinary file, after following links, and only up to 64 MiB. A pipe, a device such as `/dev/zero` and a larger file are errors. So none of them can make `efe check` wait for ever or fill the memory | Tests `strangers_folder.rs` and `strangers_paths.rs`. Only read: on Windows, the system gives no such answer for `NUL`, and then the file isn't opened. The same should hold for `CON` |
+| An import is only read if the system says that it is an ordinary file, after following links, and only up to 64 MiB. A pipe, a device such as `/dev/zero` and a larger file are errors. So none of them makes `efe check` wait for ever, and one import takes no more than that. There is no limit for all imports together | Tests `strangers_folder.rs` and `strangers_paths.rs`. Only read: on Windows, the system gives no such answer for `NUL`, and then the file isn't opened. The same should hold for `CON` |
 
 | Doesn't protect | |
 |---|---|
