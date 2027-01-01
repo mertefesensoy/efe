@@ -23,7 +23,7 @@ pub struct Files { plain: list[str]; numbers: list[str]; fresh: list[str]; free:
 
 /// The files of today's runtime. Those for tensors come with later increments.
 pub fn files() -> Files {
-    Files(plain: ["memory", "output", "report"], numbers: [], fresh: ["memory"], free: ["free"], frame: ["report"])
+    Files(plain: ["memory", "output", "report"], numbers: [], fresh: ["memory"], free: [], frame: ["report"])
 }
 
 /// Who may call a function of `raw`.
@@ -50,7 +50,7 @@ let ROWS = [
     other("plain", Home.Plain), other("frame", Home.Frame),
     other("state", Home.Any), other("buffer", Home.Any), other("places", Home.Any), other("lines", Home.Any),
     other("files", Home.Any), other("source", Home.Any), other("text", Home.Any), other("node", Home.Any),
-    other("types", Home.Any), other("letters", Home.Any), other("pool", Home.Any), other("is_console", Home.Any),
+    other("letters", Home.Any), other("pool", Home.Any), other("is_console", Home.Any),
     other("std_handle", Home.Any), other("exit", Home.Any), other("virtual_alloc", Home.Any),
 ];
 

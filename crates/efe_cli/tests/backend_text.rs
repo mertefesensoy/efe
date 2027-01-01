@@ -65,78 +65,6 @@ fn a_constant_without_a_value() {
     assert_eq!(part.matches("  call rt.print.text\n").count(), 2, "{part}");
 }
 
-/// Every op on texts, and every way that a count goes. `_start` and the places show the global that is made.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
-fn the_text_of_texts() {
-    text_with_globals("texts");
-}
-
-/// `str(x)`, f-strings and `parse`.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
-fn the_text_of_formats() {
-    let got = compile(&[program(&text(&file("formats.efe")))]).remove(0);
-    well_formed(&got);
-    assert_eq!(assemble(&got, None), "");
-    golden("formats.s", &program_part(&got));
-}
-
-/// The checker has read each spec, but somebody may write another one into the IR.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
-fn refuses_wrong_specs() {
-    const NOT: &str = "the native backend can't compile";
-    let src = |ty: &str| {
-        let value = match ty {
-            "f64" => "1.5",
-            "str" => "\"a\"",
-            "bool" => "true",
-            _ => "1",
-        };
-        format!("fn f(v: {ty}) -> str {{ f\"{{v:>7}}\" }}\nfn main() {{ print(f({value})); }}\n")
-    };
-    let old = "const \">7\" : str";
-    for (ty, specs) in [
-        (
-            "i64",
-            &[
-                "7.",
-                ".2",
-                "65536",
-                "99999999999999999999",
-                "x7",
-                "7xx",
-                "<<<",
-                "é7",
-                "+7",
-                " 7",
-            ][..],
-        ),
-        ("f64", &[".65536", "7x", "b", "..2", "7.", "."][..]),
-        ("str", &["07", "x", ".1", "0"][..]),
-        ("bool", &["07", "o", "5.1"][..]),
-    ] {
-        assert!(!compile(&[program(&src(ty))])[0].starts_with("error"));
-        for spec in specs {
-            let mut other = program(&src(ty));
-            assert_eq!(other.ir.matches(old).count(), 1, "{}", other.ir);
-            other.ir = other.ir.replace(old, &format!("const \"{spec}\" : str"));
-            let got = compile(&[other]).remove(0);
-            let want = format!(": {NOT} `format` on `{ty}` with this spec yet");
-            assert!(got.ends_with(&want), "{spec}: {got}");
-        }
-    }
-    // One that isn't a constant.
-    let mut other = program(&src("str"));
-    let (from, to) = ("format %v, %0", "format %v, %v");
-    assert_eq!(other.ir.matches(from).count(), 1, "{}", other.ir);
-    other.ir = other.ir.replace(from, to);
-    let got = compile(&[other]).remove(0);
-    let want = format!("{NOT} `format` with a spec that is no constant yet");
-    assert!(got.ends_with(&want), "{got}");
-}
-
 /// A program that counts its calls: at the start of each function, and before each way out.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
@@ -1214,6 +1142,10 @@ fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
         (
+            "match \"a\" { \"a\" => { } _ => { } }",
+            &format!("13: {NOT} `match` on `str`"),
+        ),
+        (
             "let r = match f() { 1 => 0..2, _ => 1..2 };",
             &format!("21: {NOT} `match` on `range`"),
         ),
@@ -1221,23 +1153,8 @@ fn refuses_ops_that_are_not_covered() {
             "let x = match f() { 1 => 0.5_f16, _ => 1.5_f16 };",
             &format!("21: {NOT} `match` on `f16`"),
         ),
-        // A narrow float has no text yet, but for one with a precision.
-        (
-            "print(str(parse_f16(\"1\")));",
-            &format!("19: {NOT} `convert` on `f16`"),
-        ),
-        (
-            "print(parse_bf16(\"1\"));",
-            &format!("13: {NOT} `print` on `bf16`"),
-        ),
-        (
-            "let x = parse_f8e4m3(\"1\"); print(f\"{x:>9}\");",
-            &format!("51: {NOT} `format` on `f8e4m3` without a precision"),
-        ),
-        (
-            "let x = parse_f8e5m2(\"1\"); print(f\"{x}\");",
-            &format!("49: {NOT} `format` on `f8e5m2` without a precision"),
-        ),
+        ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
+        ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
         ("print(1.5_f16);", &format!("19: {NOT} `const` on `f16`")),
         (
             "print(bf16(f()));",
@@ -1261,6 +1178,11 @@ fn refuses_ops_that_are_not_covered() {
         (
             "let r = if true { 0..f() } else { 0..1 }; for i in r { }",
             &format!("21: {NOT} `if` on `range`"),
+        ),
+        // The range of a slice needs none. The slice itself isn't covered.
+        (
+            "let s = \"hello\"; print(s[1..3]);",
+            &format!("36: {NOT} `index`"),
         ),
         ("for i in [1, 2] { }", &format!("22: {NOT} `list.new`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
@@ -1384,18 +1306,18 @@ fn refuses_globals() {
         ),
         // A global stands before every function, and what only an initializer calls is looked at too.
         (
-            "fn f() -> i64 { i64(exp(1.0)) }\nfn main() { print(1.5_f16); }\nlet G = f() + 1;\nlet H = f() == i64(exp(2.0));",
-            &format!("main.efe:4:20: {NOT} `exp` yet"),
+            "fn f() -> i64 { len(\"a\") }\nfn main() { print(1.5_f16); }\nlet G = f() + 1;\nlet H = f() == len(\"b\");",
+            &format!("main.efe:4:16: {NOT} `len` yet"),
         ),
         (
-            "fn f() -> i64 { i64(exp(1.0)) }\nfn main() { }\nlet G = f() + 1;",
-            &format!("main.efe:1:21: {NOT} `exp` yet"),
+            "fn f() -> i64 { len(\"a\") }\nfn main() { }\nlet G = f() + 1;",
+            &format!("main.efe:1:17: {NOT} `len` yet"),
         ),
     ]);
     let main = "import geo;\nfn main() { print(geo.f()); }";
-    let geo = "pub fn f() -> i64 { 1 }\nlet G = f() == i64(exp(1.0));\n";
+    let geo = "pub fn f() -> i64 { 1 }\nlet G = f() == len(\"a\");\n";
     let got = compile(&[modules("./main.efe", main, &[("geo", geo)])]);
-    assert_eq!(got[0], format!("error: .\\geo.efe:2:20: {NOT} `exp` yet"));
+    assert_eq!(got[0], format!("error: .\\geo.efe:2:16: {NOT} `len` yet"));
 
     // The checker gives a read the global's own type, but somebody may write such IR by hand.
     let mut other = program("fn f() -> bool { true }\nlet G = f();\nfn main() { print(G); }");
@@ -1405,15 +1327,6 @@ fn refuses_globals() {
     assert_eq!(
         compile(&[other])[0],
         format!("error: main.efe:3:19: {NOT} `global.get` of `bool` as `i64` yet")
-    );
-    // A number would be taken for the address of a text.
-    let mut other = program("let G = 5;\nfn main() { print(G); }");
-    let read = "global.get @G : {integer}";
-    assert_eq!(other.ir.matches(read).count(), 1, "{}", other.ir);
-    other.ir = other.ir.replace(read, "global.get @G : str");
-    assert_eq!(
-        compile(&[other])[0],
-        format!("error: main.efe:2:19: {NOT} `global.get` of `{{integer}}` as `str` yet")
     );
 }
 
@@ -1522,69 +1435,6 @@ fn refuses_untyped_places() {
             "%20 = add %18, %19 : i64",
             "9:15",
             "`add` on `{integer}` as `i64`",
-        ),
-    ] {
-        let mut other = program(src);
-        assert_eq!(other.ir.matches(old).count(), 1, "{old}: {}", other.ir);
-        other.ir = other.ir.replace(old, new);
-        assert_eq!(
-            compile(&[other])[0],
-            format!("error: main.efe:{place}: {NOT} {what} yet"),
-            "{new}"
-        );
-    }
-}
-
-/// The same for texts. An offset or a result of another type would be a number that is taken for an address.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
-fn refuses_texts_as_another_type() {
-    const NOT: &str = "the native backend can't compile";
-    let src = "fn f(s: str, i: i64, b: bool) {\n    print(len(s), s[i], s[1..i], s + s, s < s);\n}\nfn main() { f(\"a\", 0, true); }\n";
-    assert!(!compile(&[program(src)])[0].starts_with("error"));
-    for (old, new, place, what) in [
-        ("len %s : {integer}", "len %s : u8", "2:11", "`len` as `u8`"),
-        (
-            "len %s : {integer}",
-            "len %s : str",
-            "2:11",
-            "`len` as `str`",
-        ),
-        (
-            "[%i] : u8",
-            "[%i] : str",
-            "2:19",
-            "`index` with `i64` as `str`",
-        ),
-        (
-            "[%i] : u8",
-            "[%b] : u8",
-            "2:19",
-            "`index` with `bool` as `u8`",
-        ),
-        (
-            "[%i] : u8",
-            "[%s] : u8",
-            "2:19",
-            "`index` with `str` as `u8`",
-        ),
-        (
-            "add %s, %s : str",
-            "add %s, %s : i64",
-            "2:34",
-            "`add` on `str` as `i64`",
-        ),
-        (
-            "add %s, %s : str",
-            "add %s, %i : str",
-            "2:34",
-            "`add` on `str` and `i64`",
-        ),
-        (
-            "lt %s, %s : bool",
-            "lt %s, %i : bool",
-            "2:41",
-            "`lt` on `str` and `i64`",
         ),
     ] {
         let mut other = program(src);
@@ -2294,8 +2144,6 @@ fn needs_the_stack_of_the_text() {
             } else if let Some(n) = line.strip_prefix("  sub rsp, ") {
                 all.get_mut(&name).expect("a function").frame += n.parse::<u64>().expect("N");
             } else if let Some(to) = line.strip_prefix("  call ").filter(|t| !t.contains('[')) {
-                // A call that `drop` prints has a mark behind it.
-                let to = to.split_once("   # ").map_or(to, |(name, _)| name);
                 let calls = &mut all.get_mut(&name).expect("a function").calls;
                 calls.push(to.to_owned());
             }
@@ -2451,12 +2299,7 @@ fn goes_through_every_golden() {
     covered.sort();
     assert_eq!(
         covered,
-        [
-            "float_constants.ir",
-            "int_floats.ir",
-            "slots.ir",
-            "values.ir"
-        ]
+        ["float_constants.ir", "int_floats.ir", "values.ir"]
     );
     assert!(
         without_main > 10 && globals > 7 && refused == 2,

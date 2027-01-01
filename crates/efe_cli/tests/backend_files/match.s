@@ -216,6 +216,7 @@ fn.nothing:
   sub rsp, 16
   mov dword ptr [rbp - 4], 0
   # 9:22 match
+  mov rax, qword ptr [rbp + 16]
   jmp .L1023
   int3
 .L1023:
@@ -225,14 +226,6 @@ fn.nothing:
   mov qword ptr [rsp], rax
   call rt.print.text
   call rt.print.line
-  mov rax, qword ptr [rbp + 16]
-  cmp dword ptr [rax], 0   # count
-  jle .L1025
-  sub dword ptr [rax], 1   # count
-  jne .L1025
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1025:
   # 9:37 yield
   jmp .L1024
 .L1024:
@@ -289,14 +282,6 @@ fn.main:
   mov qword ptr [rsp], rax
   call rt.print.int
   call rt.print.line
-  mov rax, qword ptr [rbp - 24]
-  cmp dword ptr [rax], 0   # count
-  jle .L1026
-  sub dword ptr [rax], 1   # count
-  jne .L1026
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1026:
   # 13:12 const
   # 13:5 call
   mov dword ptr [rbp - 4], 8

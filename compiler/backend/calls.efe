@@ -13,8 +13,8 @@ pub let INTERNAL = "rt.fail.internal";
 /// A function of the runtime, with its types as the IR has them.
 struct Row { name: str; args: list[str]; result: str; }
 
-/// What generated code calls. `texts.join` and `texts.padded` take their first argument away from the
-/// caller, and the others borrow. `free.object` isn't here, since only `drop` in `count.efe` calls it.
+/// What generated code calls. None of them takes an argument away from the caller: every
+/// text is a constant so far.
 let CALLED = [
     Row(name: "start.begin", args: [], result: "()"),
     Row(name: "start.finish", args: ["u64"], result: "()"),
@@ -80,21 +80,6 @@ let CALLED = [
     Row(name: "texts.begin", args: [], result: "()"),
     Row(name: "texts.end", args: [], result: "u64"),
     Row(name: "texts.padded", args: ["u64", "u64", "bool"], result: "u64"),
-    Row(name: "lists.make", args: ["u64", "u64", "u64"], result: "u64"),
-    Row(name: "lists.first", args: ["u64", "u64", "u64"], result: "u64"),
-    Row(name: "lists.index", args: ["u64", "u64", "u64"], result: "u64"),
-    Row(name: "lists.last", args: ["u64"], result: "u64"),
-    Row(name: "lists.code", args: ["u64", "u64"], result: "u64"),
-    Row(name: "lists.payload", args: ["u64", "u64"], result: "u64"),
-    Row(name: "lists.push", args: ["u64", "u64", "u64"], result: "u64"),
-    Row(name: "lists.pop", args: ["u64"], result: "u64"),
-    Row(name: "lists.insert", args: ["u64", "u64", "u64", "u64", "u64"], result: "u64"),
-    Row(name: "lists.remove", args: ["u64", "u64", "u64"], result: "u64"),
-    Row(name: "lists.set", args: ["u64", "u64", "u64", "u64", "u64"], result: "u64"),
-    Row(name: "lists.concat", args: ["u64", "u64"], result: "u64"),
-    Row(name: "lists.slice", args: ["u64", "u64", "u64", "u64", "u64"], result: "u64"),
-    Row(name: "equals.lists", args: ["u64", "u64"], result: "bool"),
-    Row(name: "shows.list", args: ["u64"], result: "()"),
     Row(name: "fail.internal", args: ["u64"], result: "()"),
 ];
 
@@ -115,7 +100,6 @@ struct Replaced { row: Row; by: Raw; }
 /// makes it** (section 6, the third net), so the loads and stores here are marked `plain`.
 let REPLACED = [
     load("load8", "movzx eax, byte ptr [rax]"),
-    load("load16", "movzx eax, word ptr [rax]"),
     load("load32", "mov eax, dword ptr [rax]"),
     load("load64", "mov rax, qword ptr [rax]"),
     store("store8", "mov byte ptr [rax], cl"),
@@ -135,8 +119,6 @@ let REPLACED = [
     // The address of the constant is what loading it gives.
     Replaced(row: Row(name: "raw.text", args: ["str"], result: "u64"), by: Raw.Code(lines: "")),
     stub("copy", ["u64", "u64", "u64"], "()"),
-    stub("copy_up", ["u64", "u64", "u64"], "()"),
-    address("types", "lea rax, [rip + type.0]"),
     stub("std_handle", ["i64"], "u64"),
     stub("write_file", ["u64", "u64", "u64"], "i64"),
     stub("exit", ["u64"], "()"),
@@ -150,9 +132,6 @@ let REPLACED = [
     counting("keep", ["u64"], "()"),
     counting("drop", ["u64"], "()"),
     counting("sole", ["u64"], "bool"),
-    counting("link", ["u64", "u64"], "()"),
-    counting("linked", ["u64"], "u64"),
-    counting("drop_later", ["u64", "u64"], "u64"),
 ];
 
 fn load(name: str, line: str) -> Replaced {

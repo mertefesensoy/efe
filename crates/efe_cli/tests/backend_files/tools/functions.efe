@@ -25,7 +25,7 @@ fn main(args: list[str]) {
     }
     print(out.text);
     print("--");
-    let whole = ".intel_syntax noprefix\n.text\n" + out.text + args[1] + ".section .rdata,\"dr\"\n" + data.tables(out.data, 0);
+    let whole = ".intel_syntax noprefix\n.text\n" + out.text + args[1] + ".section .rdata,\"dr\"\n" + data.tables(out.data);
     match assemble.assemble(whole) {
         Result.Ok(v) => { print("assembled:", object.broken(v)); }
         Result.Err(e) => { print(f"line {e.line}: {e.why}"); }

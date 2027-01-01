@@ -69,12 +69,8 @@ pub fn code_of(e: m.Elem) -> i64 {
         m.Elem.U16 => 8,
         m.Elem.U32 => 9,
         m.Elem.U64 => 10,
-        m.Elem.F16 => 11,
-        m.Elem.Bf16 => 12,
         m.Elem.F32 => 13,
         m.Elem.F64 => 14,
-        m.Elem.F8e4m3 => 15,
-        m.Elem.F8e5m2 => 16,
         m.Elem.WeakFloat => 19,
         _ => 0,
     }

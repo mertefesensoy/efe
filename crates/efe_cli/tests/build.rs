@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 /// They change with the backend, the assembler, the `.exe` writer, the runtime and the
 /// example. Then take the numbers that the failed test shows, but only if the tests of
 /// that part pass.
-const PRIMES: (usize, u64) = (39_936, 0x7020_417f_738d_b863);
+const PRIMES: (usize, u64) = (39_936, 0x0652_ba37_1cd5_3932);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -141,7 +141,7 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
     );
     folder.write(
         "parts/sum.efe",
-        "// Adds.\n\npub fn of(a: i64, b: i64) -> i64 {\n    print(\"ü\", exp(1.5));\n    a + b\n}\n",
+        "// Adds.\n\npub fn of(a: i64, b: i64) -> i64 {\n    print(\"ü\", len(\"abc\"));\n    a + b\n}\n",
     );
     let (status, said) = folder.build(&["app.efe", "--keep"]);
     let path = Path::new(".").join("parts").join("sum.efe");
@@ -149,12 +149,12 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
         "error: `efe build` can't compile this yet\n \
          --> {}:4:16\n  \
            |\n\
-         4 |     print(\"ü\", exp(1.5));\n  \
-           |                ^^^^^^^^\n  \
+         4 |     print(\"ü\", len(\"abc\"));\n  \
+           |                ^^^^^^^^^^\n  \
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
-         whole numbers of every type, `f32`, `f64`, `bool`, `str`, f-strings, constants outside functions, functions, `if`, `match`, `while` loops, \
+         whole numbers of every type, `f32`, `f64`, `bool`, constants outside functions, functions, `if`, `match`, `while` loops, \
          `for` loops over a range and printing so far\n  \
-           = note: for a bug report: the native backend can't compile `exp` yet\n",
+           = note: for a bug report: the native backend can't compile `len` yet\n",
         path.display()
     );
     assert_eq!((status, said), (Some(1), want));
@@ -324,6 +324,10 @@ fn a_range_that_is_not_covered_is_explained() {
         assert!(said.contains(note), "{said}");
         assert!(said.contains(&format!("--> {place}\n")), "{said}");
     }
+    // The range of a slice is fine. What isn't covered is the slice.
+    let slice = said("let s = \"hello\"; print(s[1..3]);");
+    assert!(!slice.contains(note), "{slice}");
+    assert!(slice.contains("can't compile `index` yet\n"), "{slice}");
 }
 
 /// A place in the library says nothing to a user, so the message shows the call. And the

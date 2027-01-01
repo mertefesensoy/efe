@@ -4,9 +4,6 @@
 //
 // Lengths are `u64` as addresses are, so `+` and `-` on both are checked.
 
-/// Two bytes from memory, with 0 above them.
-pub fn load16(at: u64) -> u64 { at }
-
 /// One, four or eight bytes from memory. The first two fill the upper bytes with 0.
 pub fn load8(at: u64) -> u64 { at }
 pub fn load32(at: u64) -> u64 { at }
@@ -71,20 +68,6 @@ pub fn source() -> u64 { 0 }
 
 /// Copies `n` bytes, the first one first.
 pub fn copy(to: u64, from: u64, n: u64) { }
-
-/// The same for bytes that move up over themselves: the last one first.
-pub fn copy_up(to: u64, from: u64, n: u64) { }
-
-/// The table of the type nodes that need no others (`types.efe`).
-pub fn types() -> u64 { 0 }
-
-/// The chain of objects without holders, in `free.efe` only. `link` puts `p` in front of the object `next`, or of 0 for
-/// none. `linked` gives the address of the next one, divided by 16, in the bits from 20 on, and the tag of `p` below.
-pub fn link(p: u64, next: u64) { }
-pub fn linked(p: u64) -> u64 { 0 }
-
-/// One holder less. Without any, the object goes in front of the chain `head`. The result is the chain's first object.
-pub fn drop_later(p: u64, head: u64) -> u64 { 0 }
 
 /// Windows' handle of stdout for -11, and of stderr for -12.
 pub fn std_handle(which: i64) -> u64 { 0 }

@@ -75,13 +75,9 @@ pub fn bits(from: m.Elem, to: m.Elem) -> number.Code {
     number.plain(if from == to { "" } else { number.narrowed(if to == m.Elem.F32 { m.Elem.U32 } else { to }) })
 }
 
-/// The bits of a whole type or a float type. Of a narrow float only its bits are covered.
+/// The bits of a whole type or a float type.
 fn width(e: m.Elem) -> i64 {
-    match e {
-        m.Elem.F16 | m.Elem.Bf16 => 16,
-        m.Elem.F8e4m3 | m.Elem.F8e5m2 => 8,
-        _ => if floats.is_float(e) { floats.width(e) } else { number.width(e) },
-    }
+    if floats.is_float(e) { floats.width(e) } else { number.width(e) }
 }
 
 fn is_known(e: m.Elem) -> bool {

@@ -497,11 +497,6 @@ fn.flow.text:
 .L1030:
   # 65:50 yield
   mov rax, qword ptr [rbp + 16]
-  cmp dword ptr [rax], 0   # count
-  jle .L1032
-  add dword ptr [rax], 1   # count
-.L1032:
-  mov rax, qword ptr [rbp + 16]
   mov qword ptr [rbp - 24], rax
   jmp .L1031
 .L1031:
@@ -521,32 +516,16 @@ fn.flow.text:
   # 66:5 if
   mov rax, qword ptr [rbp - 40]
   test rax, rax
-  je .L1033
-  mov rax, qword ptr [rbp - 16]
-  cmp dword ptr [rax], 0   # count
-  jle .L1035
-  sub dword ptr [rax], 1   # count
-  jne .L1035
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1035:
+  je .L1032
   # 67:9 local.set
   mov rax, qword ptr [rbp + 16]
   mov qword ptr [rbp - 16], rax
   # 66:27 yield
-  jmp .L1034
-.L1033:
-  mov rax, qword ptr [rbp + 16]
-  cmp dword ptr [rax], 0   # count
-  jle .L1036
-  sub dword ptr [rax], 1   # count
-  jne .L1036
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1036:
+  jmp .L1033
+.L1032:
   # 66:5 yield
-  jmp .L1034
-.L1034:
+  jmp .L1033
+.L1033:
   # 69:5 local.get
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rbp - 48], rax
@@ -565,35 +544,35 @@ fn.flow.t_is_wanted:
   # 73:5 if
   mov rax, qword ptr [rbp + 16]
   test rax, rax
-  je .L1037
+  je .L1034
   # 73:10 const
   # 73:10 yield
   mov rax, 1
   mov qword ptr [rbp - 16], rax
-  jmp .L1038
-.L1037:
+  jmp .L1035
+.L1034:
   # 73:5 const
   # 73:5 yield
   mov rax, 0
   mov qword ptr [rbp - 16], rax
-  jmp .L1038
-.L1038:
+  jmp .L1035
+.L1035:
   # 73:5 if
   mov rax, qword ptr [rbp - 16]
   test rax, rax
-  je .L1039
+  je .L1036
   # 73:5 const
   # 73:5 yield
   mov rax, 1
   mov qword ptr [rbp - 24], rax
-  jmp .L1040
-.L1039:
+  jmp .L1037
+.L1036:
   # 73:18 const
   # 73:18 yield
   mov rax, 0
   mov qword ptr [rbp - 24], rax
-  jmp .L1040
-.L1040:
+  jmp .L1037
+.L1037:
   # 73:5 return
   mov rax, qword ptr [rbp - 24]
   lea rsp, [rbp]
@@ -620,7 +599,7 @@ fn.flow.variables:
   mov rax, qword ptr [rbp - 32]
   add rax, 1
   cmp rax, 255
-  ja .L1041
+  ja .L1038
   mov qword ptr [rbp - 40], rax
   # 80:5 local.set
   mov rax, qword ptr [rbp - 40]
@@ -641,26 +620,26 @@ fn.flow.variables:
   # 82:5 if
   mov rax, qword ptr [rbp - 64]
   test rax, rax
-  je .L1042
+  je .L1039
   # 82:12 local.get
   mov rax, qword ptr [rbp - 16]
   mov qword ptr [rbp - 80], rax
   # 82:10 yield
   mov rax, qword ptr [rbp - 80]
   mov qword ptr [rbp - 72], rax
-  jmp .L1043
-.L1042:
+  jmp .L1040
+.L1039:
   # 82:21 yield
   mov rax, qword ptr [rbp + 16]
   mov qword ptr [rbp - 72], rax
-  jmp .L1043
-.L1043:
+  jmp .L1040
+.L1040:
   # 82:5 return
   mov rax, qword ptr [rbp - 72]
   lea rsp, [rbp]
   pop rbp
   ret
-.L1041:
+.L1038:
   mov dword ptr [rbp - 4], 9
   mov qword ptr [rsp + 8], rax
   lea rax, [rip + str.2]
@@ -903,30 +882,6 @@ fn.flow.show:
   mov qword ptr [rsp], rax
   call rt.print.text
   call rt.print.line
-  mov rax, qword ptr [rbp - 152]
-  cmp dword ptr [rax], 0   # count
-  jle .L1044
-  sub dword ptr [rax], 1   # count
-  jne .L1044
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1044:
-  mov rax, qword ptr [rbp - 160]
-  cmp dword ptr [rax], 0   # count
-  jle .L1045
-  sub dword ptr [rax], 1   # count
-  jne .L1045
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1045:
-  mov rax, qword ptr [rbp - 168]
-  cmp dword ptr [rax], 0   # count
-  jle .L1046
-  sub dword ptr [rax], 1   # count
-  jne .L1046
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1046:
   # 92:21 const
   # 92:24 const
   # 92:11 call
@@ -1002,14 +957,6 @@ fn.flow.show:
   mov qword ptr [rsp], rax
   call rt.print.text
   call rt.print.line
-  mov rax, qword ptr [rbp - 192]
-  cmp dword ptr [rax], 0   # count
-  jle .L1047
-  sub dword ptr [rax], 1   # count
-  jne .L1047
-  mov qword ptr [rsp], rax
-  call rt.free.object   # count
-.L1047:
   # 87:15 return
   lea rsp, [rbp]
   pop rbp
