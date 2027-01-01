@@ -345,6 +345,7 @@ fn code(name: &str) -> usize {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_parse_values() {
     let lines: Vec<Line> = rows("parse")
         .iter()
@@ -405,6 +406,7 @@ fn errors(test: &str, cases: &[(String, (String, String))]) {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_parse_errors() {
     static TOOL: OnceLock<Module> = OnceLock::new();
     let tool = TOOL.get_or_init(|| {
@@ -443,6 +445,7 @@ fn check_parse_errors() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_formats() {
     let mut lines: Vec<Line> = Vec::new();
     for r in rows("formats") {
@@ -472,6 +475,7 @@ fn check_formats() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_widths() {
     let mut lines: Vec<Line> = Vec::new();
     for (n, r) in rows("widths").iter().enumerate() {
@@ -501,6 +505,7 @@ const LETTERS: [&str; 7] = ["a", "ä", "€", "🦀", "\u{7ff}", "\u{ffff}", "\u
 /// Letters of each size around the end of the buffer, straight and in a text that is collected. And texts that
 /// double.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_the_end_of_the_buffer() {
     let mut lines: Vec<Line> = Vec::new();
     for c in LETTERS {
@@ -537,6 +542,7 @@ fn check_the_end_of_the_buffer() {
 
 /// The same letters for a console, whose units go to a file.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_the_end_of_the_buffer_on_a_console() {
     let mut source = String::from("fn main() {\n");
     let mut want = String::new();
@@ -570,6 +576,7 @@ fn check_the_end_of_the_buffer_on_a_console() {
 
 /// Two texts that differ at one place, for every place, and where one ends.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_comparing() {
     let mut lines: Vec<Line> = Vec::new();
     for n in [1, 7, 8, 9, 15, 16, 17, 24, 25] {
@@ -599,6 +606,7 @@ fn check_comparing() {
 
 /// Every pair of offsets, and every single one.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_slices_at_every_byte() {
     let tool = compile_tool(
         "fn main(args: list[str]) {\n    let a = parse_i64(args[1]);\n    if args[2] == \"\" { print(args[0][a]); } \
@@ -654,6 +662,7 @@ fn check_slices_at_every_byte() {
 
 /// Texts at random, each block filled to its end, also if Windows gives no memory now and then.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_the_allocator_at_random() {
     for failing in [0, 1, 2, 3, 7] {
         let mut source = String::from("fn main() {\n");
@@ -698,6 +707,7 @@ fn check_the_allocator_at_random() {
 /// 8,191 bytes of one unit each and then a letter of two units are more units than the block for a console has.
 /// So that letter has to go out with the next piece. Behind that block stand the free blocks.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_a_piece_for_a_console_fits_its_block() {
     let mut source = String::from("fn main() {\n    print(71_u64, \"\");\n");
     let mut want = String::from(" \n");
@@ -731,6 +741,7 @@ fn check_a_piece_for_a_console_fits_its_block() {
 /// Windows refuses one block while a text is collected, and has memory again after that. The text is lost, so
 /// the program must not go on with the rest of it.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_a_text_that_once_had_no_memory() {
     let source = "fn main() {\n    print(1500000_u64, 0_u64, 61_u64, \"z\");\n}\n";
     let got = compiled(&[program(source)], false, 2).remove(0);
@@ -747,6 +758,7 @@ fn check_a_text_that_once_had_no_memory() {
 
 /// An exponent that makes up for 20,000 zeros.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_parse_of_long_texts() {
     let zeros = "0".repeat(20_000);
     let mut lines: Vec<Line> = Vec::new();
@@ -768,6 +780,7 @@ fn check_parse_of_long_texts() {
 
 /// An error while a text is collected: the unfinished text is lost, and the report isn't.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn check_a_report_in_the_middle_of_a_text() {
     let source = "fn main() {\n    print(73_u64, \"unfinished\");\n}\n";
     let got = compiled(&[program(source)], false, 0).remove(0);
