@@ -113,6 +113,6 @@ fn a_constant_too_large_for_an_f32_stops() {
     assert_eq!(ran.status.code(), Some(3), "{}", show(&ran));
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "-1e39 -inf\n");
     let said = String::from_utf8_lossy(&ran.stderr);
-    let why = "runtime error: can't convert -1e39 to `f32`, whose largest finite value is 3.4028235e38\n  --> main.efe:5:16\n";
+    let why = "runtime error: can't convert -1e39 to `f32`, whose largest finite value is 3.4028235e38\n --> main.efe:5:16\n";
     assert!(said.starts_with(why), "{said}");
 }
