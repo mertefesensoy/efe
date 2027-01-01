@@ -30,6 +30,9 @@ types and more forms. What only the second kind has stands in `wide.rs`.
 **What a program has to have is dealt.** `deals()` lists each form with each type, `faults()` each error. The seeds n and n + 1 share both lists: an even seed gets the even entries, and an
 odd seed the odd ones. A form is the first thing in a function that case 0 runs, before anything could leave the function, so it is compiled and it runs. An error has a case of its own. Around them chance decides.
 
+**Some values are dealt too,** because chance seldom finds them: a number that is outside of a type by exactly 1, `-(0.0)`, `ceil` of a number between -1 and 0, `%` of two floats that are far apart, and `>>` of a number below 0
+without a type. The first run with planted faults didn't find these.
+
 **The tests don't trust the lists.** `forms.efe` reads the IR of two programs and compares it with `PROGRAM_OPS` and `PROGRAM_TYPES` in `covered.efe`. `ERRORS` in `backend_text_random.rs` names a message for each report of
 `runtime/fail.efe`. So a form that somebody adds to the backend and not to the generator fails a test.
 
@@ -37,7 +40,7 @@ odd seed the odd ones. A form is the first thing in a function that case 0 runs,
 
 **An error is planned with its text.** The generator knows how each message starts and what else it has. The interpreter has to give that message, and then the native program has to give the same bytes.
 
-**If a case differs,** `shrink` looks for a small program that differs in the same way: the same two statuses, and the same of stdout and stderr. It drops what nothing names, then functions, statements and blocks, and then it puts a part of an
+**If a case differs,** `shrink` looks for a small program that differs in the same way: the same two statuses, and the same of stdout and stderr. It drops what nothing names and half of a block at once, then a quarter and so on, then single statements, and then it puts a part of an
 expression in place of the whole. What the checker refuses is never run. It stops after four minutes at the latest.
 
 **If Windows had to end a program,** the log on GitHub gets the seed, the case and the status, and no program. Such a program may show a fault in security, and the log is public.

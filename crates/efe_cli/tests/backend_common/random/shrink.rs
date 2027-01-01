@@ -219,8 +219,8 @@ impl Work<'_> {
         }
     }
 
-    /// Takes many statements away at once: half of those in a block, then a quarter, and so on. The largest
-    /// block is first, and what nothing names any more goes with them. A large program gets small here.
+    /// Takes many statements away at once: half of those in a block, then a quarter, and so on. The
+    /// last block is first, and what nothing names any more goes with them. A large program gets small here.
     fn chunks(&mut self, file: usize) {
         let files = unused(self.files.clone());
         self.take([(0, files)].into_iter());
@@ -354,13 +354,14 @@ fn top(lines: &[String]) -> Vec<Range<usize>> {
     out
 }
 
-/// The whole file, and what stands inside of each block: the longest first.
+/// The whole file, and what stands inside of each block, from the end of the file up. So `main` is first,
+/// which calls the functions of every case. Without these calls nothing names most of the file.
 fn blocks(lines: &[String]) -> Vec<Range<usize>> {
     let inner = (0..lines.len())
         .filter_map(|start| unit(lines, start).filter(|u| u.len() > 3))
         .map(|unit| unit.start + 1..unit.end - 1);
     let mut out: Vec<Range<usize>> = std::iter::once(0..lines.len()).chain(inner).collect();
-    out.sort_by_key(|r| std::cmp::Reverse(r.len()));
+    out.sort_by_key(|r| (std::cmp::Reverse(r.end), r.start));
     out
 }
 

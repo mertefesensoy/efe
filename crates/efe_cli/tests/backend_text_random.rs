@@ -83,6 +83,7 @@ const ERRORS: [(&str, &str); 51] = [
     ("OpenRange", "a `for` loop needs a range with an end"),
     ("FirstNumber(U64)", "this range starts at 92233720368547758"),
     ("LastNumber(U64)", "this range goes to 92233720368547758"),
+    ("LastOfTwo", "this range goes to 92233720368547758"),
     (
         "FirstNumber(Whole)",
         "this range starts at 92233720368547758",
