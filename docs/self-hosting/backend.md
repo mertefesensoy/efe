@@ -3246,8 +3246,8 @@ their place, as narrow floats are everywhere before increment 8. `parse` and `to
 | 1 | `convert` between `i64`, `u64` and `u8`; `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
 | 2 | `global.get` `convert` `adapt` `range`, one that has no object, `for` `match` `pow` on integers, `bitand` `bitor` `bitxor` `shl` `shr`. Without `f16`, `bf16`, `f8e4m3`, `f8e5m2` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul`, without the same four types | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers of the types so far, `str` and `()` too; `{integer}` `{float}`, `range` |
 | 3 | `add`, `eq`, `ne`, `lt`, `gt`, `le` and `ge` on `str`, `index` of `str`, `convert` to `str`, ranges with an object | `len` `format` `parse`, `to_bits` of the narrow floats | String patterns |
-| 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new` | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key` |
-| 5 | `map.new` `array` | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types; `u8` and `bool` tensors of rank 1 |
+| 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new`, `for` over a list, slices of a list, `eq` and `ne` on lists, structs and enums with fields | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key`; globals of these types |
+| 5 | `map.new` `array`, and `index` `index_set` and slices of D11's tensors | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types, also in globals; `u8` and `bool` tensors of rank 1, also in variables, parameters and `Result` |
 | 6 | Nothing new is known | | |
 | 7 | `check` `check.call` `call.method` `field %u.?f` `field_set %u.?f` `and_then` `or_else` | | `unknown`, unknown element types; reasons `annotation` `scalar_logic` `dropped_tail` `dropped_return` `field` `return` `item`; bounds `float` `int` `number` |
 | 8 | `dim` `matmul` `and` `or`, `pow` on floats, and the forms of 2 for `f16`, `bf16`, `f8e4m3` and `f8e5m2` | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
@@ -3255,8 +3255,33 @@ their place, as narrow floats are everywhere before increment 8. `parse` and `to
 | Later | `grad` | | |
 
 `argmax`, `len`, `eq` and `convert` on the small tensors of D11 come in 5, and on all others in 8.
+**D11 in full,** as the compiler's own source uses it: `array`, `index`, a slice, `index_set`, `len`, `eq` with one `u8`, `convert` from
+`bool` to `u8`, `argmax`, `bytes`, `from_utf8`, `read_bytes` and `write_bytes`. `index_set` has to write in place, also when the tensor goes
+through a function and comes back: `pe/buffer.efe` makes the whole `.exe` that way, and a copy each time would be quadratic.
 `and` and `or` stand only for `&&` and `||` between tensors. Between two `bool`s these are an `if`
 in the IR (run separately).
+
+### What self-compilation needs
+
+Counted on 2027-01-01 from the IR of the compiler's own source at c584219, and read for what changed since. Nothing of it was compiled.
+
+| After increment | IR reader, of 210 functions | Backend, of 511 | All that `efe build` runs, of 724 |
+|---|---|---|---|
+| 2 | 8 | 21 | 56 |
+| 3 | 31 | 80 | 152 |
+| 4 | 119 | 354 | 496 |
+| 5, maps only | 195 | 495 | 688 |
+| 5 | 210 | 511 | 713 |
+
+Functions with everything that they call and every global that they read. The last 11 use `max`, `min`, `zeros` and `i64` tensors, in seven places of the
+assembler and the `.exe` writer. Those places change in the source, so increment 6 doesn't wait for increment 8.
+
+- **Maps come first in increment 5:** they alone hold back 76 functions of the IR reader.
+- **A part that is written back has to move,** as in `st.x = f(st.x, …)`. Otherwise the backend copies the text of a function at each op.
+- **Input.** `compiler/build.efe` gets the IR of the program and of the runtime as argument texts. A process of Windows can't be started with texts of that size: the
+  compiler's own IR has 2.5 MB. So the compiled compiler needs an entry that reads files, as `backend_check.efe` has one. To be designed before
+  increment 6.
+- **Increment 6 has two steps:** the same bytes from IR to assembly text with `backend_check.efe`, and then the assembler and the `.exe` writer too.
 
 ## 13. What was checked
 
