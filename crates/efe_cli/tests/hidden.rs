@@ -310,8 +310,13 @@ fn what_efe_build_says() {
         &["build", "app.efe", "-o", "no/N.exe"],
         2,
     );
-    let refused = b"fn main() { print([1.0]); }\n";
-    same(&[("N.efe", refused)], &["build", "N.efe"], 1);
+    for refused in [
+        "fn main() { print([1.0]); }",
+        "fn f() { }",
+        "fn main(a: i64) { }",
+    ] {
+        same(&[("N.efe", refused.as_bytes())], &["build", "N.efe"], 1);
+    }
     let part = b"pub fn f() { print([1.0]); }\n";
     same(
         &[
@@ -321,6 +326,25 @@ fn what_efe_build_says() {
         &["build", "N/app.efe"],
         1,
     );
+}
+
+/// The build gives paths as text to a tool, so it refuses one that isn't valid UTF-8, and shows it. macOS has no
+/// such names.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_whose_name_is_not_text() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let folder = Folder::new("bytes");
+    folder.write("app.efe", FINE);
+    let out = Command::new(env!("CARGO_BIN_EXE_efe"))
+        .args(["build", "app.efe", "-o"])
+        .arg(std::ffi::OsStr::from_bytes(b"a\xff\x1b[2J.exe"))
+        .current_dir(&folder.0)
+        .output()
+        .expect("run the efe binary");
+    let want = "error: a\u{fffd}\\u{1b}[2J.exe is not valid UTF-8\n";
+    assert_eq!((stderr(&out).as_str(), out.status.code()), (want, Some(2)));
 }
 
 /// What a program prints is its own business, and so is the text that `main` returns as an error.

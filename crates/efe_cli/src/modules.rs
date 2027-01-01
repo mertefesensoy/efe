@@ -210,14 +210,14 @@ fn find_module(
         // also find differently cased entries. Match the stored names first.
         let listing = directories
             .listing(&path)
-            .map_err(|err| format!("cannot find module `{module}` in {}: {err}", shown(&path)))?;
+            .map_err(|err| format!("cannot find module `{module}` in {}: {err}", path.display()))?;
         if !listing.names.contains(OsStr::new(&name)) {
             if let Some(err) = &listing.error {
-                return Err(format!("cannot read {}: {err}", shown(&path)));
+                return Err(format!("cannot read {}: {err}", path.display()));
             }
             return Err(format!(
                 "cannot find module `{module}`: expected exact on-disk name `{name}` in {}",
-                shown(&path)
+                path.display()
             ));
         }
         path.push(name);
