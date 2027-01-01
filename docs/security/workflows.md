@@ -8,22 +8,34 @@ GitHub's machines test Efe and build its releases. This page says what they may 
   a commit hash can't.
 - **Every workflow starts without rights:** `permissions: {}`. Each job names its own, each with a reason.
 - **No checkout leaves its token behind** (`persist-credentials: false`), so the tests don't find one in the folder.
-- **No workflow starts on `pull_request_target` or `workflow_run`.** Both can give code from a stranger's pull request the rights of this repository.
+- **A workflow starts only on `push` and `pull_request`.** Others, such as `pull_request_target`, can give code from a stranger's pull request the rights of this
+  repository.
+- **Everything else is on a list too:** the actions and what they are told, the events that start a workflow, the machines, the keys, the variables, and
+  what may stand in `${{ … }}`. In a `run:` only `matrix.…` may, because GitHub puts the value into the script before the shell reads it.
+- **Four jobs of `release.yml` are held word for word:** `check`, `unreleased`, `attest` and `draft`. They decide what is signed and offered.
 
-`crates/efe_cli/tests/workflows.rs` checks all four, in every run of the tests. It also has the list of the rights below that are more
-than reading. It reads lines and not YAML, and everything that isn't written in our way is an error.
+`crates/efe_cli/tests/workflows.rs` checks all of this, in every run of the tests. It reads a small part of YAML, and only plain ASCII. What it doesn't know is an
+error, so a new key or event needs a line there, and a change in a held job needs the same change in `tests/workflows/held-jobs.txt`.
+
+**What the test can't see:**
+
+- **What a command in a `run:` does.** One that downloads something and starts it, as `curl … | bash` or `docker run` do, passes in every job but the four
+  held ones. Those other jobs can only read, and that limits the harm. Only reading the change helps.
+- What a script of the repository or an action does, and whether a hash belongs to its version.
+- A wrong change that is made in the test and its lists as well.
 
 ## Who may do what
 
 | Workflow | Job | Right | Why |
 |---|---|---|---|
-| all | all but the two below | `contents: read` | To check out the repository |
+| all | all but the three below | `contents: read` | To check out the repository |
+| `release.yml` | `unreleased` | `contents: write` | To see whether a draft exists: GitHub shows drafts only to those who may write. It changes nothing |
 | `release.yml` | `attest` | `id-token: write` | To sign as this workflow. The certificate for it lasts some minutes |
 | | | `attestations: write` | To keep the signed proof at the repository |
 | `release.yml` | `draft` | `contents: write` | To make the draft, and to see the drafts that exist |
 | | | `attestations: read` | To check the proof of each file before it goes into the draft |
 
-- **`attest` and `draft` run only for the tag of a version,** never for a pull request or a branch.
+- **The three run only for the tag of a version,** never for a pull request or a branch.
 - **They run nothing from the repository:** no checkout, no test and no script of ours. The jobs that build and test have no right that is
   worth stealing.
 - **`actions/attest` asks for a third right in its documentation,** `artifact-metadata: write`. Its source uses that only for images in

@@ -39,7 +39,7 @@ tool or a library that the build uses.
 | Protects today | How it was checked |
 |---|---|
 | No library from anywhere else. `Cargo.lock` has seven packages, all in this repository | Read |
-| Every action is named by a commit hash. Each job has only the rights that it needs, and no checkout leaves a token behind ([the list](workflows.md)) | Test `workflows.rs`, and 15 planted faults |
+| Every action is GitHub's own and named by a commit hash. Each job has only the rights that it needs, and no checkout leaves a token behind ([the list](workflows.md)) | Test `workflows.rs`, and the planted faults in the record |
 | A pull request from a copy of the repository can only read, and there are no secrets that it could take. Whoever contributes for the first time needs an approval before anything runs | Asked: no secrets, no variables, no self-hosted machines, approval for first-time contributors |
 | No build takes files from a cache, so an earlier run can't leave something for a release | Read: no cache in any workflow. Asked: no cache exists |
 | GitHub looks for passwords and keys in commits, and blocks a push with one | Asked: both are on. Not tried with a real key |
@@ -51,6 +51,8 @@ tool or a library that the build uses.
 | **The owner's account is the one key to everything.** No second person has to agree to a pull request, and the account can switch the rules for `main` and the tags off again | Asked: no approval is required. How the account itself is protected wasn't checked |
 | The owner's commits and tags aren't signed, so the name in them proves nothing. Only a merge on GitHub's page has GitHub's signature | Asked, for the last 30 commits on `main`: 5 are signed. Checked for the tag `v0.1.0` |
 | Rust, the machines of GitHub and their tools are trusted. Rust is pinned to a version and not to a hash | Read |
+| **A pull request with a red run can be merged.** The rule for `main` doesn't ask for a green check | Asked |
+| A command in a workflow that downloads something and starts it. The test for the workflows can't see that, but for the four jobs of a release that it holds word for word. The other jobs can only read | Read |
 | A hidden change that everybody reads over. Every change is public, but that helps only if somebody looks | |
 
 ## 2. Somebody who uses Efe
@@ -68,7 +70,8 @@ tool or a library that the build uses.
 | Doesn't protect | |
 |---|---|
 | **Nothing limits time and memory.** A small file can keep `efe check`, `efe build` or `efe run` busy for very long, or take all memory. One `grad` has a limit of 2 GiB for its tape, and nothing else has one | Read. No worst case was looked for |
-| An error shows the line of the source as it is. A comment or a text in it can hold control characters, and then the terminal gets them: they can change colours, or hide and fake what stands on the screen. With a file that you don't trust, send the errors to a file first | Read: `render.rs` of the lexer. Not tried |
+| An error shows the line of the source as it is. A comment or a text in it can hold control characters, and then the terminal gets them: they can change colours, or hide and fake what stands on the screen. The name of a file gets there the same way. With a file that you don't trust, send the errors to a file first | Read: `render.rs` of the lexer. Run on Linux: an ESC in a line and in the name of a file reaches the terminal |
+| **Invisible characters in a comment or a text pass without a word.** Some turn the direction of writing round (U+202E) or take no space (U+200B), so a line can look different from what it does. In names and between words they are errors | Run on Linux: both in a comment, and U+202E in a text |
 | A panic ends the command with a message from Rust. That is a fault to report, but no danger to other memory | |
 
 ### A hostile IR file
@@ -79,7 +82,7 @@ tool or a library that the build uses.
 | Protects today | How it was checked |
 |---|---|
 | The reader runs in the interpreter, so a wrong index is an error there too | Read |
-| Every rule of the format has a file that breaks it, and its error | Test `ir_reader.rs`, `each_rule_s_file_gets_its_error` |
+| Many wrong files, each with the error that it has to give. Nobody has shown that every rule of the format has one: the test only counts that no file is missing | Test `ir_reader.rs`, `each_rule_s_file_gets_its_error` |
 | Randomly changed files give an error, or come back unchanged | Test `ir_reader.rs`, `a_mutated_file_is_an_error_or_comes_back` |
 
 | Doesn't protect | |
@@ -111,8 +114,10 @@ tool or a library that the build uses.
 
 | Doesn't protect | |
 |---|---|
-| **An import follows a link.** If `part.efe` in the folder is a link to a file somewhere else, that file is read | Run on Linux |
-| **`efe build app.efe` replaces an `app.exe`** in the current folder without asking | Run on Linux |
+| **An import follows a link.** If `part.efe` in the folder is a link to a file somewhere else, that file is read, and an error shows a line of it. That matters where others see the errors, as in the public log of a test run | Run on Linux |
+| **An import can wait or read without an end.** If it is a pipe, `efe check` waits for ever. If it leads to `/dev/zero`, it reads until the memory is full | Run on Linux |
+| **`efe build app.efe` replaces an `app.exe`** in the current folder without asking. With `--keep` the same happens to an `app.ir` and an `app.s` | Run on Linux |
+| **`efe ir own.efe -o own.efe` overwrites the source** with its IR. Only `efe build` refuses that | Run on Linux |
 | Windows looks for a program in the current folder first in some shells. So starting `efe` by its name inside a stranger's folder may start the stranger's `efe.exe`. Efe can't prevent that | Not tried |
 
 ## 3. The `.exe` files that Efe makes
@@ -133,6 +138,7 @@ covers numbers, functions, loops and printing. So there is little to attack yet,
 | **There is no Control Flow Guard.** With it, Windows checks each call through an address in a register before it happens. The bit for it, `0x4000`, isn't set, and the tables for it aren't written. Today the backend prints no such call in its own code: the only calls through an address are those of Windows' functions, over the import table. That changes with increment 7, and it is decided then whether Efe gets it | Read |
 | No shadow stack is asked for, and no secret value guards a return address | Read: the writer makes no debug directory, which would hold the mark for it |
 | The file isn't signed. Windows may warn about it | Run: the header has no signature |
+| **The file holds lines of its source:** those that an error at run time shows. So don't give away an `.exe` if its source is a secret | Run on Linux |
 | The fields above were checked on Windows 11 only | |
 
 `efe.exe` itself is a program from Rust's compiler, and not from Efe's. In the files that the release workflow makes, `efe.exe`
@@ -145,19 +151,23 @@ loaded at a random address too, and on Linux its stack can't run as code (run: t
 
 | Protects today | How it was checked |
 |---|---|
-| From the next release on, each file has a proof of its workflow, commit and tag, and [anybody can check it](check-a-download.md). A draft is made only if all proofs are right | Read. Everything but the signing was run: see below |
-| The tag has to fit the version, and its commit has to be on `main` | Read `release.yml`. It ran for 0.1.0 |
-| The build has no write access, and the job with write access runs nothing from the repository | Test `workflows.rs` |
+| Each file that `release.yml` makes, as it is now, gets a proof of its workflow, commit and tag, and [anybody can check it](check-a-download.md). A draft is made only if all proofs are right | Read. Everything but the signing was run: see below |
+| A draft stays only if GitHub shows exactly the five files with their sizes. Otherwise the workflow deletes it. If that fails too, it stops with an error and the draft is still there, for the owner to delete | Run with a tool that plays GitHub, and never with a real draft |
+| A version that has a release or a draft is neither signed nor offered again | The same |
+| The tag has to fit the version, and its commit has to be on `main`. That stops a mistake, and nobody who may push a tag: the check is in the same commit as the rest | Read `release.yml`. It ran for 0.1.0. Test `workflows.rs` holds the step |
+| The build has no write access. The three jobs that sign or may write (`unreleased`, `attest`, `draft`) check out nothing and run no script of ours | Test `workflows.rs`, which holds every word of them |
 | The Linux file is built in a container that is pinned by its digest | Read `old-linux.sh` |
 | The program that `efe build` makes of `primes.efe` has to have the same bytes on all four systems, or there is no release | Run |
 | A draft is public only after the owner has pressed the button | Read |
 | A tag that starts with `v` can't be moved, overwritten or deleted, so it keeps naming the commit that was released | Asked: an active rule without a bypass. Not tried |
-| The files of a release can't be changed or replaced once it is published, from the next release on | Asked: immutable releases are on. Not tried |
+| The files and the tag of a release can't be changed or replaced once it is published. This holds for each release after 0.1.0 | Asked: immutable releases are on. Not tried |
 
 | Doesn't protect | |
 |---|---|
 | **The files of 0.1.0 have no proof,** and get none | Asked, for all five files |
-| **The signing itself has never run.** It writes into a public log that nobody can delete from, so it wasn't tried. Its first run is the next release | |
+| **The signing itself has never run.** It writes into a public log that nobody can delete from, so it wasn't tried | |
+| **A proof says nothing about the name of a file,** and a file that was built but never released can have one too. So the name and the checksum count as well | Run: a file under another name passed. Read: `attest` comes before the draft |
+| **The title and the text of a release can still be changed,** and which one is called the latest. A release can be deleted too. Its tag can then never be used for another one | Read: GitHub's documents. Not tried |
 | **No file is signed for Windows or macOS.** That needs a certificate, which Efe doesn't have | Read |
 | **The files of 0.1.0 can still be replaced** by whoever has the owner's account. It was published before releases were locked, and the checksums beside the files wouldn't show it | Asked: GitHub doesn't call this release immutable |
 | A build isn't repeatable: nobody has shown that the same commit gives the same `efe` twice | Not tried |
