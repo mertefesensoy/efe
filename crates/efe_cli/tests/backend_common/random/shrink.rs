@@ -475,8 +475,12 @@ fn shorter(line: &str) -> Vec<String> {
     let name = code.strip_prefix("let mut ").or(code.strip_prefix("let "));
     if let Some(name) = name.map(word) {
         for (start, end) in groups(line) {
-            for part in pieces(&line[start..end]) {
-                put(begin..line.len(), &format!("let {name} = {part};"));
+            let inner = &line[start..end];
+            let whole = cut(inner, &[", "])
+                .into_iter()
+                .map(|(from, to)| &inner[from..to]);
+            for part in whole.chain(pieces(inner)) {
+                put(begin..line.len(), &format!("let {name} = {};", part.trim()));
             }
         }
     }
