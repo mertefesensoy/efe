@@ -1,0 +1,2 @@
+fn two[type T](a: T, b: T) -> list[T] { let mut xs: list[T] = []; xs = push(xs, a); push(xs, b) }
+fn main() { print(two(0..2, 1..) == two(0..2, 1..)); }

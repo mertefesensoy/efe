@@ -1,0 +1,14 @@
+struct Box[type T] { v: T; }
+enum E[type T] { One(v: T), Two }
+fn id[type T](x: T) -> T { x }
+fn box[type T](x: T) -> list[T] { [x] }
+fn two[type T](x: T, y: T) -> list[T] { let mut out: list[T] = []; out = push(out, x); out = push(out, y); out }
+fn main() {
+    let n = 5;
+    let mut xs = [];
+    xs = push(xs, n);
+    print(xs, two(n, 6), two(n, 7_u8), box(id(3)), box(2.5), box(7 / 2));
+    print(box(Box(v: 1)), box(E.One(v: 1)), box(box(1)));
+    let ys: list[list[i64]] = [[], [1]];
+    print(ys, push(ys, box(n)), insert(box(n), 0, 9), concat(box(n), [1]));
+}

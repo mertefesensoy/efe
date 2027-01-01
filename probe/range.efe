@@ -1,0 +1,14 @@
+struct P[type T] { x: T; }
+fn id[type T](x: T) -> T { x }
+fn show[type T](x: T) { print(x); }
+fn main() {
+    let xs = [0..3, 1..2];
+    print(xs);
+    print(xs == [0..3, 1..2]);
+    print([[0..3], [..]]);
+    let p = P(x: 0..3);
+    print(p);
+    let u = [0_u64..18446744073709551615_u64];
+    print(u);
+    print(u == [0..5]);
+}

@@ -1,0 +1,12 @@
+fn two[type T](a: T, b: T) -> list[T] { let mut xs: list[T] = []; xs = push(xs, a); push(xs, b) }
+struct P[type T] { x: T; }
+fn main() {
+    let xs = two(0..2, 1..);
+    print(xs);
+    print(xs[1]);
+    print(two(xs, xs));
+    print(two(0_u64..18446744073709551615_u64, ..));
+    print(two(0_i8..5_i8, 2 - 7..));
+    print(P(x: 0..3));
+    for i in xs[0] { print(i); }
+}

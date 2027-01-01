@@ -1,0 +1,9 @@
+fn id[type T](x: T) -> T { x }
+fn two[type T](a: T, b: T) -> list[T] { let mut xs: list[T] = []; xs = push(xs, a); push(xs, b) }
+fn main() {
+    print(two(1.5_f16, 2.0_f16));
+    print(two(1.5_f16, 2.0_f16) == two(1.5_f16, 2.0_f16));
+    print(two(0..2, 1..));
+    print(two(0..2, 1..) == two(0..2, 1..));
+    print(two(0..2, 1..) == two(0_u8..2_u8, 1..));
+}

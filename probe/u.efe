@@ -1,0 +1,7 @@
+fn nothing() { }
+fn box[type T](x: T) -> list[T] { [x] }
+fn main() {
+    let mut zs = box(nothing());
+    zs = push(zs, nothing());
+    print(zs, len(zs));
+}

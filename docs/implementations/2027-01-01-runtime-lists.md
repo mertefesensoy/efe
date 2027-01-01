@@ -108,10 +108,10 @@ and the product is below 2^47. A length itself is at most that number, so `n + 1
 | Numbers without a type | 16 | 8,796,093,022,206 |
 | `()` | 0 | 9,223,372,036,854,775,807 |
 
-One more is an error that names the length: ``there isn't enough memory for a `list` of N items``. **These words are provisional,** since
-they aren't decided yet. They stand in one place, `bounds.memory`, and only the runtime's own tests know them. In practice Windows
-says no long before that, with the same message. A list of `()` has no items in memory, so only its length can reach a
-limit, which is that of an `i64`.
+One more is an error that names the length: ``there isn't enough memory for a `list` of N items``. **These words are
+provisional,** since they aren't decided yet. They stand in one place, `bounds.memory`, and only the runtime's own tests know
+them. In practice Windows says no long before that, with the same message. A list of `()` has no items in memory, so only its
+length can reach a limit, which is that of an `i64`.
 
 **An index below 0** is 2^63 or more as a word, and no list is that long. So one comparison without a sign finds both an
 index that is too large and one below 0. Only the message looks at the sign.
@@ -125,6 +125,9 @@ index that is too large and one below 0. Only the message looks at the sign.
 - **`==` may compare in any order,** because in typed code no comparison of two parts can fail. The interpreter goes from the
   first item to the last. This code finishes the numbers of an inner list before it goes into the next one.
 - **Two lists at the same address aren't equal at once.** One with a NaN isn't equal to itself, as in the interpreter.
+- **A walk doesn't remember what it has seen.** A value that holds the same list twice on each of 40 levels takes 2^40 steps to
+  compare or print, and a type like that as many to join. The interpreter's walks are the same (read in `records_equal` and
+  `carried.rs`).
 - **The constant type nodes are one table,** so the node of a number's type is an address plus its code times 48, and no
   function needs a list of labels.
 - **`insert` moves items up with a function of its own,** `copy_up`, 8 bytes at a time from the end down. `copy` would
@@ -147,8 +150,8 @@ All of it ran on GitHub, on Windows, unless it says Linux.
   after whole numbers. No typed program has such a list, so a second version of the lists in Rust says what is right, also for
   the type of the list.
 - **Every size of a block** (`full_blocks`): for each step and each of the 74 sizes, a list that is filled to its last byte
-  with another object right behind it. Then one item more. A list that grows to 1,000,000 items
-  moves 18 times, or 19 if it starts as a constant.
+  with another object right behind it. Then one item more. A list that grows to 1,000,000 items moves 18 times, or 19 if it
+  starts as a constant.
 - **Nothing is left** at the end of each script: no object, and as many bytes went back as were taken.
 - **No memory** (`no_memory_for_lists`): Windows refuses the next block, in nine places.
 - **Lists that are too long** (`lists_that_are_too_long`): 17 cases, such as 2^60 and 2^64 - 1 items, one past the longest
@@ -157,8 +160,9 @@ All of it ran on GitHub, on Windows, unless it says Linux.
 - **The longest lists** (`lengths_of_lists`, every system), and the sign of small numbers (`words_of_items`).
 - **Freeing** (`freeing_of_many`): 3,000,000 lists in each other, and a list of 1,000,000 texts. The stack has 64 MiB, which
   is 22 bytes for each of those lists, and a call needs at least 32.
-- **Comparing and printing** (`random_lists`, with NaN and -0.0, and `comparing_and_printing_of_deep_lists` with the same
-  3,000,000).
+- **Comparing** (`comparing_of_lists`): 666 pairs of lists that are the same or differ in one place, for every item type and
+  with lists in lists, and each pair of nine floats with 0, -0, infinities and NaN. Against the interpreter.
+- **Comparing and printing** (`random_lists`, and `comparing_and_printing_of_deep_lists` with the same 3,000,000).
 - **Types** (`joined_types`): 3,000 random pairs, against a second version of `joined` in Rust.
 - **Time** (`time_of_pushes`), the best of five runs on GitHub's Windows, with the start of the program (5 ms) and freeing:
 
@@ -171,6 +175,83 @@ All of it ran on GitHub, on Windows, unless it says Linux.
   Twice as many take about twice as long. The tests' other bytes in freed blocks are part of it.
 - **The assembly text** keeps to the scan for counts and assembles (`text_with_lists`, every system).
 
+**The other encoding of counts** (a count of n is 4 n + 1, and a block that goes back gets other bytes): the same native tests
+pass, on top of the backend that has it. That ran on a branch for tests only, since the switch isn't in this one yet.
+
+**Planted faults.** 55 faults were planted one at a time in the runtime, in `raw.s` and in the backend's lines. Each is
+noticed now. Not all were at first:
+
+- **The first run** had 32, and four weren't noticed. Three needed a new check: how often a list moves while it grows, how many
+  bytes go back, and a constant empty list that doesn't know its items. The fourth, in `copy_up`, read the same bytes as
+  before, so it was no fault, and another one took its place.
+- **The second run** had 55, and three weren't noticed. `comparing_of_lists` is new because of two of them, and
+  `joined_types` now has pairs of other structs with the same parts. These 14 faults of `==` and of types then ran again. The
+  other 41 didn't run again with the new tests.
+
+| Fault | Noticed by |
+|---|---|
+| Growing with drop | `freeing_of_many`, `random_lists`, `time_of_pushes` |
+| A copy without keep on items | `random_lists` |
+| A copy without keep on the node | `random_lists` |
+| A shared list with room changed in place | `lists_that_are_too_long`, `no_memory_for_lists`, `numbers_without_a_type`, `random_lists` |
+| The fast push into a shared list | `random_lists` |
+| A part that moved out gets a count | `random_lists` |
+| The old part is dropped though it moved out | `random_lists` |
+| The old part is not dropped | `random_lists` |
+| Pop forgets the item | `random_lists` |
+| A missing sign | `random_lists` |
+| Room for one item too few | `freeing_of_many`, `full_blocks`, `lists_that_are_too_long`, `no_memory_for_lists`, `numbers_without_a_type`, `random_lists`, `time_of_pushes` |
+| A slice without counts | `random_lists` |
+| Concat counts one too few | `random_lists` |
+| Insert moves down | `numbers_without_a_type`, `random_lists` |
+| A new type is not stored | `numbers_without_a_type`, `random_lists` |
+| The old type is not dropped | `random_lists` |
+| A freed list forgets its items | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `random_lists`, `time_of_pushes` |
+| A freed list walks its room | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `random_lists` |
+| A freed object forgets its node | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `random_lists`, `time_of_pushes` |
+| The check of the length is off by one | `errors_of_lists` |
+| A chain that forgets what was on it | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `joined_types`, `random_lists`, `time_of_pushes` |
+| A freed list of numbers gives back too little (at first by none) | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `full_blocks`, `numbers_without_a_type`, `random_lists`, `time_of_pushes` |
+| A freed node forgets its parts | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `joined_types`, `random_lists`, `time_of_pushes` |
+| The longest list is one too long | `lengths_of_lists` |
+| A list that grows is copied each time (at first by none) | `full_blocks` |
+| No memory names another length | `lists_that_are_too_long`, `no_memory_for_lists` |
+| A list without memory goes on | `lists_that_are_too_long`, `no_memory_for_lists` |
+| Bytes that move up start at the wrong end | `numbers_without_a_type`, `full_blocks`, `random_lists` |
+| The rest of the bytes that move up is lost | `random_lists` |
+| Drop_later frees one too early | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `joined_types`, `random_lists`, `time_of_pushes` |
+| The link forgets the tag | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `full_blocks`, `numbers_without_a_type`, `lists_that_are_too_long`, `random_lists`, `time_of_pushes` |
+| A static empty list without a tag (at first by none) | `numbers_without_a_type`, `random_lists` |
+| Equal: the lengths are not compared | `comparing_of_lists`, `random_lists` |
+| Equal: only the first items | `comparing_of_lists`, `numbers_without_a_type`, `random_lists` |
+| Equal: NaN equals itself | `comparing_of_lists`, `numbers_without_a_type`, `random_lists` |
+| Equal: 0 and -0 differ (at first by none) | `comparing_of_lists` |
+| Equal: the rest of the bytes is not read | `comparing_of_lists`, `random_lists` |
+| Equal: eight bytes without a check of the end | `comparing_of_lists`, `random_lists` |
+| Equal: the rest of the outer list is forgotten (at first by none) | `comparing_of_lists` |
+| Equal: the stack stays | `comparing_of_lists`, `random_lists` |
+| Show: the stack stays | `freeing_of_many`, `comparing_and_printing_of_deep_lists`, `random_lists` |
+| Show: no comma after an inner list | `comparing_and_printing_of_deep_lists`, `random_lists` |
+| Show: an inner text without quotes | `freeing_of_many`, `random_lists` |
+| Pending: an entry is lost when the stack grows | `comparing_and_printing_of_deep_lists` |
+| Pending: room for one entry too few | `comparing_and_printing_of_deep_lists` |
+| Joined: what the second lacks is not seen | `joined_types` |
+| Joined: only the first part is compared | `joined_types` |
+| Joined: two structs are the same (at first by none) | `joined_types` |
+| Joined: an enum without arguments holds all | `joined_types` |
+| Mixed: a part gets no count | `joined_types` |
+| Mixed: the wrong one of two parts | `joined_types` |
+| The joined type is not dropped | `comparing_of_lists`, `comparing_and_printing_of_deep_lists`, `random_lists` |
+| Joined: a float after whole numbers is not seen | `joined_types`, `numbers_without_a_type` |
+| A code of a number without a type is lost | `numbers_without_a_type` |
+| A length is not checked before its size is computed | `lists_that_are_too_long` |
+
 **Not covered:** the places in the errors, and calls from generated code. Lists of the narrow floats are stored like `u16`
 and `u8`, and no native test prints or compares one. The model compares them. A whole number without a type against a float
 without one in `==` stops with an internal error. No typed program has such lists, and increment 7 has to say what is right.
+
+## 7. Related Docs
+
+- [`backend.md`](../self-hosting/backend.md), sections 4 (values), 5 (layouts), 6 (counts), 8 (the runtime), 9 (errors) and 11
+  (printing and memory)
+- [Floats and texts in the runtime](2027-01-01-runtime-floats-and-texts.md)

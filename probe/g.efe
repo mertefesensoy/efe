@@ -1,0 +1,11 @@
+let A = 1 + 2;
+let H = if A > 2 { 7 / 2 } else { 8 };
+fn box[type T](x: T) -> list[T] { [x] }
+fn add[type T](xs: list[T], x: T) -> list[T] { push(xs, x) }
+fn main() {
+    print(box(H), box(A), add(box(H), 3), push([], H));
+    let n = 5;
+    print(box(n), add([1_u8], n));
+    let k: list[u8] = add(box(H), 4);
+    print(k);
+}

@@ -1,0 +1,7 @@
+fn grow(xs: list[i64]) -> list[i64] { push(xs, 3) }
+fn main() {
+    let xs = [1, 2];
+    print(len(xs));
+    let ys: list[i64] = xs;
+    print(grow(ys));
+}
