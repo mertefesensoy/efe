@@ -67,7 +67,7 @@ with the bytes that there are. The tables and the backend didn't change.
 
 **What an import may be.** `read_module` asks `std::fs::metadata` before it opens the file. That follows links. What is neither a file nor a folder
 is refused, and so is a file about which the system gives no answer. The question has to come first, since opening a pipe already waits. Then it reads at
-most 64 MiB and one byte. It doesn't trust the size that the system names, because files in `/proc` have none. A missing file and a folder keep their
+most 64 MiB and one page. It doesn't trust the size that the system names, because files in `/proc` have none. A missing file and a folder keep their
 own messages. Only imports are asked. The file that the command names is read as in 0.1.0.
 
 **An output that is a source.** `source_at` compares real paths, after following links, of the output and of each file of the program. `efe ir`

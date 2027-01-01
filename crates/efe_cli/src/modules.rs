@@ -200,7 +200,8 @@ const LARGEST_IMPORT: u64 = 64 * 1024 * 1024;
 ///   device such as `/dev/zero` has no end. The question comes before the file is opened, because opening a
 ///   pipe already waits. If the system has no answer, the file isn't opened either.
 /// - Reading stops behind [`LARGEST_IMPORT`]. What the system says about the size isn't asked, because some
-///   files in `/proc` have none and still go on for a very long time.
+///   files in `/proc` have none and still go on for a very long time. It stops a whole page behind and not one
+///   byte, because some of them only give whole pieces.
 ///
 /// A folder gets the error of reading it.
 fn read_module(path: &Path) -> Result<String, String> {
@@ -211,7 +212,7 @@ fn read_module(path: &Path) -> Result<String, String> {
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
-        .and_then(|file| file.take(LARGEST_IMPORT + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(LARGEST_IMPORT + 4096).read_to_end(&mut bytes))
         .map_err(|err| cannot(&err))?;
     if bytes.len() as u64 > LARGEST_IMPORT {
         return Err(cannot(
