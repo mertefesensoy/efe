@@ -1325,6 +1325,15 @@ fn refuses_globals() {
         compile(&[other])[0],
         format!("error: main.efe:3:19: {NOT} `global.get` of `bool` as `i64` yet")
     );
+    // A number would be taken for the address of a text.
+    let mut other = program("let G = 5;\nfn main() { print(G); }");
+    let read = "global.get @G : {integer}";
+    assert_eq!(other.ir.matches(read).count(), 1, "{}", other.ir);
+    other.ir = other.ir.replace(read, "global.get @G : str");
+    assert_eq!(
+        compile(&[other])[0],
+        format!("error: main.efe:2:19: {NOT} `global.get` of `{{integer}}` as `str` yet")
+    );
 }
 
 /// A constant or a pattern without a type at both ends of what two words hold, and one number beyond. The

@@ -220,9 +220,9 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
 }
 
 /// Whether an op may make a `to` of a `from`. A number without a type may become any that is covered, but a
-/// float only a float.
+/// float only a float, and no number a text.
 fn becomes(from: str, to: str) -> bool {
-    from == to || from == covered.UNTYPED || from == covered.UNTYPED_FLOAT && (to == "f64" || to == "f32")
+    from == to || from == covered.UNTYPED && to != "str" || from == covered.UNTYPED_FLOAT && (to == "f64" || to == "f32")
 }
 
 /// Whether the result of an op may have the type `to` if its operand has the type `from`. Whole numbers with a
@@ -232,7 +232,7 @@ fn is_alike(from: str, to: str) -> bool {
 }
 
 fn is_whole(t: str) -> bool {
-    t != covered.UNTYPED && t != covered.UNTYPED_FLOAT && t != "f32" && t != "f64"
+    t != covered.UNTYPED && t != covered.UNTYPED_FLOAT && t != "f32" && t != "f64" && t != "str"
 }
 
 /// The type that a value has before `op` gives it another one, or "". Only a number without a type may get one

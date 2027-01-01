@@ -132,6 +132,15 @@ body one after the other.
 
 `cargo test --release -p efe_cli --test backend_run_held -- --include-ignored`, and all native tests with the other encoding:
 `EFE_COUNTS=other cargo test --release -p efe_cli --test 'backend_run*' -- --include-ignored`
+
+- **Every native test passes with both encodings,** 156 of 156 each. None had to be left out.
+- **Appending:** 100,000 times takes 8.7 ms and 200,000 times 13.7 ms, the best of five runs each, with the start of the program.
+  The test fails above three times as long.
+- **Planted faults:** 24 of 25 were found by `backend_run_held.rs`. The one that wasn't gives an offset without a type the code of an
+  `i64`, so one of 2^63 and more would count as negative. `wrong_offsets` has two such offsets since then.
+- **Programs that can be built:** 11 of 37, two more than before. New are the first program of `docs/guide/functions.md`,
+  which joins texts, and the fourth of `docs/guide/enums-and-match.md`, whose `match` is on a `str`.
+
 **Goldens that changed,** each line read:
 
 | Golden | What changed | Why |
