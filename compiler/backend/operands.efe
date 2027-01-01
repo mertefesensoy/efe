@@ -1,0 +1,140 @@
+// What each op does with its operands: **it takes one, and then the value is the op's own, or it only
+// borrows it** (`backend.md`, section 6, rule 3).
+//
+// Each op has a row here, also one that isn't covered yet. No `match` of this file has an arm `_`, so an op
+// without a row is an error of the type checker, and there is no backend that has forgotten it.
+
+import ir.module as m;
+
+/// An operand of an op, and whether the op takes it.
+pub struct Operand { value: m.ValueId; taken: bool; }
+
+/// Every value that the op `k` of `b` uses, in the order of its line in the IR. What a region of it uses
+/// isn't among them. **A variable isn't either:** `local.get` takes what it holds, and `local.set` fills it.
+pub fn row(module: m.Module, b: m.Body, k: m.Kind) -> list[Operand] {
+    match k {
+        // The left side is where the result grows. Of two numbers nobody asks.
+        m.Kind.Binary(op: what, a, b: c) => concat(if what == m.BinOp.Add { taken([a]) } else { borrowed([a]) }, borrowed([c])),
+        m.Kind.Neg(a) => borrowed([a]),
+        m.Kind.Not(a) => borrowed([a]),
+        m.Kind.Convert(a) => borrowed([a]),
+        m.Kind.Adapt(a) => borrowed([a]),
+        m.Kind.Array(items) => taken(items),
+        m.Kind.ListNew(items) => taken(items),
+        m.Kind.MapNew(entries) => {
+            let mut out: list[m.ValueId] = [];
+            for e in entries {
+                out = push(push(out, e.key), e.value);
+            }
+            taken(out)
+        }
+        m.Kind.Range(start, end) => borrowed(concat(given(start), given(end))),
+        m.Kind.Index(base, at) => borrowed(concat([base], at)),
+        m.Kind.IndexSet(base, at, value) => {
+            // The key goes into a map. Of an `unknown` value only the running program knows whether it is one.
+            let keys = if has_keys(module, b.values[base.n]) { taken(at) } else { borrowed(at) };
+            concat(concat(taken([base]), keys), taken([value]))
+        }
+        m.Kind.Dim(base, ..) => borrowed([base]),
+        m.Kind.DimUnbound(..) => [],
+        m.Kind.Field(base, ..) => borrowed([base]),
+        m.Kind.FieldByName(base, ..) => borrowed([base]),
+        m.Kind.FieldSet(base, value, ..) => taken([base, value]),
+        m.Kind.FieldSetByName(base, value, ..) => taken([base, value]),
+        m.Kind.StructNew(fields, ..) => taken(fields),
+        m.Kind.LayerNew(members, ..) => taken(members),
+        m.Kind.EnumNew(fields, ..) => taken(fields),
+        m.Kind.Call(args, ..) => taken(args),
+        m.Kind.CallMethod(base, args, ..) => taken(concat([base], labelled(args))),
+        // It only looks at the arguments. The `call` after it takes them.
+        m.Kind.CheckCall(args, ..) => borrowed(args),
+        m.Kind.Builtin(name, args, options) => {
+            let known = takes(name);
+            let mut out: list[Operand] = [];
+            for i in 0..len(args) {
+                out = push(out, Operand(value: args[i], taken: i < len(known) && known[i]));
+            }
+            for s in options {
+                out = push(out, Operand(value: s.value, taken: false));
+            }
+            out
+        }
+        m.Kind.Print(args) => borrowed(labelled(args)),
+        m.Kind.Grad(loss, wrt) => borrowed([loss, wrt]),
+        m.Kind.Check(value, ..) => borrowed([value]),
+        m.Kind.Const(..) => [],
+        m.Kind.GlobalGet(..) => [],
+        m.Kind.LocalGet(..) => [],
+        m.Kind.LocalSet(value, ..) => taken([value]),
+        m.Kind.If(cond, ..) => borrowed([cond]),
+        m.Kind.Match(value, ..) => borrowed([value]),
+        m.Kind.For(items, ..) => borrowed([items]),
+        m.Kind.While(..) => [],
+        m.Kind.AndThen(left, ..) => borrowed([left]),
+        m.Kind.OrElse(left, ..) => borrowed([left]),
+        m.Kind.Yield(value) => taken(given(value)),
+        m.Kind.Return(value) => taken(given(value)),
+        m.Kind.Condition(value) => borrowed([value]),
+        m.Kind.Unreachable => [],
+    }
+}
+
+/// Which arguments a built-in takes, from the first one on. It borrows those behind the end of the list.
+fn takes(name: m.Builtin) -> list[bool] {
+    match name {
+        m.Builtin.Push => [true, true],
+        m.Builtin.Insert => [true, false, true],
+        m.Builtin.Pop | m.Builtin.Remove | m.Builtin.Concat => [true],
+        m.Builtin.Abs | m.Builtin.Exp | m.Builtin.Log | m.Builtin.Sqrt | m.Builtin.Round | m.Builtin.Floor | m.Builtin.Ceil
+            | m.Builtin.Sin | m.Builtin.Cos | m.Builtin.Tanh | m.Builtin.Relu | m.Builtin.Gelu | m.Builtin.Sigmoid
+            | m.Builtin.Softmax | m.Builtin.Sum | m.Builtin.Mean | m.Builtin.Max | m.Builtin.Min | m.Builtin.Norm | m.Builtin.Argmax
+            | m.Builtin.ZerosLike | m.Builtin.OnesLike | m.Builtin.Finite | m.Builtin.Len | m.Builtin.Transpose | m.Builtin.Reshape
+            | m.Builtin.Zeros | m.Builtin.Ones | m.Builtin.Expand | m.Builtin.Maximum | m.Builtin.Minimum
+            | m.Builtin.CrossEntropy | m.Builtin.Embed | m.Builtin.Unembed | m.Builtin.Parameters
+            | m.Builtin.Normal | m.Builtin.Uniform | m.Builtin.Randint | m.Builtin.Sample
+            | m.Builtin.LoadIdx | m.Builtin.LoadBytes | m.Builtin.ReadText | m.Builtin.ReadBytes
+            | m.Builtin.WriteText | m.Builtin.WriteBytes | m.Builtin.PrintText
+            | m.Builtin.Bytes | m.Builtin.FromUtf8 | m.Builtin.FromUtf8Lossy
+            | m.Builtin.Last | m.Builtin.Chars | m.Builtin.Get | m.Builtin.Has | m.Builtin.Keys | m.Builtin.Values
+            | m.Builtin.Parse | m.Builtin.Format
+            | m.Builtin.ToBits | m.Builtin.FromBits | m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => [],
+    }
+}
+
+fn has_keys(module: m.Module, t: m.TypeId) -> bool {
+    match module.types[t.n] {
+        m.Type.Map(..) | m.Type.Unknown => true,
+        _ => false,
+    }
+}
+
+fn taken(values: list[m.ValueId]) -> list[Operand] {
+    all(values, true)
+}
+
+fn borrowed(values: list[m.ValueId]) -> list[Operand] {
+    all(values, false)
+}
+
+fn all(values: list[m.ValueId], taken: bool) -> list[Operand] {
+    let mut out: list[Operand] = [];
+    for v in values {
+        out = push(out, Operand(value: v, taken: taken));
+    }
+    out
+}
+
+fn given(value: Option[m.ValueId]) -> list[m.ValueId] {
+    match value {
+        Option.Some(v) => [v],
+        Option.None => [],
+    }
+}
+
+fn labelled(args: list[m.Arg]) -> list[m.ValueId] {
+    let mut out: list[m.ValueId] = [];
+    for a in args {
+        out = push(out, a.value);
+    }
+    out
+}
