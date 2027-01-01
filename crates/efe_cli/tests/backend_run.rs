@@ -17,6 +17,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
+use backend_common::floats::{self, plain};
 use backend_common::flow;
 use backend_common::nested;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
@@ -1197,6 +1198,134 @@ fn weak_programs() {
     }
 }
 
+// ----- Floats -----
+
+/// Runs a program natively and in the interpreter, and compares both with what Rust says and with each other,
+/// with all NaNs counted as equal.
+#[track_caller]
+fn float_table(test: &str, table: &floats::Table) {
+    let program = program(&table.source);
+    let folder = folder(test);
+    write(&folder, &program);
+    let want = output(&mut interpreter(&folder, &program));
+    let got = compile(std::slice::from_ref(&program)).remove(0);
+    let native = output(&mut Command::new(build(&folder, &got, &str::to_owned)));
+    let right = plain(&table.want);
+    for (who, out) in [("native", &native), ("the interpreter", &want)] {
+        assert_eq!(out.status.code(), Some(0), "{test}, {who}: {}", show(out));
+        assert!(out.stderr.is_empty(), "{test}, {who}: {}", show(out));
+        let said = plain(&String::from_utf8_lossy(&out.stdout));
+        for (n, (got, right)) in said.lines().zip(right.lines()).enumerate() {
+            assert_eq!(got, right, "{test}, {who}, line {}", n + 1);
+        }
+        assert_eq!(said.lines().count(), right.lines().count(), "{test}, {who}");
+    }
+}
+
+/// Every op on every pair of special values, and each comparison also in an `if` and a `while`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn float_ops() {
+    float_table("float_ops", &floats::ops());
+}
+
+/// `round`, `floor`, `ceil`, `%` and the others on random bits.
+///
+/// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run float_bits` runs others.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn float_bits() {
+    let chosen = std::env::var_os("EFE_SEEDS").is_some();
+    for seed in if chosen { seeds() } else { vec![1] } {
+        let first = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        float_table(
+            &format!("float_bits{seed}"),
+            &floats::random_bits(first, 1000),
+        );
+    }
+}
+
+/// Whole numbers beside 2^24, 2^53, 2^63 and 2^64, from every type and without one.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn float_from_whole() {
+    float_table("float_from_whole", &floats::from_whole());
+}
+
+/// Constants beside a halfway point and at the limits, and the least numbers.
+#[test]
+fn float_constants() {
+    float_table("float_constants", &floats::constants());
+}
+
+/// Floats without a type.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn untyped_floats() {
+    float_table("untyped_floats", &floats::untyped());
+}
+
+/// The program of the golden `floats.s`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn each_float_form() {
+    let ran = agrees("each_float_form", &program(&text(&file("floats.efe"))));
+    assert_eq!(ran.status.code(), Some(0), "{}", show(&ran));
+}
+
+/// A whole number that `/` has made can't become a float, except with `f32(…)` or `f64(…)`.
+#[test]
+fn a_division_becomes_no_float() {
+    let source = |which: &str| program(&floats::divided(which));
+    let cases = Cases::new("a_division_becomes_no_float", &source);
+    assert_eq!(cases.agree(0).status.code(), Some(0));
+    let own = [("let F", "a float"), ("let R", "a float")];
+    for (k, (_, to)) in floats::DIVIDED.iter().chain(&own).enumerate() {
+        let got = show(&cases.agree(k + 1));
+        let why = format!(
+            "runtime error: an integer computed with `/` can't become `{to}`: integer division rounds toward zero\n"
+        );
+        assert!(got.contains(&why), "case {}: {got}", k + 1);
+        let hint = format!(
+            "= help: write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `{to}(…)`\n"
+        );
+        assert!(got.contains(&hint), "case {}: {got}", k + 1);
+    }
+}
+
+/// Random programs with floats of both types and without one. Only the interpreter says what has to come.
+///
+/// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run float_programs` runs others.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn float_programs() {
+    let chosen = std::env::var_os("EFE_SEEDS").is_some();
+    let seeds = if chosen { seeds() } else { (1..=12).collect() };
+    for few in seeds.chunks(4) {
+        std::thread::scope(|scope| {
+            for &seed in few {
+                scope.spawn(move || {
+                    let program = program(&floats::source(seed));
+                    let folder = folder(&format!("float{seed}"));
+                    write(&folder, &program);
+                    let want = output(&mut interpreter(&folder, &program));
+                    let got = compile(std::slice::from_ref(&program)).remove(0);
+                    let native = output(&mut Command::new(build(&folder, &got, &str::to_owned)));
+                    assert_eq!(want.status.code(), Some(0), "seed {seed}: {}", show(&want));
+                    assert_eq!(
+                        native.status.code(),
+                        Some(0),
+                        "seed {seed}: {}",
+                        show(&native)
+                    );
+                    let said = |o: &Output| plain(&String::from_utf8_lossy(&o.stdout));
+                    assert_eq!(said(&native), said(&want), "seed {seed}");
+                });
+            }
+        });
+    }
+}
+
 /// A bit operation changes the hint of a later error. So an error shows whether an op handed the mark
 /// on: each does from both sides, but a shift only sets its own, and `abs` drops it.
 #[test]
@@ -1250,7 +1379,7 @@ fn marks_of_a_bit_operation() {
     }
 }
 
-/// No program can show the mark of `/` yet, since that needs a float. So here the runtime prints the
+/// A program shows the mark of `/` only where the number becomes a float. So here the runtime prints the
 /// code itself. What has to come is from section 4 of `backend.md`.
 #[test]
 fn codes_with_marks() {

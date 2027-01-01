@@ -19,6 +19,7 @@ import backend.calls as table;
 import backend.convert as conversion;
 import backend.data as data;
 import backend.facts;
+import backend.floats;
 import backend.graph;
 import backend.names;
 import backend.number;
@@ -224,7 +225,7 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             if number.elem(module, module.globals[global.n].ty) == m.Elem.WeakInt {
                 // A name takes no offset, so the payload needs two instructions.
                 s.code = s.code + f"  mov rdx, qword ptr [rip + {place}]\n  lea rax, [rip + {place}]\n  mov rax, qword ptr [rax + 8]\n";
-                return typed(s, o);
+                return typed(s, o, true);
             }
             if o.ty.n != m.UNIT {
                 s.code = s.code + load("rax", Where.Home(at: "rip + " + place));
@@ -242,6 +243,9 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             }
             if what == m.BinOp.Pow {
                 return power(s, o, number.elem(module, b.values[a.n]), a, c);
+            }
+            if what == m.BinOp.Rem && floats.is_float(number.elem(module, b.values[a.n])) {
+                return in_f64(s, o, number.elem(module, b.values[a.n]), "rt.floats.rem", [a, c]);
             }
             let right = operand(s.values[c.n]);
             s.code = s.code + load("rax", s.values[a.n]) + right.before;
@@ -273,6 +277,11 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
         m.Kind.Adapt(a) => converted(s, b, o, a),
         m.Kind.Builtin(name, args, ..) => {
             let of = number.elem(module, b.values[args[0].n]);
+            let rounds = floats.rounding(name);
+            if rounds != "" {
+                // A whole number is one already, and one without a type keeps its marks.
+                return if floats.is_float(of) { in_f64(s, o, of, rounds, [args[0]]) } else { stands(s, o, s.values[args[0].n]) };
+            }
             if of == m.Elem.WeakInt {
                 return if name == m.Builtin.Abs {
                     computed(s, o, weak.absolute(side(s.values[args[0].n]), s.out.label), args[0], args[0])
@@ -283,6 +292,7 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             s.code = s.code + load("rax", s.values[args[0].n]);
             match name {
                 m.Builtin.Abs => computed(s, o, scalar.absolute(of, s.out.label), args[0], args[0]),
+                m.Builtin.Sqrt => computed(s, o, floats.root(of), args[0], args[0]),
                 m.Builtin.ToBits | m.Builtin.FromBits => computed(s, o, conversion.bits(of, number.elem(module, o.ty)), args[0], args[0]),
                 m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => {
                     let right = operand(s.values[args[1].n]);
@@ -702,8 +712,11 @@ fn missing(s0: State, o: m.Op) -> State {
 
 fn constant(s0: State, o: m.Op, c: m.Const) -> State {
     let mut s = s0;
+    let of = number.elem(s.module, o.ty);
     let is = match c {
-        m.Const.Int(digits) => Where.Number(digits: digits),
+        // A float may be written as a whole number.
+        m.Const.Int(digits) => Where.Number(digits: if floats.is_float(of) { floats.constant(digits, of) } else { digits }),
+        m.Const.Float(digits) => Where.Number(digits: floats.constant(digits, of)),
         m.Const.Bool(value: v) => Where.Number(digits: if v { "1" } else { "0" }),
         m.Const.Str(text) => {
             s.out.data = data.text(s.out.data, text);
@@ -722,7 +735,17 @@ fn converted(s0: State, b: m.Body, o: m.Op, a: m.ValueId) -> State {
         // `facts` lets only such a number through here, and it stays what it is.
         return stands(s, o, s.values[a.n]);
     }
+    let from = number.elem(s.module, b.values[a.n]);
+    if from == m.Elem.WeakFloat && to == m.Elem.F32 {
+        match s.values[a.n] {
+            Where.Number(digits) => { return stands(s, o, Where.Number(digits: floats.as_f32(digits))); }
+            _ => {}
+        }
+    }
     let digits = untyped(s, s.module, b, a);
+    if digits != "" && floats.is_float(to) {
+        return stands(s, o, Where.Number(digits: floats.constant(digits, to)));
+    }
     if digits != "" {
         // Checked here, so that the program has only the number or the error.
         let value = conversion.constant(digits, to);
@@ -732,22 +755,24 @@ fn converted(s0: State, b: m.Body, o: m.Op, a: m.ValueId) -> State {
             stands(s, o, Where.Number(digits: value))
         };
     }
-    if number.elem(s.module, b.values[a.n]) == m.Elem.WeakInt {
+    if from == m.Elem.WeakInt {
         s.code = s.code + weak.loaded(side(s.values[a.n]));
-        return typed(s, o);
+        return typed(s, o, facts.op_name(o.kind) != "convert");
     }
     s.code = s.code + load("rax", s.values[a.n]);
-    computed(s, o, conversion.convert(number.elem(s.module, b.values[a.n]), to, s.out.label), a, a)
+    computed(s, o, conversion.convert(from, to, s.out.label), a, a)
 }
 
 /// The number without a type in `rax`, with its code in `rdx`, becomes the result of `o`, which may have a type.
-fn typed(s: State, o: m.Op) -> State {
+/// With `strict`, one that `/` has made can't become a float.
+fn typed(s: State, o: m.Op, strict: bool) -> State {
     let to = number.elem(s.module, o.ty);
     if to == m.Elem.WeakInt {
         return store(s, o);
     }
     let nothing = m.ValueId(n: 0);
-    computed(s, o, weak.convert(to, s.out.label), nothing, nothing)
+    let code = if floats.is_float(to) { floats.from_weak(to, strict, s.out.label) } else { weak.convert(to, s.out.label) };
+    computed(s, o, code, nothing, nothing)
 }
 
 /// The two words of a number without a type.
@@ -947,7 +972,19 @@ fn power(s0: State, o: m.Op, of: m.Elem, a: m.ValueId, b: m.ValueId) -> State {
     store(s, o)
 }
 
-/// The same for two numbers without a type. The runtime gives back the payload, since the code can be
+/// A call of the function `name` of the runtime, which computes in `f64`, for floats of the type `of`. The
+/// result is one of `of` too, and no bit of it is lost.
+fn in_f64(s0: State, o: m.Op, of: m.Elem, name: str, args: list[m.ValueId]) -> State {
+    let mut s = placed(s0, o);
+    for k in 0..len(args) {
+        s.code = s.code + load("rax", s.values[args[k].n]) + floats.convert(of, m.Elem.F64).text + f"  mov qword ptr [{slot(k)}], rax\n";
+    }
+    s = calling(s, name, len(args));
+    s.code = s.code + f"  call {name}\n" + floats.convert(m.Elem.F64, of).text;
+    store(s, o)
+}
+
+/// The same as `power` for two numbers without a type. The runtime gives back the payload, since the code can be
 /// found from the sides.
 fn weak_power(s0: State, o: m.Op, a: weak.Side, b: weak.Side) -> State {
     let mut s = placed(s0, o);

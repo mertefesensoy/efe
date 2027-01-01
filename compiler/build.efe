@@ -18,7 +18,7 @@
 //     refused    the label of a source file, a place in it (`4:33:4:34`), the library
 //                function that the place calls or an empty line, `simple` or an empty
 //                line, and why. `simple` says that nothing else is missing in the program
-//                but types of numbers.
+//                but an `f32(…)` around numbers.
 //     unwritten  a path, and why it can't be written
 //     stopped    why. That is a fault in Efe, not in the program.
 //
@@ -171,13 +171,11 @@ fn main_of(app: m.Module) -> i64 {
     0
 }
 
-/// Whether every refused place goes away if each number gets a type. `adapt` gives a
-/// number its type where it is used. No program gets that hint any more, but step 4 of increment 2
-/// needs it for numbers like `1.5` (`docs/implementations/2026-12-29-decimal-numbers-message.md`).
+/// Whether every refused place goes away with an `f32(…)` around it: a float without a type becomes an
+/// `f32` there. With step 5 of increment 2 no place is refused for that, and this can go.
 fn simple(all: list[facts.Refusal]) -> bool {
     for r in all {
-        let known = ends(r.why, "on `{integer}` yet") || ends(r.why, "compile `adapt` yet");
-        if !known {
+        if !ends(r.why, " of `{float}` as `f32` yet") {
             return false;
         }
     }

@@ -1,0 +1,160 @@
+// `f32`, `f64` and floats without a type (`backend.md`, section 10). One without a type is an `f64`
+// everywhere here, since typed code knows that it is a float (decision 372).
+//
+// **Between two ops a float is a whole word like any number:** its bits, with zeros above those of an
+// `f32`. An op moves them into `xmm0` and `xmm1`, computes, and moves the result back. So homes, calls and
+// variables need nothing of their own, and no other `xmm` register is used.
+
+import backend.number;
+import ir.module as m;
+
+// ----- The types -----
+
+/// The bits of a float type that is covered, or 0 for any other type.
+pub fn width(e: m.Elem) -> i64 {
+    match e {
+        m.Elem.F32 => 32,
+        m.Elem.F64 | m.Elem.WeakFloat => 64,
+        _ => 0,
+    }
+}
+
+pub fn is_float(e: m.Elem) -> bool {
+    width(e) > 0
+}
+
+/// How the instructions for this type end.
+fn end(e: m.Elem) -> str {
+    if width(e) == 32 { "ss" } else { "sd" }
+}
+
+/// The line that moves the register `from` into `xmm<n>`.
+fn in_xmm(n: i64, from: str, of: m.Elem) -> str {
+    if width(of) == 32 { f"  movd xmm{n}, e{from}\n" } else { f"  movq xmm{n}, r{from}\n" }
+}
+
+/// The line that moves `xmm0` into `rax`. Writing `eax` clears the upper half.
+fn back(of: m.Elem) -> str {
+    if width(of) == 32 { "  movd eax, xmm0\n" } else { "  movq rax, xmm0\n" }
+}
+
+// ----- Constants -----
+
+/// The bits of the constant `digits`, which may be a whole number, as one of the type `of`. **Its own parser
+/// rounds it, once.** Another one on the way could land halfway between two numbers.
+pub fn constant(digits: str, of: m.Elem) -> str {
+    let bits = if width(of) == 32 { u64(to_bits(parse_f32(digits))) } else { to_bits(parse_f64(digits)) };
+    f"{bits}"
+}
+
+/// The bits of a constant without a type, `digits`, as an `f32`. It is the nearest `f64` by now, and is
+/// rounded again, as in `efe run` (decision 370).
+pub fn as_f32(digits: str) -> str {
+    let bits = to_bits(f32(f64_from_bits(parse_u64(digits))));
+    f"{bits}"
+}
+
+/// Whether the constant `digits` of the IR, one without a type, can become an `f32`: one beyond the largest
+/// would be an infinity. The checker refuses that, but somebody may write such an IR.
+pub fn fits_f32(digits: str) -> bool {
+    let x = f32(parse_f64(digits));
+    x - x == 0.0
+}
+
+// ----- Ops -----
+
+/// `rax op right`, as `scalar.binary` has it. No float op can fail. `%` is a call (`body.efe`).
+pub fn binary(op: m.BinOp, of: m.Elem, right: str) -> number.Code {
+    let sides = in_xmm(0, "ax", of) + if right == "rcx" { "" } else { number.moved("rcx", right) } + in_xmm(1, "cx", of);
+    match op {
+        m.BinOp.Add => number.plain(sides + f"  add{end(of)} xmm0, xmm1\n" + back(of)),
+        m.BinOp.Sub => number.plain(sides + f"  sub{end(of)} xmm0, xmm1\n" + back(of)),
+        m.BinOp.Mul => number.plain(sides + f"  mul{end(of)} xmm0, xmm1\n" + back(of)),
+        m.BinOp.Div => number.plain(sides + f"  div{end(of)} xmm0, xmm1\n" + back(of)),
+        // A NaN sets the flags for "equal" and "below" together. So "above", and "above or equal", are false
+        // for one, and `<` and `<=` ask them with the sides exchanged.
+        m.BinOp.Gt => number.plain(sides + f"  ucomi{end(of)} xmm0, xmm1\n  seta al\n  movzx eax, al\n"),
+        m.BinOp.Ge => number.plain(sides + f"  ucomi{end(of)} xmm0, xmm1\n  setae al\n  movzx eax, al\n"),
+        m.BinOp.Lt => number.plain(sides + f"  ucomi{end(of)} xmm1, xmm0\n  seta al\n  movzx eax, al\n"),
+        m.BinOp.Le => number.plain(sides + f"  ucomi{end(of)} xmm1, xmm0\n  setae al\n  movzx eax, al\n"),
+        // Two numbers are equal if they are, and not below.
+        m.BinOp.Eq => number.plain(sides + f"  ucomi{end(of)} xmm0, xmm1\n  sete al\n  setae cl\n  movzx eax, al\n  movzx ecx, cl\n  and rax, rcx\n"),
+        m.BinOp.Ne => number.plain(sides + f"  ucomi{end(of)} xmm0, xmm1\n  setne al\n  setb cl\n  movzx eax, al\n  movzx ecx, cl\n  or rax, rcx\n"),
+        _ => number.NONE,
+    }
+}
+
+/// `-rax`: the other sign, also for a 0 and a NaN.
+pub fn negative(of: m.Elem) -> number.Code {
+    number.plain(number.moved("rcx", if width(of) == 32 { "2147483648" } else { "9223372036854775808" }) + "  xor rax, rcx\n")
+}
+
+/// `abs(rax)`: no sign.
+pub fn absolute(of: m.Elem) -> number.Code {
+    number.plain(number.moved("rcx", if width(of) == 32 { "2147483647" } else { "9223372036854775807" }) + "  and rax, rcx\n")
+}
+
+pub fn root(of: m.Elem) -> number.Code {
+    number.plain(in_xmm(0, "ax", of) + f"  sqrt{end(of)} xmm0, xmm0\n" + back(of))
+}
+
+/// The function of the runtime for `round`, `floor` or `ceil`, or "" for another built-in function.
+pub fn rounding(name: m.Builtin) -> str {
+    match name {
+        m.Builtin.Round => "rt.floats.near",
+        m.Builtin.Floor => "rt.floats.down",
+        m.Builtin.Ceil => "rt.floats.up",
+        _ => "",
+    }
+}
+
+// ----- As another type -----
+
+/// The float in `rax`, of the type `from`, as an `f32`, an `f64` or a `bool`. One too large for an `f32`
+/// becomes an infinity. Anything but a 0 is `true`, a NaN too.
+pub fn convert(from: m.Elem, to: m.Elem) -> number.Code {
+    if to == m.Elem.Bool {
+        // The sign goes first, since `-0.0` is a 0.
+        let rest = if width(from) == 32 { "  and rax, 2147483647\n" } else { "  shl rax, 1\n" };
+        return number.plain(rest + "  test rax, rax\n  setne al\n  movzx eax, al\n");
+    }
+    if !is_float(from) || !is_float(to) {
+        return number.NONE;
+    }
+    if width(from) == width(to) {
+        return number.plain("");
+    }
+    number.plain(in_xmm(0, "ax", from) + (if width(to) == 32 { "  cvtsd2ss xmm0, xmm0\n" } else { "  cvtss2sd xmm0, xmm0\n" }) + back(to))
+}
+
+/// The whole number in `rax`, of the type `from`, or a `bool`, as the float `to`. **It is rounded once.**
+pub fn from_whole(from: m.Elem, to: m.Elem, first: i64) -> number.Code {
+    if from == m.Elem.U64 {
+        // The top bit is a sign for `cvtsi2sd`.
+        return number.Code(missing: false, text: "  test rax, rax\n" + either("js", to, first), fails: [], labels: 2);
+    }
+    if from == m.Elem.Bool || number.width(from) > 0 { number.plain(signed(to) + back(to)) } else { number.NONE }
+}
+
+/// The number without a type in `rax`, with its code in `rdx`, as the float `to`. With `strict`, one that `/`
+/// has made is an error. Only a `convert` takes it (F18).
+pub fn from_weak(to: m.Elem, strict: bool, first: i64) -> number.Code {
+    let fails = if strict { [number.Fail(report: "rt.fail.adapt_division", args: [number.Arg.Code(n: number.code_of(to))])] } else { [] };
+    let check = if strict { f"  mov rcx, rdx\n  and rcx, 32\n  jne .L{first}\n" } else { "" };
+    // Code 18 is for a `u64` above 2^63 - 1, whatever marks it has.
+    let text = check + "  mov rcx, rdx\n  and rcx, 1\n" + either("je", to, first + len(fails));
+    number.Code(missing: false, text: text, fails: fails, labels: 2)
+}
+
+/// `rax` with its sign as a float in `xmm0`.
+fn signed(to: m.Elem) -> str {
+    f"  cvtsi2{end(to)} xmm0, rax\n"
+}
+
+/// The same for a number that may be a `u64` of 2^63 or more, which the condition `large` says. Such a one is
+/// halved. If a 1 was cut off, the last bit is set, so the half is never taken for a number halfway between
+/// two floats. Doubling a float is exact.
+fn either(large: str, to: m.Elem, label: i64) -> str {
+    f"  {large} .L{label}\n" + signed(to) + f"  jmp .L{label + 1}\n.L{label}:\n"
+        + "  mov rcx, rax\n  shr rcx, 1\n  and rax, 1\n  or rax, rcx\n" + signed(to) + f"  add{end(to)} xmm0, xmm0\n.L{label + 1}:\n" + back(to)
+}

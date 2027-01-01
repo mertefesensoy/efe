@@ -1,0 +1,40 @@
+// Each kind of code that floats have: with a type and without one, in a constant, a global, a variable, an
+// argument and a result.
+
+fn yes(n: i64) -> bool { n > 0 }
+
+let A = if yes(1) { 1.5 } else { 2.0 };
+let I = if yes(1) { 7 } else { 1 };
+let P: f32 = 0.1;
+let Q: f64 = I;
+let S = -sqrt(A);
+
+fn sums(a: f32, b: f64) { print(to_bits(a + 0.5 - P), to_bits(2.0 * b / Q)); }
+fn rests(a: f32, b: f64) { print(to_bits(a % 0.75), to_bits(b % a_wide(a))); }
+fn a_wide(a: f32) -> f64 { f64(a) }
+fn signs(a: f32, b: f64) { print(to_bits(-a), to_bits(abs(b))); }
+fn whole(a: f32, b: f64, c: i8) { print(to_bits(round(a)), to_bits(floor(b)), to_bits(ceil(sqrt(a))), round(c)); }
+fn compares(a: f32, b: f64) { print(a < 1.0, a >= 1.0, b == Q, b != Q, b <= 2.0, b > 2.0); }
+fn conversions(a: f32, b: f64, c: i64, d: u64) {
+    print(to_bits(f32(b)), bool(a), bool(b), to_bits(f32(c)), to_bits(f64(d)), to_bits(f32(yes(c))), to_bits(f32_from_bits(7)));
+}
+fn untyped() { print(A < S, bool(A), to_bits(f32(A * A)), to_bits(f64(I)), to_bits(f64(I + 0.5))); }
+fn steps(n: i64) -> f32 {
+    let mut x = 1.0_f32;
+    for i in 0..n { x = if x > 2.0 { x / 3 } else { match i { 0 => 5.0, _ => x + 1 } }; }
+    x
+}
+
+fn main() {
+    sums(1.25, 3);
+    rests(-2.5, 1e10);
+    signs(0.0, -0.0);
+    whole(2.5, -0.5, 4);
+    compares(1.0, 7.0);
+    conversions(0.0, 1e300, -3, 18446744073709551615);
+    untyped();
+    print(to_bits(steps(5)));
+    let n = 1.000000059604644775390625000001;
+    let k = 3;
+    print(to_bits(n + P), to_bits(P * k));
+}

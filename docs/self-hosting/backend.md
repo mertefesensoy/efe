@@ -216,8 +216,8 @@ Some things have no op that would show them, and are refused as well:
 - **a type that isn't covered yet** in the signature or a variable of a reached function, as in
   `fn main(args: list[str]) { print("ran"); }`, and a function with type parameters or sizes of its
   own;
-- **a global of a type that isn't covered yet.** Step 3 of increment 2 covers whole numbers, `bool`, `str`, `()`
-  and `{integer}`. The seed computes all globals before `main`, also one that nothing uses: one that prints does so,
+- **a global of a type that isn't covered yet.** Steps 3 and 4 of increment 2 cover whole numbers, `f32`, `f64`, `bool`, `str`, `()`,
+  `{integer}` and `{float}`. The seed computes all globals before `main`, also one that nothing uses: one that prints does so,
   and one that overflows ends the program (run). So a global is always reached, and so is all that its initializer calls.
 
 The texts of these refusals, and of the others:
@@ -256,7 +256,7 @@ constant, and an `unknown` one whose code was checked becomes typed by dropping 
 | 0 | The address of an object, which says itself what it is |
 | 1 to 16 | A number of type `bool` `i4` `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `f16` `bf16` `f32` `f64` `f8e4m3` `f8e5m2`, in this order. So `i64` is 6 and `u8` is 7. |
 | 17, 18 | A weak integer that fits `i64`, and one above that, as a `u64` |
-| 19 | A weak float, as an `f64` |
+| 19 | A weak float, as an `f64`. In typed code only the payload is kept, in one word, since the code would always be 19 (decision 372). Untyped code adds it, from increment 7 on |
 | 20 | `()`, with payload 0 |
 
 A weak number may add 32, "made by `/`", or 64, "made by a bit operation". The language needs both:
@@ -2013,7 +2013,7 @@ A weak `neg` goes on to the end, since its error may name two elements ([section
 - **No bit is lost by moving.** Homes, fields and items move floats as integers or with `movss` and
   `movsd`, which keep every NaN pattern. `convert` to the type a value has already prints nothing.
 - `lt` and `le` compare with the operands swapped (`ucomisd` and `seta`, `setae`), so a NaN gives
-  `false`. `eq` needs `setnp` as well.
+  `false`. `eq` needs a second condition: `sete` and `setae`. `ne` has `setne` or `setb`.
 - `neg` and `abs` change the sign bit in an integer register.
 - A float becomes an integer after a range check in `f64`, with `cvttsd2si`. A `u64` of 2^63 or more
   has its own way. **The error,** which copies the interpreter's text: the number without its fraction is
@@ -2138,9 +2138,9 @@ fn near(x: f64) -> f64 {
 - Below 2^52, adding 2^52 leaves no bits after the point, and the processor's own rounding, to
   nearest with ties to even, decides. Subtracting it again is exact. From 2^52 on, every number is
   whole already, and a NaN fails the comparison and is returned.
-- `floor` is `near`, less 1 if that is above `x`. `ceil` is `near`, plus 1 if that is below. Both
-  take the sign of `x` at the end, so `ceil(-0.5)` is `-0.0`. For `f32` the constant is 2^23, in
-  `f32` arithmetic.
+- `floor` is `near`, less 1 if that is above `x`. `ceil` is `near`, plus 1 if that is below, and
+  takes the sign of `x` at the end, so `ceil(-0.5)` is `-0.0`. An `f32` goes through `f64`, which has every `f32`, so there is one
+  version of each function.
 - Run: for `f32`, all 4,278,190,082 numbers gave the bits of Rust's functions, in a Rust copy. For
   `f64`, the Efe code gave those of the interpreter's built-ins on 60,000 random and 14 special
   values.
@@ -3053,8 +3053,9 @@ the largest frame that the backend accepts.
 **Six steps, each a pull request of its own** (decision 351), in this order. The SSE instructions that step 4
 needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are done. So are step 1
 ([record](../implementations/2026-12-26-backend-whole-numbers.md)), step 2
-([record](../implementations/2026-12-28-backend-match-for-blocks.md)) and step 3
-([record](../implementations/2026-12-29-backend-globals-weak-integers.md)).
+([record](../implementations/2026-12-28-backend-match-for-blocks.md)), step 3
+([record](../implementations/2026-12-29-backend-globals-weak-integers.md)) and step 4
+([record](../implementations/2026-12-29-backend-floats.md)).
 
 | Step | What | Needs | Tests |
 |---|---|---|---|
@@ -3068,7 +3069,7 @@ needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are don
 Each step also has goldens of its new forms, the scan and the third net of section 6 on all its texts,
 planted faults, and the whole suite.
 
-**What generated code calls,** beside the functions of increment 1. Steps 1 to 3 have settled their names, and those
+**What generated code calls,** beside the functions of increment 1. Steps 1 to 4 have settled their names, and those
 of the later steps are a proposal that a step may change. The texts are the seed's, and may not differ (each run).
 `rt.fail.small` is too narrow for the new types: `x * x` for a `u32` of 4294967295 is
 18446744065119617025, which no `i64` holds, and `(-7)` as an `i8`, `** 30`, has more than 64 bits. So a
@@ -3084,6 +3085,7 @@ product of two `u32` has `small_u64`, and `**` is a function of the runtime that
 | `rt.fail.convert_float(bits, to)` | As in [section 10](#floats) | None |
 | `rt.fail.adapt_float(bits, to)` | `` can't convert 1e300 to `f32`, whose largest finite value is 3.4028235e38 `` | None |
 | `rt.fail.adapt_division(to)` | `` an integer computed with `/` can't become `f32`: integer division rounds toward zero `` | `` write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)` ``, with the name of the target type |
+| `rt.floats.near(x)`, `rt.floats.down(x)`, `rt.floats.up(x)`, `rt.floats.rem(x, y)`, for `round`, `floor`, `ceil` and `%`. All in `f64` | No error | |
 | `rt.fail.range_open()`, `rt.fail.range_first_i64(v, code)`, `range_first_u64`, `range_last_i64`, `range_last_u64`. `code` is the type of the loop's variable | As in [section 7](#loops-over-a-range) | None |
 | `rt.fail.blocks()` | As in [section 9](#limits) | There too |
 | `rt.print.f32(bits)`, `rt.print.f64(bits)`, `rt.print.weak(code, payload)` | No error: they print as in [section 10](#floats) | |
@@ -3102,9 +3104,17 @@ product of two `u32` has `small_u64`, and `**` is a function of the runtime that
 - `rt.fail.weak(op, high, low)` reports every overflow but that of `*` past 2^127 - 1, which is `rt.fail.weak_product`. The other new reports are
   `weak_zero`, `weak_shift`, `weak_power`, `weak_negative_power`, `weak_first` and `weak_last`, all in `rt.fail`.
 - An untyped constant that is less than -2^63 or more than 2^64 - 1 is refused with its place. Only IR written by hand has one.
-- The mark of `/` is computed, but no program can show it before step 4, since only a float looks at it.
-- The hint of `efe build` for a number without a type has no use after step 3, but step 4 needs it for a float that becomes an `f32` while the
-  program runs. [What step 4 has to change in it](../implementations/2026-12-29-decimal-numbers-message.md#5-design-decisions).
+- The mark of `/` is computed, but only a float looks at it, so no program could show it before step 4.
+
+**What step 4 settled:**
+
+- Between two ops a float is its bits in one word, in a home or in `rax`. An op computes in `xmm0` and `xmm1`, and no other `xmm` register is used.
+- A float without a type is one word, like an `f64` (decision 372). A whole number becomes one only in a `global.get` or an `adapt`, and there the mark of
+  `/` is an error. `convert` takes such a number.
+- A constant without a type is rounded to an `f64` first, also where it becomes an `f32` (decision 370). The backend does that, so the program has only the result.
+- Where a value that isn't a constant would do that, `efe build` refuses it, and suggests `f32(…)` (decision 371). With step 5 the hint can go.
+- `round`, `floor` and `ceil` of a whole number are that number, with its marks.
+- For a float without a type, the text of `rt.fail.adapt_division` has `` `a float` `` in place of a type, as the interpreter's has.
 
 **The hint of an overflow** depends on the type T and the exact number N. These rules replace the table
 of increment 1, and agree with it for its types:

@@ -152,8 +152,8 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
          4 |     print(\"ü\", len(\"abc\"));\n  \
            |                ^^^^^^^^^^\n  \
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
-         whole numbers of every type, `bool`, constants outside functions, functions, `if`, `match`, `while` loops, \
-         `for` loops over a range and printing so far\n  \
+         whole numbers of every type, `f32`, `f64`, `bool`, constants outside functions, functions, `if`, `match`, `while` loops, \
+         `for` loops over a range and printing so far. It can't print decimal numbers yet\n  \
            = note: for a bug report: the native backend can't compile `len` yet\n",
         path.display()
     );
@@ -210,7 +210,7 @@ fn a_number_needs_no_type() {
     for (src, place) in [
         (
             "fn main() {\n    print(2 + 3);\n    print([1.0, 2.0]);\n}\n",
-            "app.efe:3:12",
+            "app.efe:3:11",
         ),
         (
             "fn main() {\n    match 3 { 3 => { } _ => { } }\n    for x in [1_i64, 2] { print(x); }\n}\n",
@@ -229,29 +229,50 @@ fn a_number_needs_no_type() {
     assert_eq!(status, Some(0), "{said}");
 }
 
-/// Constants outside functions are in the list of what is covered, so the message for `let F = 1.5;` says
-/// that the number is what is missing.
+/// What isn't covered about decimal numbers yet has a note of its own.
 #[test]
 fn a_decimal_number_is_explained() {
     let folder = Folder::new("decimal");
-    let note = "= note: decimal numbers aren't covered yet: `f32`, `f64` and the other float types, and numbers without a type such as `1.5`\n";
     let said = |src: &str, place: &str| {
         folder.write("app.efe", src);
         let (status, said) = folder.build(&["app.efe"]);
         assert_eq!(status, Some(1), "{src}\n{said}");
         assert!(said.contains(&format!("--> app.efe:{place}\n")), "{said}");
+        assert!(!said.contains("no type yet"), "{said}");
         said
     };
-    for (src, place) in [
-        ("let F = 1.5;\n\nfn main() { print(F > 1.0); }\n", "1:1"),
-        ("let F: f64 = 1.5;\n\nfn main() { }\n", "1:1"),
-        ("fn main() { print(1.5); }\n", "1:19"),
-        ("fn main() { let x: f32 = 1; print(x > 0); }\n", "1:26"),
-        ("fn main() { print(bf16(3) > 1); }\n", "1:19"),
-        ("fn main() { print(f16(3) > 1); }\n", "1:19"),
-        ("fn main() { print(f8e4m3(3) > 1); }\n", "1:19"),
-        ("fn main() { print(f8e5m2(3) > 1); }\n", "1:19"),
-        ("fn f(a: f32) { }\n\nfn main() { f(1.5); }\n", "1:1"),
+    let types = "= note: of the types for decimal numbers, only `f32` and `f64` are covered yet\n";
+    let print = "= note: printing a decimal number isn't covered yet, but computing with one is\n";
+    let whole = "= note: a decimal number that becomes a whole number isn't covered yet\n";
+    let power = "= note: `**` on decimal numbers isn't covered yet\n";
+    for (src, place, note) in [
+        ("let F: f16 = 1.5;\n\nfn main() { }\n", "1:1", types),
+        ("fn main() { print(bf16(3) > 1); }\n", "1:19", types),
+        ("fn main() { print(f8e4m3(3) > 1); }\n", "1:19", types),
+        ("fn main() { print(f8e5m2(3) > 1); }\n", "1:19", types),
+        ("fn f(a: f16) { }\n\nfn main() { f(1.5); }\n", "1:1", types),
+        // A type doesn't help here.
+        ("fn main() { print(1.5); }\n", "1:13", print),
+        (
+            "let F: f64 = 1.5;\n\nfn main() { print(F); }\n",
+            "3:13",
+            print,
+        ),
+        (
+            "let F = 1.5;\n\nfn main() { print(i64(F)); }\n",
+            "3:19",
+            whole,
+        ),
+        (
+            "fn main() { let x: f32 = 1; print(u8(x)); }\n",
+            "1:35",
+            whole,
+        ),
+        (
+            "fn main() { let x: f32 = 2; print(x ** 2 > 3); }\n",
+            "1:35",
+            power,
+        ),
     ] {
         let said = said(src, place);
         assert!(said.contains(note), "{said}");
@@ -262,8 +283,76 @@ fn a_decimal_number_is_explained() {
         ("fn f(a: list[f32]) { }\n\nfn main() { f([]); }\n", "1:1"),
     ] {
         let said = said(src, place);
-        assert!(!said.contains("decimal"), "{said}");
+        for note in [types, print, whole, power] {
+            assert!(!said.contains(note), "{said}");
+        }
     }
+}
+
+/// A number without a type that becomes an `f32` while the program runs gets the advice to write `f32(…)`,
+/// and with that the program builds.
+#[test]
+fn a_number_that_becomes_an_f32_gets_a_hint() {
+    let folder = Folder::new("hint");
+    let half = "fn half(a: f32) -> u32 { to_bits(a / 2.0) }\n\n";
+    let hint = "= note: this number has no type yet, and becomes an `f32` here. Write `";
+    let refused = |src: &str, place: &str, note: &str| {
+        folder.write("app.efe", src);
+        let (status, said) = folder.build(&["app.efe"]);
+        assert_eq!(status, Some(1), "{said}");
+        assert!(said.contains(&format!("--> app.efe:{place}\n")), "{said}");
+        assert!(said.contains(note), "{said}");
+        assert!(!said.contains("decimal number that"), "{said}");
+    };
+    let global = format!("{half}let F = 1.5;\n\nfn main() {{ print(half(F)); }}\n");
+    refused(&global, "5:24", &format!("{hint}f32(F)`\n"));
+    let both = format!(
+        "{half}let F = 1.5;\n\nfn main() {{ print(half(F * 2.0), to_bits(1_f64 + F)); }}\n"
+    );
+    refused(&both, "5:24", &format!("{hint}f32(F)`\n"));
+    let local = format!(
+        "{half}fn main() {{\n    let a = 1.0;\n    let b = a / 3.0;\n    print(half(b), b > 0.1);\n}}\n"
+    );
+    refused(&local, "6:16", &format!("{hint}f32(b)`\n"));
+    // Something else is missing too.
+    let more =
+        format!("{half}let F = 1.5;\n\nfn main() {{ print(half(F)); print(len(\"a\")); }}\n");
+    refused(
+        &more,
+        "5:24",
+        &format!(
+            "{hint}f32(F)`. That isn't enough here: other parts of the program aren't covered either\n"
+        ),
+    );
+    for (src, old, new) in [
+        (&global, "half(F)", "half(f32(F))"),
+        (&both, "half(F ", "half(f32(F) "),
+        (&local, "half(b)", "half(f32(b))"),
+    ] {
+        folder.write("app.efe", &src.replace(old, new));
+        let (status, said) = folder.build(&["app.efe"]);
+        assert_eq!(status, Some(0), "{said}");
+        if cfg!(windows) {
+            let native = Command::new(folder.0.join("app.exe"))
+                .output()
+                .expect("run the program");
+            folder.write("app.efe", src);
+            assert_eq!(
+                native.stdout,
+                folder.efe(&["run", "app.efe"]).stdout,
+                "{src}"
+            );
+        }
+    }
+    // A plain constant is converted while compiling.
+    folder.write(
+        "app.efe",
+        &format!(
+            "{half}fn main() {{\n    let n = 1.5;\n    print(half(n), to_bits(1_f64 + n));\n}}\n"
+        ),
+    );
+    let (status, said) = folder.build(&["app.efe"]);
+    assert_eq!(status, Some(0), "{said}");
 }
 
 /// `efe build` covers `for` over a range, but not every range. The note says why it stops there.

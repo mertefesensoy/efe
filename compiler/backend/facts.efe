@@ -1,6 +1,7 @@
 // What of a module isn't covered yet, which the backend finds out before it prints anything
 // (`backend.md`, section 3).
 
+import backend.floats;
 import backend.globals;
 import backend.names;
 import ir.module as m;
@@ -23,7 +24,7 @@ pub struct Refusal { label: str; loc: m.Loc; why: str; }
 
 /// The types of parameters, results and variables.
 pub let FIRST_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
-let RUNTIME_TYPES = ["()", "bool", "i64", "u64"];
+let RUNTIME_TYPES = ["()", "bool", "f64", "i64", "u64"];
 
 pub let FIRST_OPS = [
     "const ()", "const bool", "const i64", "const str", "const u64", "const u8",
@@ -45,20 +46,24 @@ let RUNTIME_OPS = [
     "eq u64", "ne u64", "lt u64", "gt u64", "le u64", "ge u64",
     "convert i64", "convert u64", "local.get", "local.set", "call",
     "if ()", "if bool", "if u64", "while", "condition", "yield", "return",
+    // For `floats.efe`.
+    "const f64", "add f64", "sub f64", "lt f64", "gt f64", "bitand u64", "bitor u64", "to_bits f64", "from_bits f64", "from_bits u64",
 ];
 
-/// The type of a number without a type. Only an initializer may give one back, and no parameter, variable or
+/// The types of a number without a type. Only an initializer may give one back, and no parameter, variable or
 /// loop has one: the checker gives each of those a type.
 let UNTYPED = "{integer}";
+let UNTYPED_FLOAT = "{float}";
 
 /// The whole types that increment 2 adds.
 let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
 /// Those with bits of their own: every whole type but `i4`.
 let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
+let FLOATS = ["f32", "f64"];
 
 /// The same lists with what increment 2 adds.
-pub let PROGRAM_TYPES = concat(FIRST_TYPES, NARROW);
-pub let PROGRAM_OPS = concat(
+pub let PROGRAM_TYPES = concat(concat(FIRST_TYPES, NARROW), FLOATS);
+pub let PROGRAM_OPS = concat(concat(
     concat(FIRST_OPS, ["convert bool", "match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"]),
     concat(
         each(["match", "range", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
@@ -70,12 +75,21 @@ pub let PROGRAM_OPS = concat(
             ),
         ),
     ),
-);
+), concat(
+    concat(each(FLOAT_OPS, push(FLOATS, UNTYPED_FLOAT)), each(["to_bits", "from_bits"], FLOATS)),
+    concat(each(["global.get"], [UNTYPED_FLOAT]), each(["round", "floor", "ceil"], concat(["i4", UNTYPED], WITH_BITS))),
+));
 
 /// What a number without a type is covered for.
 let UNTYPED_OPS = [
     "const", "global.get", "if", "print", "convert", "adapt", "neg", "not", "abs", "add", "sub", "mul", "div", "rem", "pow",
     "bitand", "bitor", "bitxor", "shl", "shr", "eq", "ne", "lt", "gt", "le", "ge", "match", "range",
+];
+
+/// What floats are covered for, with a type and without one. `global.get` on a type comes from the list above.
+let FLOAT_OPS = [
+    "const", "neg", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "adapt", "if",
+    "abs", "sqrt", "round", "floor", "ceil",
 ];
 
 /// Each op with each type, like `add i8`.
@@ -158,7 +172,7 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         m.Kind.Convert(a) => [b.values[a.n], op.ty],
         m.Kind.Adapt(a) => [b.values[a.n], op.ty],
         m.Kind.Builtin(name, args, ..) => match name {
-            m.Builtin.Abs | m.Builtin.ToBits => [b.values[args[0].n]],
+            m.Builtin.Abs | m.Builtin.ToBits | m.Builtin.Sqrt | m.Builtin.Round | m.Builtin.Floor | m.Builtin.Ceil => [b.values[args[0].n]],
             m.Builtin.FromBits => [b.values[args[0].n], op.ty],
             m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => [b.values[args[0].n], b.values[args[1].n]],
             _ => [],
@@ -226,7 +240,7 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
             let mut a_range = false;
             let computes = role == names.Role.Program && i >= globals.first(module);
             for t in signature(f) {
-                if computes && types[t.n] == UNTYPED {
+                if computes && (types[t.n] == UNTYPED || types[t.n] == UNTYPED_FLOAT) {
                     // The global's own type: an initializer has no parameters and no variables that change.
                 } else if types[t.n] == "range" {
                     a_range = true;
@@ -235,6 +249,7 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 }
             }
             let ranges = in_the_frame(f.body);
+            let small = constants(f.body);
             for op in f.body.ops {
                 let name = op_name(op.kind);
                 let on = works_on(op, f.body);
@@ -269,11 +284,13 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{variable}`"));
                 }
                 let source = source_type(op, f.body, module, types);
-                if len(out) == before && source != "" && source != types[op.ty.n] && source != UNTYPED {
-                    // The checker makes no such line, but somebody may write it.
+                if len(out) == before && source != "" && !becomes(source, types[op.ty.n], is_from(op, small)) {
+                    // Without a type, a float that becomes an `f32` while the program runs may be an error that
+                    // shows it. So may a float that becomes a whole number. The checker makes no other such
+                    // line, but somebody may write it.
                     out = push(out, cannot(f.label, op.loc, f"`{name}` of `{source}` as `{types[op.ty.n]}`"));
                 }
-                if len(out) == before && computes_one(op) && (types[on[0].n] == UNTYPED) != (types[op.ty.n] == UNTYPED) {
+                if len(out) == before && computes_one(op) && !is_alike(types[on[0].n], types[op.ty.n]) {
                     out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` as `{types[op.ty.n]}`"));
                 }
                 if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
@@ -290,14 +307,68 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
     out
 }
 
+/// Whether an op may make a `to` of a `from`. A number without a type may become any that is covered, but a
+/// float only a float, and an `f32` only if it is a constant that has one (`small`).
+fn becomes(from: str, to: str, small: bool) -> bool {
+    from == to || from == UNTYPED || from == UNTYPED_FLOAT && (to == "f64" || to == "f32" && small)
+}
+
+/// Whether the result of an op may have the type `to` if its operand has the type `from`. Whole numbers with a
+/// type are all one word, and the code goes by the operand. Any other number has to stay what it is.
+fn is_alike(from: str, to: str) -> bool {
+    from == to || is_whole(from) && is_whole(to)
+}
+
+fn is_whole(t: str) -> bool {
+    t != UNTYPED && t != UNTYPED_FLOAT && t != "f32" && t != "f64"
+}
+
+/// For each value of `b`, whether it is a constant that an `f32` can hold.
+fn constants(b: m.Body) -> list[bool] {
+    let mut out: list[bool] = [];
+    for t in b.values {
+        out = push(out, false);
+    }
+    for op in b.ops {
+        match op.kind {
+            m.Kind.Const(value) => {
+                let fits = match value {
+                    m.Const.Float(digits) => floats.fits_f32(digits),
+                    m.Const.Int(digits) => floats.fits_f32(digits),
+                    _ => false,
+                };
+                match op.result {
+                    Option.Some(v) => { out[v.n] = fits; }
+                    Option.None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether `op` is an `adapt` of one of `values`.
+fn is_from(op: m.Op, values: list[bool]) -> bool {
+    match op.kind {
+        m.Kind.Adapt(a) => values[a.n],
+        _ => false,
+    }
+}
+
 /// The type that a value has before `op` gives it another one, or "". Only a number without a type may get one
-/// from `global.get` or `adapt`, and no op takes the type of a number away. A `convert` between two types is
-/// covered by the lists.
+/// from `global.get` or `adapt`, and no op takes the type of a number away. A `convert` between two other types
+/// is covered by the lists, but for a float that becomes a whole number.
 fn source_type(op: m.Op, b: m.Body, module: m.Module, types: list[str]) -> str {
     match op.kind {
         m.Kind.GlobalGet(global) => types[module.globals[global.n].ty.n],
         m.Kind.Adapt(a) => types[b.values[a.n].n],
-        m.Kind.Convert(a) => if types[op.ty.n] == UNTYPED { types[b.values[a.n].n] } else { "" },
+        m.Kind.Convert(a) => {
+            let from = types[b.values[a.n].n];
+            let to = types[op.ty.n];
+            let float = from == "f32" || from == "f64" || from == UNTYPED_FLOAT;
+            if to == UNTYPED || to == UNTYPED_FLOAT || float && is_whole(to) && to != "bool" { from } else { "" }
+        }
         _ => "",
     }
 }
@@ -377,7 +448,8 @@ fn has_two_sides(op: m.Op) -> bool {
 }
 
 /// True for an op whose result has the type of its first operand. A number without a type is two words, so
-/// a line that somebody wrote with another type would read or store one too few.
+/// a line that somebody wrote with another type would read or store one too few. A float has other bits in
+/// another type.
 fn computes_one(op: m.Op) -> bool {
     match op.kind {
         m.Kind.Neg(..) | m.Kind.Not(..) => true,
@@ -385,7 +457,10 @@ fn computes_one(op: m.Op) -> bool {
             m.BinOp.Eq | m.BinOp.Ne | m.BinOp.Lt | m.BinOp.Gt | m.BinOp.Le | m.BinOp.Ge => false,
             _ => true,
         },
-        m.Kind.Builtin(name, ..) => name == m.Builtin.Abs,
+        m.Kind.Builtin(name, ..) => match name {
+            m.Builtin.Abs | m.Builtin.Sqrt | m.Builtin.Round | m.Builtin.Floor | m.Builtin.Ceil => true,
+            _ => false,
+        },
         _ => false,
     }
 }

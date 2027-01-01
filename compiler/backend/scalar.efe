@@ -2,6 +2,7 @@
 // `rax`, and the result is left there. `number.efe` says how a number stands in its word.
 
 import backend.convert as conversion;
+import backend.floats;
 import backend.number;
 import ir.module as m;
 
@@ -11,6 +12,9 @@ import ir.module as m;
 /// instruction takes it: a home, a number of 32 bits, or `rcx`. Its type is `other`, which only a
 /// shift may have different from `of`. `first` is the number of the next free local label.
 pub fn binary(op: m.BinOp, of: m.Elem, other: m.Elem, right: str, first: i64) -> number.Code {
+    if floats.is_float(of) {
+        return floats.binary(op, of, right);
+    }
     let signed = number.is_signed(of);
     if number.width(of) == 0 && of != m.Elem.Bool {
         return number.NONE;
@@ -190,6 +194,9 @@ pub fn wrapping(name: m.Builtin, of: m.Elem, right: str) -> number.Code {
 
 /// `-rax`.
 pub fn negative(of: m.Elem, first: i64) -> number.Code {
+    if floats.is_float(of) {
+        return floats.negative(of);
+    }
     let fail = f".L{first}";
     match of {
         m.Elem.I64 => number.one(f"  neg rax\n  jo {fail}\n", "rt.fail.edge_i64", [number.Arg.Text(text: "-")]),
@@ -201,6 +208,9 @@ pub fn negative(of: m.Elem, first: i64) -> number.Code {
 
 /// `abs(rax)`. The smallest number of a signed type has no opposite in it.
 pub fn absolute(of: m.Elem, first: i64) -> number.Code {
+    if floats.is_float(of) {
+        return floats.absolute(of);
+    }
     if number.width(of) == 0 {
         return number.NONE;
     }
