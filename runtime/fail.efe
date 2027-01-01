@@ -2,10 +2,12 @@
 // check fails, with the operands. None of them returns: each computes the exact result
 // again for its message, and ends in `report.finish`.
 
+import letters;
 import output;
 import raw;
 import report;
 import shortest;
+import strings;
 import wide;
 
 // `op` is the text of the operator, as `raw.text` gives it. `code` says which type is meant
@@ -483,4 +485,114 @@ fn largest_finite(code: u64) -> u64 {
     if code == 15 { return raw.text("448"); }
     if code == 16 { return raw.text("57344"); }
     raw.text("1.7976931348623157e308")
+}
+
+// ----- Reading a number -----
+
+// `s` is the text that was given to `parse`, and `to` the type, which may also be 1 for `bool`.
+
+/// The text isn't how a value of the type is written.
+pub fn unreadable(s: u64, to: u64) {
+    report.begin();
+    output.text(raw.text("can't read "));
+    strings.quoted(s, 40);
+    output.text(raw.text(" as `"));
+    output.text(type_name(to));
+    output.byte(96);
+    if to == 1 { report.finish(raw.text("a `bool` is `true` or `false`")); }
+    if to > 10 { report.finish(raw.text("write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`")); }
+    report.finish(raw.text("write decimal digits, as `str` does: `-42`"));
+}
+
+/// The type can't hold the number.
+pub fn unfit(s: u64, to: u64) {
+    misfit(s, to);
+    if to > 10 {
+        output.text(raw.text("whose largest finite value is "));
+        output.text(largest_finite(to));
+    } else {
+        output.text(raw.text("which holds "));
+        output.text(range(to));
+    }
+    report.finish(0);
+}
+
+/// The text is `inf`, and the type is `f8e4m3`.
+pub fn no_infinity(s: u64) {
+    misfit(s, 15);
+    output.text(raw.text("which has no infinity"));
+    report.finish(0);
+}
+
+fn misfit(s: u64, to: u64) {
+    report.begin();
+    strings.quoted(s, 40);
+    output.text(raw.text(" doesn't fit `"));
+    output.text(type_name(to));
+    output.text(raw.text("`, "));
+}
+
+fn type_name(code: u64) -> u64 {
+    if code == 1 { return raw.text("bool"); }
+    if code > 10 { float(code) } else { name(code) }
+}
+
+// ----- Offsets into a text -----
+
+/// An offset is below 0, and `size` is its opposite.
+pub fn offset_below(size: u64) {
+    report.begin();
+    output.text(raw.text("a byte offset can't be negative: -"));
+    output.number(size);
+    report.finish(0);
+}
+
+/// The text has `n` bytes, and `i` is further on.
+pub fn offset_outside(i: u64, n: u64) {
+    report.begin();
+    output.text(raw.text("byte offset "));
+    output.number(i);
+    output.text(raw.text(" is out of range: the `str` has "));
+    output.number(n);
+    output.text(if n == 1 { raw.text(" byte") } else { raw.text(" bytes") });
+    report.finish(0);
+}
+
+pub fn slice_order(a: u64, b: u64) {
+    report.begin();
+    output.text(raw.text("the slice starts at byte "));
+    output.number(a);
+    output.text(raw.text(", after its end, byte "));
+    output.number(b);
+    report.finish(0);
+}
+
+/// The offset `i` is inside the letter that starts at `start`.
+pub fn inside_letter(s: u64, i: u64, start: u64) {
+    let end = start + letters.size(raw.load8(s + 32 + start));
+    report.begin();
+    output.text(raw.text("byte offset "));
+    output.number(i);
+    output.text(raw.text(" is inside the character `"));
+    strings.escaped(s, start);
+    output.text(raw.text("` (bytes "));
+    output.number(start);
+    output.text(raw.text(".."));
+    output.number(end);
+    output.byte(41);
+    report.finish_between(raw.text("slice at a character boundary: "), start, end);
+}
+
+// ----- Memory -----
+
+/// Windows has no memory for a text of `n` bytes. For 0, its length isn't known.
+pub fn memory(n: u64) {
+    report.begin();
+    output.text(raw.text("there isn't enough memory for a `str`"));
+    if n > 0 {
+        output.text(raw.text(" of "));
+        output.number(n);
+        output.text(raw.text(" bytes"));
+    }
+    report.finish(0);
 }
