@@ -2502,7 +2502,8 @@ four numbers, in both types and both ways.
   blocks are on plain values ([record](../implementations/2027-01-01-runtime-floats-and-texts.md)).
 - **The text of a value,** from increment 3 on: `texts.begin()` sends the buffer to a new text, and `texts.end()` gives it back. Between the two, `str(x)`, an
   f-string and a format use the functions of `print`. A report of an error throws the unfinished text away. `type.str` is the type node of `str`, a
-  constant object of kind 3.
+  constant object of kind 3. **The buffer has to be empty at `begin`, and the two never nest:** what is still in the buffer would get into the new text, and a second
+  `begin` would lose the first text. So generated code computes all parts first, and only then calls `begin`.
 - **Float `%`** needs no memory and no table. A prototype on `u64` gave the interpreter's bits in all
   120,289 cases tried, with all NaNs counted as equal (run).
 
@@ -3218,6 +3219,22 @@ of increment 1, and agree with it for its types:
 | T has less than 64 bits, and N fits `i64` | `` convert to a wider type first, as in `i64(x)` `` |
 | Otherwise, if `i64` or `u64` holds N | `` convert first to a type that holds it, as in `u64(x)` ``, or `i64(x)` for an N below 0 |
 | Neither holds it | `` no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable `` |
+
+### What increment 3 needs
+
+**Five steps,** in this order, each with tests of its own. The functions of the runtime are written and tested
+([record](../implementations/2027-01-01-runtime-floats-and-texts.md)), and sections 5, 6, 7 and 11 say what the code has to do.
+
+| Step | What | Needs | Tests |
+|---|---|---|---|
+| **1. The runtime's objects** | `count.efe`, the one file that prints a change of a count; the allocator, joining, slices and the text of a value in the tables of `calls.efe`; the block for UTF-16 and the stubs for a console | Increment 2 | Everything of increments 1 and 2 as before. `primes.exe` grows, because each program then carries the allocator |
+| **2. Who holds what** | The held set of each point; one row for each op that says what it takes and borrows, and an op without a row stops the backend; moves at a last use | Step 1 | The checker of [section 6](#who-holds-what-at-every-op), which doesn't know the held sets, on the IR of every test. No golden changes, since no program so far has an object |
+| **3. Texts that live** | `str` in homes, variables, arguments, results and globals; `add`, `len`, `index`, slices, comparisons, string patterns; +8 of a constant text | Step 2 | The first net of section 6, on all tests. At exit no object is left. Appending 200,000 times takes about twice as long as 100,000. Goldens with a constant text change, for +8 only |
+| **4. Making and reading text** | `format`, `convert` to `str`, `parse` for all types, `to_bits` of the narrow floats | Step 3 | Each form and each limit against the interpreter, and random ones in each run. A part of an f-string that calls a function with an f-string of its own |
+| **5. Ranges with an object, and the console** | A `let mut` with a range, one that an `if` or a `match` gives, one in a global; `write_letters` and what goes with it | Step 3 | `let mut r = 0..3; for i in r { r = 5..9; print(i); }` prints 0, 1 and 2. The programs on a console of [section 11](#startup-and-exit) |
+
+**A narrow float has no text yet** unless a precision is given, so `str(x)`, `print` and an f-string with one are refused with
+their place, as narrow floats are everywhere before increment 8. `parse` and `to_bits` of them are covered.
 
 ### Every form of the IR, and its increment
 
