@@ -375,8 +375,8 @@ fn numbers_without_a_type() {
         let mut script = String::from("h0 e1 21 h2 ");
         for _ in 0..40 {
             let (r, other) = (random.below(3), random.below(3));
-            let (code, payload, text) =
-                items[random.below(if random.below(3) == 0 { 9 } else { 5 })];
+            let most = if random.below(3) == 0 { 9 } else { 5 };
+            let (code, payload, text) = items[random.below(most)];
             let n = lists[r].0.len();
             let i = random.below(n + 1);
             let kind = if code == 19 { 19 } else { 17 };
@@ -719,17 +719,60 @@ fn full_blocks() {
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn no_memory_for_lists() {
     // `w0` allows no block more. A chunk has 4 MiB, and a list of more than 1 MiB has a block of its own.
-    let cases = [
-        ("e0 6 w0 p0 n6 1", Some(1)),
-        ("w0 m0 6 5", Some(5)),
-        ("w0 f0 3 n6 1", Some(3)),
-        ("h0 r0 131068 w0 p0 n6 1", Some(131_069)),
-        ("h0 r0 131068 w0 i0 6 0 n6 1", Some(131_069)),
-        ("h0 r0 131068 w0 c0 0", Some(262_136)),
-        ("h0 r0 200000 w0 =1 0 o1", Some(200_000)),
-        ("h0 r0 200000 w0 =1 0 s1 6 0 n6 1", Some(200_000)),
-        ("h0 r0 200000 w0 l1 0 0 0 6 150000", Some(150_000)),
-    ];
+    no_memory(
+        "no_memory_for_lists",
+        &[
+            ("e0 6 w0 p0 n6 1", 1),
+            ("w0 m0 6 5", 5),
+            ("w0 f0 3 n6 1", 3),
+            ("h0 r0 131068 w0 p0 n6 1", 131_069),
+            ("h0 r0 131068 w0 i0 6 0 n6 1", 131_069),
+            ("h0 r0 131068 w0 c0 0", 262_136),
+            ("h0 r0 200000 w0 =1 0 o1", 200_000),
+            ("h0 r0 200000 w0 =1 0 s1 6 0 n6 1", 200_000),
+            ("h0 r0 200000 w0 l1 0 0 0 6 150000", 150_000),
+        ],
+    );
+}
+
+/// The longest lists. One item more is refused before its size is computed, so no size can pass 2^64 and turn out small.
+/// The longest one itself is refused by Windows, with the same message.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn lists_that_are_too_long() {
+    let longest = 9_223_372_036_854_775_807;
+    no_memory(
+        "lists_that_are_too_long",
+        &[
+            ("m0 7 140737488355296", 140_737_488_355_296),
+            ("m0 7 140737488355297", 140_737_488_355_297),
+            ("m0 8 70368744177649", 70_368_744_177_649),
+            ("m0 9 35184372088825", 35_184_372_088_825),
+            ("m0 6 17592186044412", 17_592_186_044_412),
+            ("m0 6 17592186044413", 17_592_186_044_413),
+            ("m0 17 8796093022207", 8_796_093_022_207),
+            // 8 times this is 2^63, 2^64, and 2^64 and 8 more.
+            ("m0 6 1152921504606846976", 1 << 60),
+            ("m0 22 2305843009213693952", 1 << 61),
+            ("m0 22 2305843009213693953", (1 << 61) + 1),
+            ("m0 7 18446744073709551615", u64::MAX),
+            ("f0 2305843009213693952 n6 1", 1 << 61),
+            // A list of `()` only counts, up to the largest `i64`.
+            ("m0 20 9223372036854775808", longest + 1),
+            ("m0 20 9223372036854775807 p0 n20 0", longest + 1),
+            ("m0 20 9223372036854775807 i0 6 5 n20 0", longest + 1),
+            ("m0 20 9223372036854775807 c0 0", u64::MAX - 1),
+            ("m0 20 9223372036854775807 =1 0 o1 c1 0", u64::MAX - 2),
+        ],
+    );
+    // What doesn't get longer goes on.
+    let script = "m0 20 9223372036854775807 o0 p0 n20 0 d0 6 7 i0 10 9 n20 0 =1 0 l2 0 6 9223372036854775805 0 0 a2 q";
+    let out = scripts("lists_that_are_too_long", &[script]);
+    assert_eq!(out, "2 [(), ()]\n0\n\n");
+}
+
+/// Each script ends with the message that there is no memory for a list of so many items.
+fn no_memory(test: &str, cases: &[(&str, u64)]) {
     let arms: String = (0..cases.len())
         .map(|k| format!("        {k} => {{ print({}); }}\n", literal(cases[k].0)))
         .collect();
@@ -737,13 +780,13 @@ fn no_memory_for_lists() {
         format!("{WHICH}fn main() {{\n    match which() {{\n{arms}        _ => {{}}\n    }}\n}}\n");
     let of = |_: &str| program(&source);
     let got = compiled(&[of(WHICH)]).remove(0);
-    let cases_of = Cases::of("no_memory_for_lists", &got, &of);
+    let cases_of = Cases::of(test, &got, &of);
     for (k, (script, items)) in cases.iter().enumerate() {
         let ran = output(&mut cases_of.native(k));
         assert_eq!(ran.status.code(), Some(3), "{script}: {}", show(&ran));
         let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-        let items = items.map_or(String::new(), |n| format!(" of {n} items"));
-        let want = format!("runtime error: there isn't enough memory for a `list`{items}\n");
+        let want =
+            format!("runtime error: there isn't enough memory for a `list` of {items} items\n");
         assert!(said.starts_with(&want), "{script}: {said}");
     }
 }

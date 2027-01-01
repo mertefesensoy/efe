@@ -143,11 +143,12 @@ fn step(op: u64) {
     if op == 120 { let c = number(); one(xs, lists.index(xs, c, number())); }
 }
 
-/// `m r k n` and `n` items: a list that is made in one piece.
+/// `m r k n` and `n` items: a list that is made in one piece. Those of a list of `()` aren't in the script.
 fn made(k: u64) -> u64 {
     let n = number();
-    let tag = if k > 19 { 0 } else { widths.tag(k) };
+    let tag = if k > 20 { 0 } else { widths.tag(k) };
     let mut xs = lists.make(node(24 + k), tag, n);
+    if tag == 20 { return xs; }
     let mut i: u64 = 0;
     while i < n && tag == 0 {
         raw.store64(xs + 32 + i * 8, 0);

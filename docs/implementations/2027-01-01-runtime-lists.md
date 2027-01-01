@@ -49,8 +49,24 @@ taken, and everything else is borrowed.
 - Somebody else holds it: a copy with exactly the room that is needed. Each item and the type get one holder more, and
   the old list gets one less.
 
-**A part that moved out** has left a 0. Three places may meet it: the copy above, the old item in `set`, and the walk in
-`free.efe`. `keep` and `drop` never test for it.
+**A part that moved out** has left a 0. Three places may meet it, and each tests for it: the copy above, the old item in
+`set`, and the walk in `free.efe`. `keep` and `drop` never do.
+
+**What everything else relies on:** `pop`, `remove`, `slice`, `concat`, `payload`, `last`, `==` and printing read the whole
+list. So the backend must not take an item out of a list and then call one of them before the item is written back. Section 6
+of `backend.md` has this rule already: a read takes its part only if nothing reads the part, or something around it, before
+the write. In `xs[0] = push(xs[0], len(pop(xs)))`, for example, the item has to be shared. So these functions have no test,
+because one would hide a mistake of the backend. In the model, a 0 at the item that they touch stops at address 0:
+
+| A 0 at the item | What happens |
+|---|---|
+| that `pop` or `remove` takes away | `drop` at address 0 stops |
+| that `slice` or `concat` copies, or `payload` reads | `keep` at address 0 stops |
+| that `==` or printing reads | A read at address 8 stops |
+| elsewhere in the list of `pop`, `remove`, `push` or `insert` | Nothing. The 0 stays where it is |
+| that `set` replaces, or in a list that is copied or freed | Right, and tested natively |
+
+The fourth row is the limit: a mistake there shows only at the next read of that item.
 
 **The type of a list** grows with its items: `[]` in `[[], [1]]` says nothing of its items, and `[1]` does.
 `types.joined` finds the type that holds both. Two equal addresses are one type, so the usual case is one comparison.
@@ -92,7 +108,8 @@ and the product is below 2^47. A length itself is at most that number, so `n + 1
 | Numbers without a type | 16 | 8,796,093,022,206 |
 | `()` | 0 | 9,223,372,036,854,775,807 |
 
-One more is an error that names the length: ``there isn't enough memory for a `list` of N items``. In practice Windows
+One more is an error that names the length: ``there isn't enough memory for a `list` of N items``. **These words are provisional,** since
+they aren't decided yet. They stand in one place, `bounds.memory`, and only the runtime's own tests know them. In practice Windows
 says no long before that, with the same message. A list of `()` has no items in memory, so only its length can reach a
 limit, which is that of an `i64`.
 
@@ -126,8 +143,12 @@ All of it ran on GitHub, on Windows, unless it says Linux.
   that of each item.
 - **Each error** (`errors_of_lists`): 19 cases, with the interpreter's words. The places aren't compared, since only
   generated code can have the right ones.
+- **Numbers without a type** (`numbers_without_a_type`): 100 random scripts with whole numbers, floats, and floats that come
+  after whole numbers. No typed program has such a list, so a second version of the lists in Rust says what is right, also for
+  the type of the list.
 - **Every size of a block** (`full_blocks`): for each step and each of the 74 sizes, a list that is filled to its last byte
-  with another object right behind it. Then one item more.
+  with another object right behind it. Then one item more. A list that grows to 1,000,000 items moves 18 times.
+- **Nothing is left** at the end of each script: no object, and as many bytes went back as were taken.
 - **No memory** (`no_memory_for_lists`): Windows refuses the next block, in nine places.
 - **The longest lists** (`lengths_of_lists`, every system), and the sign of small numbers (`words_of_items`).
 - **Freeing** (`freeing_of_many`): 3,000,000 lists in each other, and a list of 1,000,000 texts. The stack has 64 MiB, which
@@ -140,4 +161,5 @@ All of it ran on GitHub, on Windows, unless it says Linux.
 - **The assembly text** keeps to the scan for counts and assembles (`text_with_lists`, every system).
 
 **Not covered:** the places in the errors, and calls from generated code. Lists of the narrow floats are stored like `u16`
-and `u8`, and no test prints one. A list of numbers without a type is tested with whole numbers only.
+and `u8`, and no native test prints or compares one. The model compares them. A whole number without a type against a float
+without one in `==` stops with an internal error. No typed program has such lists, and increment 7 has to say what is right.

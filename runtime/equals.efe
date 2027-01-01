@@ -95,7 +95,9 @@ fn item(a: u64, b: u64, tag: u64, i: u64) -> bool {
     let w = raw.load64(b + 40 + i * 16);
     if c % 32 == 19 && d % 32 == 19 { return float(v, w, 14); }
     if c % 32 == 19 || d % 32 == 19 { bounds.unfit(); }
-    v == w && wide.below(c % 32, v) == wide.below(d % 32, w)
+    if v != w { return false; }
+    // The same bits are two numbers if only one of them is below 0.
+    if wide.below(c % 32, v) { wide.below(d % 32, w) } else { !wide.below(d % 32, w) }
 }
 
 /// Whether two floats with these bits are equal. A NaN is equal to nothing, and 0 is equal to -0.
