@@ -5,6 +5,7 @@ mod backend_common;
 
 use std::path::Path;
 
+use backend_common::held;
 use backend_common::steps::{Seen, annotated, check, mistakes, read, steps};
 use backend_common::texts::tool;
 use backend_common::{compile, file, golden, ir, program, repository, results, text};
@@ -73,6 +74,21 @@ fn nothing_is_left_or_dropped_twice() {
     assert!(seen.copies > 50, "{seen:?}");
     assert!(seen.borrows > 300, "{seen:?}");
     assert!(seen.drops > 300, "{seen:?}");
+}
+
+/// The random programs of `backend_run_held.rs`, which have some forms that nobody writes often: a variable that changes
+/// inside an expression that has read it, a `return` inside an operand, and recursion.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn the_steps_of_random_programs() {
+    let of = |seed: u64| {
+        let src = held::source(seed) + "fn which() -> i64 { 0 }\n";
+        (format!("seed {seed}"), program(&src).ir)
+    };
+    let files: Vec<(String, String)> = (1..=12).map(of).collect();
+    let seen = all_right(&files[..2], true);
+    assert!(seen.functions >= 2 * held::CASES, "{seen:?}");
+    all_right(&files[2..], false);
 }
 
 /// The compiler itself has more loops, matches and early returns than all the other files.
