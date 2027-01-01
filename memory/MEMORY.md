@@ -993,7 +993,7 @@ runs (2026-12-17):
      2.104634 (Windows, this machine). The run is deterministic on one
      platform (another system's `exp` and `tanh` may differ in the last
      bit; since 2027-01-01 it is the same on every system, and these numbers
-     are from before), so any change that moves them here must be explained in its pull
+     stayed the same), so any change that moves them here must be explained in its pull
      request, as with MNIST's 94.95%.
 104. **All 22 Stage 4 building choices are accepted** (2026-12-17; record
      section 5), among them: `randint` is half-open with `i64` values;
@@ -2638,7 +2638,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      sentence. Addresses may use `r8` to `r11`, as `backend.md` says.
 - **TODO:** print ordinary floats faster in native programs, after increment 6 (decision 379). `runtime/shortest.efe` computes each one with long whole numbers. The
   outside review measured 200,000 lines in a loader of its own on Linux: `f64` 2.4 s against 0.4 to 0.5 in `efe run`, `f32` 1.1 against 0.4, and `f64` near 1e-300 21 against
-  1.1. Today's version is exact, so a faster one is compared with it.
+  1.1. On GitHub's Windows runner: `f64` 4.15 s against 1.01, `f32` 1.86 against 0.95, near 1e-300 26.35 against 1.81. Today's version is exact, so a faster one is compared with it.
 - **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
   IR written by hand can have one: `ir_check.efe` and the backend accept it (run). A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
   owner left it for later on 2026-12-29.
@@ -2829,8 +2829,9 @@ constants as patterns, unreachable arms, and the example.
   markers, and keep anything the test must change inside them.
 - **The expected Tiny Shakespeare result** is seed 0's training 1.9564474
   and held-out 2.104634 (decision 103), on Windows. The run is
-  deterministic on every system since 2027-01-01, and these numbers are from
-  before: a change that moves them must be explained in its pull request.
+  deterministic on every system since 2027-01-01, and seed 0 gives these
+  numbers on all three: a change that moves them must be explained in its
+  pull request.
 - **CI text test headroom** is remeasured with
   `EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`
   (a line per seed, about 4.5 minutes). Its phrase has ten distinct bytes on
