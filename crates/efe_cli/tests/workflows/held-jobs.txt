@@ -1,0 +1,138 @@
+  check:
+    name: tag, version and text
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The changelog has a text for this version
+        run: bash release/notes.sh "$(bash release/version.sh)"
+      - name: The tag fits the version, and its commit is on main
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(bash release/version.sh)
+          if [ "$TAG" != "v$version" ]; then
+            echo "error: the tag is $TAG, but Cargo.toml has version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "error: the commit of $TAG isn't on main"
+            exit 1
+          fi
+  unreleased:
+    name: no release yet
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: The tag has no release and no draft
+        run: |
+          found=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [ -n "$found" ]; then
+            echo "error: $TAG has a release or a draft already, and it stays as it is: $found"
+            exit 1
+          fi
+  attest:
+    name: proof of origin
+    needs: [check, unreleased, zip, ubuntu-22-04, together]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact
+        with:
+          name: release
+      - uses: actions/attest
+        with:
+          subject-path: release-files/*
+  draft:
+    name: draft release
+    needs: [check, unreleased, zip, ubuntu-22-04, together, attest]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact
+        with:
+          name: release
+      - name: Each file has its proof
+        run: |
+          cd release-files
+          for file in ./*; do
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+      - name: Make the draft
+        id: make
+        run: |
+          # Drafts count too, and only a job that may write can see them.
+          found=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [ -n "$found" ]; then
+            echo "error: a release or a draft for $TAG exists already, and stays as it is: $found"
+            exit 1
+          fi
+          cd release-files
+          sha256sum --check SHA256SUMS.txt
+          # From here on, a draft of this tag can only be the one that this run makes.
+          echo "started=yes" >> "$GITHUB_OUTPUT"
+          gh release create "$TAG" --draft --verify-tag --title "Efe ${TAG#v}, a preview" \
+            --notes-file ../notes.md ./*.zip SHA256SUMS.txt
+      - name: The draft has exactly the five files
+        run: |
+          cd release-files
+          stat --format '%n %s uploaded' -- * | sort > ../built.txt
+          if [ "$(grep -c '' ../built.txt)" != 5 ]; then
+            echo "error: a release has five files, and here are others:"
+            cat ../built.txt
+            exit 1
+          fi
+          # GitHub may need a moment to show them.
+          for wait in 0 5 10 20 40; do
+            sleep "$wait"
+            gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft)
+              | .assets[] | "\(.name) \(.size) \(.state)"' | sort > ../there.txt
+            if diff ../built.txt ../there.txt; then exit 0; fi
+          done
+          echo "error: the draft doesn't have exactly the files that were built"
+          exit 1
+      - name: Delete an incomplete draft
+        if: (failure() || cancelled()) && steps.make.outputs.started == 'yes'
+        run: |
+          echo "If this step fails too, delete the draft of $TAG by hand, before anybody publishes it."
+          for wait in 0 5 10 20 40; do
+            sleep "$wait"
+            gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft
+              and .author.login == "github-actions[bot]") | .id' > drafts.txt
+            if [ -s drafts.txt ]; then break; fi
+          done
+          if [ ! -s drafts.txt ]; then
+            echo "error: GitHub shows no draft of $TAG. Look at the page of releases whether there is one."
+            exit 1
+          fi
+          while read -r id; do
+            gh api --method DELETE "repos/$GH_REPO/releases/$id"
+            echo "deleted the draft $id"
+          done < drafts.txt
