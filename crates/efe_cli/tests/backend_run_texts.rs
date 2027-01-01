@@ -250,7 +250,14 @@ fn parse_beside_halfway_points() {
             let (front, last) = digits.split_at(digits.len() - 1);
             let last = last.parse::<u32>().expect("a digit") - 1;
             let below = format!("{front}{last}{}{point}999", zeros.replace('0', "9"));
-            for text in [middle, above, below] {
+            let mut texts = vec![above, below];
+            // A whole number that is 1 above the point: what is above it then stands before the decimal point,
+            // where `parse.nearest` cuts digits off.
+            if zeros.is_empty() && point == "." && last < 8 {
+                texts.push(format!("{front}{}", last + 2));
+            }
+            texts.push(middle);
+            for text in texts {
                 let literal = literal(&text);
                 let value = shown.replace('X', &format!("parse_{name}({literal})"));
                 lines.push((
