@@ -76,7 +76,7 @@ let UNTYPED_OPS = [
 /// What floats are covered for, with a type and without one. `global.get` on a type comes from the list above.
 let FLOAT_OPS = [
     "const", "neg", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "adapt", "if",
-    "abs", "sqrt", "round", "floor", "ceil",
+    "print", "abs", "sqrt", "round", "floor", "ceil",
 ];
 
 let ALL_FLOAT_OPS = joined([

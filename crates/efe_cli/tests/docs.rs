@@ -605,7 +605,11 @@ fn the_start_page_says_what_efe_build_covers() {
     let page = text(&root().join("release/start/common.txt"));
     let folder = std::env::temp_dir().join(format!("efe-start-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("make a folder");
-    std::fs::write(folder.join("app.efe"), "fn main() {\n    print(0.5);\n}\n").expect("write");
+    std::fs::write(
+        folder.join("app.efe"),
+        "fn main() {\n    print(len(\"a\"));\n}\n",
+    )
+    .expect("write");
     let out = Command::new(env!("CARGO_BIN_EXE_efe"))
         .args(["build", "app.efe"])
         .current_dir(&folder)

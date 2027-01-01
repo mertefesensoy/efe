@@ -7,11 +7,10 @@ import ir.token;
 
 /// The number in `rax`, of the type `from`, as one of the type `to`. Its word stays the same,
 /// so there is only a check, and none if `to` has every number of `from`. A `bool` is a 0 or a
-/// 1, and any number but 0 becomes `true`. A float on one side changes the word (`floats.efe`). One that
-/// becomes a whole number has no code yet.
+/// 1, and any number but 0 becomes `true`. A float on one side changes the word (`floats.efe`).
 pub fn convert(from: m.Elem, to: m.Elem, first: i64) -> number.Code {
     if floats.is_float(from) {
-        return floats.convert(from, to);
+        return if number.width(to) > 0 { floats.to_whole(from, to, first) } else { floats.convert(from, to) };
     }
     if floats.is_float(to) {
         return floats.from_whole(from, to, first);
