@@ -736,6 +736,42 @@ fn no_memory_for_lists() {
     );
 }
 
+/// The longest lists. One item more is refused before its size is computed, so no size can pass 2^64 and turn out small.
+/// The longest one itself is refused by Windows, with the same message.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn lists_that_are_too_long() {
+    let longest = 9_223_372_036_854_775_807;
+    no_memory(
+        "lists_that_are_too_long",
+        &[
+            ("m0 7 140737488355296", 140_737_488_355_296),
+            ("m0 7 140737488355297", 140_737_488_355_297),
+            ("m0 8 70368744177649", 70_368_744_177_649),
+            ("m0 9 35184372088825", 35_184_372_088_825),
+            ("m0 6 17592186044412", 17_592_186_044_412),
+            ("m0 6 17592186044413", 17_592_186_044_413),
+            ("m0 17 8796093022207", 8_796_093_022_207),
+            // 8 times this is 2^63, 2^64, and 2^64 and 8 more.
+            ("m0 6 1152921504606846976", 1 << 60),
+            ("m0 22 2305843009213693952", 1 << 61),
+            ("m0 22 2305843009213693953", (1 << 61) + 1),
+            ("m0 7 18446744073709551615", u64::MAX),
+            ("f0 2305843009213693952 n6 1", 1 << 61),
+            // A list of `()` only counts, up to the largest `i64`.
+            ("m0 20 9223372036854775808", longest + 1),
+            ("m0 20 9223372036854775807 p0 n20 0", longest + 1),
+            ("m0 20 9223372036854775807 i0 6 5 n20 0", longest + 1),
+            ("m0 20 9223372036854775807 c0 0", u64::MAX - 1),
+            ("m0 20 9223372036854775807 =1 0 o1 c1 0", u64::MAX - 2),
+        ],
+    );
+    // What doesn't get longer goes on.
+    let script = "m0 20 9223372036854775807 o0 p0 n20 0 d0 6 7 i0 10 9 n20 0 =1 0 l2 0 6 9223372036854775805 0 0 a2 q";
+    let out = scripts("lists_that_are_too_long", &[script]);
+    assert_eq!(out, "2 [(), ()]\n0\n\n");
+}
+
 /// Each script ends with the message that there is no memory for a list of so many items.
 fn no_memory(test: &str, cases: &[(&str, u64)]) {
     let arms: String = (0..cases.len())

@@ -151,6 +151,9 @@ All of it ran on GitHub, on Windows, unless it says Linux.
   moves 18 times, or 19 if it starts as a constant.
 - **Nothing is left** at the end of each script: no object, and as many bytes went back as were taken.
 - **No memory** (`no_memory_for_lists`): Windows refuses the next block, in nine places.
+- **Lists that are too long** (`lists_that_are_too_long`): 17 cases, such as 2^60 and 2^64 - 1 items, one past the longest
+  list of each step, and a list of 2^63 - 1 times `()` that gets one more. Each ends with the message. They ran in the model
+  first, which checks each address.
 - **The longest lists** (`lengths_of_lists`, every system), and the sign of small numbers (`words_of_items`).
 - **Freeing** (`freeing_of_many`): 3,000,000 lists in each other, and a list of 1,000,000 texts. The stack has 64 MiB, which
   is 22 bytes for each of those lists, and a call needs at least 32.
