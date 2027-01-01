@@ -65,6 +65,13 @@ fn a_constant_without_a_value() {
     assert_eq!(part.matches("  call rt.print.text\n").count(), 2, "{part}");
 }
 
+/// Every op on texts, and every way that a count goes. `_start` and the places show the global that is made.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn the_text_of_texts() {
+    text_with_globals("texts");
+}
+
 /// A program that counts its calls: at the start of each function, and before each way out.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
@@ -1142,10 +1149,6 @@ fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
         (
-            "match \"a\" { \"a\" => { } _ => { } }",
-            &format!("13: {NOT} `match` on `str`"),
-        ),
-        (
             "let r = match f() { 1 => 0..2, _ => 1..2 };",
             &format!("21: {NOT} `match` on `range`"),
         ),
@@ -1153,8 +1156,7 @@ fn refuses_ops_that_are_not_covered() {
             "let x = match f() { 1 => 0.5_f16, _ => 1.5_f16 };",
             &format!("21: {NOT} `match` on `f16`"),
         ),
-        ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
-        ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
+        ("print(str(f()));", &format!("19: {NOT} `convert` on `str`")),
         ("print(1.5_f16);", &format!("19: {NOT} `const` on `f16`")),
         (
             "print(bf16(f()));",
@@ -1178,11 +1180,6 @@ fn refuses_ops_that_are_not_covered() {
         (
             "let r = if true { 0..f() } else { 0..1 }; for i in r { }",
             &format!("21: {NOT} `if` on `range`"),
-        ),
-        // The range of a slice needs none. The slice itself isn't covered.
-        (
-            "let s = \"hello\"; print(s[1..3]);",
-            &format!("36: {NOT} `index`"),
         ),
         ("for i in [1, 2] { }", &format!("22: {NOT} `list.new`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
@@ -1306,18 +1303,18 @@ fn refuses_globals() {
         ),
         // A global stands before every function, and what only an initializer calls is looked at too.
         (
-            "fn f() -> i64 { len(\"a\") }\nfn main() { print(1.5_f16); }\nlet G = f() + 1;\nlet H = f() == len(\"b\");",
-            &format!("main.efe:4:16: {NOT} `len` yet"),
+            "fn f() -> i64 { i64(exp(1.0)) }\nfn main() { print(1.5_f16); }\nlet G = f() + 1;\nlet H = f() == i64(exp(2.0));",
+            &format!("main.efe:4:20: {NOT} `exp` yet"),
         ),
         (
-            "fn f() -> i64 { len(\"a\") }\nfn main() { }\nlet G = f() + 1;",
-            &format!("main.efe:1:17: {NOT} `len` yet"),
+            "fn f() -> i64 { i64(exp(1.0)) }\nfn main() { }\nlet G = f() + 1;",
+            &format!("main.efe:1:21: {NOT} `exp` yet"),
         ),
     ]);
     let main = "import geo;\nfn main() { print(geo.f()); }";
-    let geo = "pub fn f() -> i64 { 1 }\nlet G = f() == len(\"a\");\n";
+    let geo = "pub fn f() -> i64 { 1 }\nlet G = f() == i64(exp(1.0));\n";
     let got = compile(&[modules("./main.efe", main, &[("geo", geo)])]);
-    assert_eq!(got[0], format!("error: .\\geo.efe:2:16: {NOT} `len` yet"));
+    assert_eq!(got[0], format!("error: .\\geo.efe:2:20: {NOT} `exp` yet"));
 
     // The checker gives a read the global's own type, but somebody may write such IR by hand.
     let mut other = program("fn f() -> bool { true }\nlet G = f();\nfn main() { print(G); }");
@@ -1435,6 +1432,64 @@ fn refuses_untyped_places() {
             "%20 = add %18, %19 : i64",
             "9:15",
             "`add` on `{integer}` as `i64`",
+        ),
+    ] {
+        let mut other = program(src);
+        assert_eq!(other.ir.matches(old).count(), 1, "{old}: {}", other.ir);
+        other.ir = other.ir.replace(old, new);
+        assert_eq!(
+            compile(&[other])[0],
+            format!("error: main.efe:{place}: {NOT} {what} yet"),
+            "{new}"
+        );
+    }
+}
+
+/// The same for texts. An offset or a result of another type would be a number that is taken for an address.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn refuses_texts_as_another_type() {
+    const NOT: &str = "the native backend can't compile";
+    let src = "fn f(s: str, i: i64, b: bool) {\n    print(len(s), s[i], s[1..i], s + s, s < s);\n}\nfn main() { f(\"a\", 0, true); }\n";
+    assert!(!compile(&[program(src)])[0].starts_with("error"));
+    for (old, new, place, what) in [
+        ("len %s : i64", "len %s : u8", "2:11", "`len` as `u8`"),
+        ("len %s : i64", "len %s : str", "2:11", "`len` as `str`"),
+        (
+            "[%i] : u8",
+            "[%i] : str",
+            "2:19",
+            "`index` with `i64` as `str`",
+        ),
+        (
+            "[%i] : u8",
+            "[%b] : u8",
+            "2:19",
+            "`index` with `bool` as `u8`",
+        ),
+        (
+            "[%i] : u8",
+            "[%s] : u8",
+            "2:19",
+            "`index` with `str` as `u8`",
+        ),
+        (
+            "add %s, %s : str",
+            "add %s, %s : i64",
+            "2:34",
+            "`add` on `str` as `i64`",
+        ),
+        (
+            "add %s, %s : str",
+            "add %s, %i : str",
+            "2:34",
+            "`add` on `str` and `i64`",
+        ),
+        (
+            "lt %s, %s : bool",
+            "lt %s, %i : bool",
+            "2:41",
+            "`lt` on `str` and `i64`",
         ),
     ] {
         let mut other = program(src);

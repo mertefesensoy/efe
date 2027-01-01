@@ -13,8 +13,8 @@ pub let INTERNAL = "rt.fail.internal";
 /// A function of the runtime, with its types as the IR has them.
 struct Row { name: str; args: list[str]; result: str; }
 
-/// What generated code calls. None of them takes an argument away from the caller: every
-/// text is a constant so far.
+/// What generated code calls. `texts.join` and `texts.padded` take their first argument away from the
+/// caller, and the others borrow. `free.object` isn't here, since only `drop` in `count.efe` calls it.
 let CALLED = [
     Row(name: "start.begin", args: [], result: "()"),
     Row(name: "start.finish", args: ["u64"], result: "()"),

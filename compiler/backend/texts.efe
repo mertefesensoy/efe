@@ -1,0 +1,90 @@
+// The code of ops on texts. The runtime does the work, and its functions check every offset and every size
+// (`runtime/texts.efe`, `offsets.efe` and `strings.efe`). What an op takes and borrows is in `operands.efe`.
+
+import backend.data as data;
+import backend.number;
+import backend.state;
+import backend.weak;
+import ir.module as m;
+
+/// `a + b`, and the comparisons. `texts.join` takes `a`, and the others only look at both.
+pub fn binary(s0: state.State, o: m.Op, what: m.BinOp, a: m.ValueId, b: m.ValueId) -> state.State {
+    let mut s = state.placed(s0, o);
+    // `a > b` is `b < a`, and `a <= b` is the opposite of that.
+    let called = match what {
+        m.BinOp.Add => state.call(s, "rt.texts.join", [a, b]),
+        m.BinOp.Eq | m.BinOp.Ne => state.call(s, "rt.strings.equal", [a, b]),
+        m.BinOp.Lt | m.BinOp.Ge => state.call(s, "rt.strings.less", [a, b]),
+        m.BinOp.Gt | m.BinOp.Le => state.call(s, "rt.strings.less", [b, a]),
+        _ => state.missing(s, o),
+    };
+    s = called;
+    if what == m.BinOp.Ne || what == m.BinOp.Ge || what == m.BinOp.Le {
+        s.code = s.code + "  xor rax, 1\n";
+    }
+    state.store(s, o)
+}
+
+/// `len(a)`. The code of a number without a type goes with it: 17, since no text has 2^63 bytes.
+pub fn length(s0: state.State, o: m.Op, a: m.ValueId) -> state.State {
+    let mut s = s0;
+    s.code = s.code + state.load("rax", s.values[a.n]) + "  mov rax, qword ptr [rax + 16]\n";
+    if number.elem(s.module, o.ty) == m.Elem.WeakInt {
+        s.code = s.code + "  mov rdx, 17\n";
+    }
+    state.store(s, o)
+}
+
+/// `a[at]`, which is a byte, and `a[start..end]`, which is a text of its own.
+pub fn index(s0: state.State, b: m.Body, o: m.Op, a: m.ValueId, at: m.ValueId) -> state.State {
+    let mut s = state.placed(s0, o);
+    match s.values[at.n] {
+        state.Where.Range(start, end) => {
+            s.code = s.code + state.pass(0, s.values[a.n]) + words(1, bound(s, b, start)) + words(3, bound(s, b, end));
+            s = state.calling(s, "rt.texts.slice", 5);
+            s.code = s.code + "  call rt.texts.slice\n";
+        }
+        _ => {
+            s.code = s.code + state.pass(0, s.values[a.n]) + words(1, bound(s, b, Option.Some(v: at)));
+            s = state.calling(s, "rt.offsets.byte", 3);
+            s.code = s.code + "  call rt.offsets.byte\n";
+        }
+    }
+    state.store(s, o)
+}
+
+/// An offset as its code and its payload. Both are 0 for one that is left out.
+fn bound(s: state.State, b: m.Body, v: Option[m.ValueId]) -> weak.Side {
+    match v {
+        Option.Some(v: x) => {
+            let of = number.elem(s.module, b.values[x.n]);
+            if of == m.Elem.WeakInt {
+                return state.side(s.values[x.n]);
+            }
+            let payload = match s.values[x.n] {
+                state.Where.Home(at) => f"qword ptr [{at}]",
+                state.Where.Number(digits) => digits,
+                // No number is anywhere else. The assembler stops at this.
+                _ => "no payload",
+            };
+            weak.Side(payload: payload, code: f"{number.code_of(of)}")
+        }
+        Option.None => weak.Side(payload: "0", code: "0"),
+    }
+}
+
+/// The lines that make the code argument `k` of the next call, and the payload the one after it.
+fn words(k: i64, of: weak.Side) -> str {
+    number.moved("rax", of.code) + f"  mov qword ptr [{state.slot(k)}], rax\n" + number.moved("rax", of.payload)
+        + f"  mov qword ptr [{state.slot(k + 1)}], rax\n"
+}
+
+/// Jumps to `arm` if the value `v` is the text `want`, and goes on below if not.
+pub fn pattern(s0: state.State, o: m.Op, v: m.ValueId, want: str, arm: str) -> state.State {
+    let mut s = state.placed(s0, o);
+    s.out.data = data.text(s.out.data, want);
+    s.code = s.code + state.pass(0, s.values[v.n]) + state.pass(1, state.Where.Text(n: s.out.data.got));
+    s = state.calling(s, "rt.strings.equal", 2);
+    s.code = s.code + f"  call rt.strings.equal\n  test rax, rax\n  jne {arm}\n";
+    s
+}
