@@ -3092,7 +3092,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
-CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --include-ignored
+CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test 'backend_run*' --test 'backend_text*' --test docs -- --include-ignored
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
@@ -3105,30 +3105,42 @@ is still missing in the PR.
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
 
-- **On Linux, Windows and macOS:** `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings`, `cargo test` and `cargo doc` with
-  warnings denied. These run on Rust 1.95.0, the toolchain the project is
-  checked with locally. It is pinned in the workflow, so a new clippy lint
-  can't turn `main` red with no code change. Raise it on purpose. Then the
-  interpreter's depth-limit tests run again in a release build, to show they
-  stop at the same points there, and so do its tests of zeros. The IR reader's
-  tests run there too, with the rule files that are too slow in debug.
-  Last, what is too slow in debug runs in a release build of its own, with Rust's overflow
-  checks on: all tests of the native backend, of which `cargo test` has only twenty, and the
-  count of the programs that `efe build` covers.
+- **On Linux, Windows and macOS,** in three jobs that run at the same time:
+  - `lint`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo doc` with
+    warnings denied.
+  - `debug`: `cargo test`, all of it.
+  - `release`: the interpreter's depth-limit tests again in a release build, to show they
+    stop at the same points there, and so do its tests of zeros. The IR reader's
+    tests run there too, with the rule files that are too slow in debug.
+    Then comes what is too slow in debug, in a release build of its own with Rust's overflow
+    checks on: all tests of the native backend, of which `cargo test` has only twenty, and the
+    count of the programs that `efe build` covers.
+
+  These run on Rust 1.95.0, the toolchain the project is checked with locally. It is pinned in
+  the workflow, so a new clippy lint can't turn `main` red with no code change. Raise it on
+  purpose.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
+
+`.github/workflows/quick.yml` runs on every push to a branch called `lane/…` or `wave/…`, where work goes on before it is
+a pull request. It says sooner whether a change is right, and doesn't replace `ci.yml`: it has no debug tests, no macOS and
+no Rust 1.85.
+
+- **On Linux:** fmt, clippy, and all tests in a release build with overflow checks. If one fails, the run keeps a patch called
+  `expected`, with the expected files as they would be now. Each change in it needs a reason before it goes in.
+- **On Windows,** in two jobs: the tests that start a real `.exe`. `.github/native-tests.sh` lists them, and each job takes every
+  second one. The run keeps `efe.exe` for seven days.
 
 `.github/workflows/llvm-mc.yml` compares the assembler in `compiler/asm/` with LLVM's `llvm-mc`
 22.1.2, on Linux only. It runs the tests of `asm_llvm.rs`, which a normal `cargo test` leaves out.
 LLVM is a reference for the bytes, and no part of the toolchain.
 
-In both files, a new push to a pull request cancels the older run of the same pull request, so that no
+In all three files, a new push cancels the older run of the same pull request or branch, so that no
 machine checks an outdated commit. A run on `main` is never cancelled.
 
 The project depends only on `std`, so `ci.yml` installs nothing but Rust,
 through the `rustup` already on GitHub's runners. The only action it uses is
-GitHub's own `actions/checkout`. Every step runs in bash, Git Bash on Windows,
+GitHub's own `actions/checkout`, and `quick.yml` also uses `actions/upload-artifact`. Every step runs in bash, Git Bash on Windows,
 so each command means the same on all three systems. `.gitattributes` keeps every text file LF on
 checkout, so the byte-exact samples and snapshots match on Windows too.
 
@@ -3138,6 +3150,8 @@ checkout, so the byte-exact samples and snapshots match on Windows too.
 Cargo.toml                 workspace (resolver 3, edition 2024)
 .github/workflows/ci.yml   CI: fmt, clippy, test, doc on Linux, Windows, macOS; a Rust 1.85 build
 .github/workflows/llvm-mc.yml  CI: the assembler's bytes against LLVM's
+.github/workflows/quick.yml  a quick check of each push to lane/** and wave/**
+.github/native-tests.sh   which tests start a real .exe, in parts
 .github/ISSUE_TEMPLATE/    the forms for a bug and an idea; pull_request_template.md is beside it
 LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
 CONTRIBUTING.md            how to build, test and report a bug, and what a pull request needs

@@ -1,7 +1,8 @@
 # Roadmap
 
-These are plans and not promises. None of them is being worked on. Each one says what is missing, how it shows today and what
-counts as done. How it will look, such as its syntax, its options or its file formats, isn't decided for any of them.
+These are plans and not promises. Only items 7 and 8 are being worked on, as part of the work on the native backend. Each item
+says what is missing, how it shows today and what counts as done. How it will look, such as its syntax, its options or its file
+formats, isn't decided for any of them.
 
 They come from testing Efe on a real training project. What Efe does today was checked at `a4b8649`.
 
@@ -15,7 +16,10 @@ owner's order is (decision 367):
 3. Item 11, with "Save and load" in [the training document](self-hosting/training.md#ml-library-and-parallel-execution)
 4. Item 5
 
-The other eight have no order yet: 3, 4, 6, 7, 8, 9, 10 and 13. Item 10 needs item 2 first.
+Items 7 and 8 come before all of these: the owner moved them forward on 2027-01-01. The signed files of item 7 stay open,
+since there is no certificate. Item 8 starts once the owner has seen a proposal.
+
+The other six have no order yet: 3, 4, 6, 9, 10 and 13. Item 10 needs item 2 first.
 
 ## Safety
 
