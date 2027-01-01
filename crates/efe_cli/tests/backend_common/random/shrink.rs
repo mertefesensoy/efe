@@ -80,16 +80,20 @@ pub fn shrink(main: &str, part: &str, time: Duration, shows: Shows) -> Option<Pr
     }
 }
 
+/// The number that `which` gives, as in `3_i64`.
+fn number(files: &Files) -> Option<String> {
+    let mut lines = files.0[0].iter();
+    let rest = lines.find_map(|l| l.strip_prefix("fn which() -> i64 { "))?;
+    Some(format!("{}_i64", word(rest)))
+}
+
 /// Without the other cases in `main`, and what only they use. Each is an `if` on the number that `which`
 /// gives, and there are about 60. Taking them away in steps would need most of the time.
 fn one_case(files: &Files) -> Files {
-    let number = files.0[0]
-        .iter()
-        .find_map(|l| l.strip_prefix("fn which() -> i64 { "));
-    let Some(number) = number.map(word) else {
+    let Some(number) = number(files) else {
         return files.clone();
     };
-    let (ours, mut out) = (format!("if c == {number}_i64 {{"), files.clone());
+    let (ours, mut out) = (format!("if c == {number} {{"), files.clone());
     for unit in (0..files.0[0].len()).rev() {
         let line = files.0[0][unit].trim_start();
         if line.starts_with("if c == ") && line != ours {
@@ -168,8 +172,10 @@ fn shows_nan(f: &Lowered) -> bool {
 }
 
 /// The files without the functions and globals that `main` can't get to. Some call each other in a circle,
-/// so it isn't enough to look for names that stand nowhere else.
+/// so it isn't enough to look for names that stand nowhere else. A global whose own initializer has the
+/// error of this case stays too: it runs before `main`, which doesn't name it.
 fn unused(mut files: Files) -> Files {
+    let case = number(&files).map(|n| format!("which() == {n} "));
     // Each function and global: its file, its lines, and whether something that stays names it.
     let mut all: Vec<(usize, Range<usize>, String, bool)> = Vec::new();
     for file in [0, 1] {
@@ -178,7 +184,8 @@ fn unused(mut files: Files) -> Files {
             let first = first.strip_prefix("pub ").unwrap_or(first);
             let name = first.strip_prefix("fn ").or(first.strip_prefix("let "));
             if let Some(name) = name.map(word) {
-                all.push((file, unit, name.to_owned(), name == "main"));
+                let fails = case.as_ref().is_some_and(|c| first.contains(c));
+                all.push((file, unit, name.to_owned(), name == "main" || fails));
             }
         }
     }
@@ -588,11 +595,11 @@ pub fn check_lines() {
     let text = "let a = b /\n        c; // why\n\nd;\n";
     assert_eq!(tidy(text, true), ["let a = b / c;", "d;"]);
     assert_eq!(tidy(text, false), ["let a = b /", "        c;", "d;"]);
-    let main = "fn which() -> i64 { 1 }\nfn a() { d(); }\nfn d() { a(); }\nfn b() { }\nfn main() {\nlet c = which();\n\
+    let main = "fn which() -> i64 { 1 }\nlet f = if which() == 1_i64 { 0 } else { 1 };\n\
+                let h = if which() == 11_i64 { 0 } else { 1 };\nfn a() { d(); }\nfn d() { a(); }\nfn b() { }\nfn main() {\nlet c = which();\n\
                 if c == 0_i64 {\na();\n}\nif c == 1_i64 {\nb();\n}\nif c == 10_i64 {\na();\n}\n}";
     let one = one_case(&Files([tidy(main, true), Vec::new()])).0[0].join(" ");
-    let want =
-        "fn which() -> i64 { 1 } fn b() { } fn main() { let c = which(); if c == 1_i64 { b(); } }";
+    let want = "fn which() -> i64 { 1 } let f = if which() == 1_i64 { 0 } else { 1 }; fn b() { } fn main() { let c = which(); if c == 1_i64 { b(); } }";
     assert_eq!(one, want);
     let lines = ["if a {", "b;", "} else {", "c;", "}", "d;"].map(str::to_owned);
     assert_eq!(top(&lines), [0..5, 5..6]);
