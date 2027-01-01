@@ -24,11 +24,11 @@ Version 0.1.0 is public, and the four READMEs begin with its downloads. What is 
 `docs/self-hosting/compiler.md` is the website, for which the owner brings the design. A problem that makes a downloaded
 file fail, print something wrong or endanger a user is still fixed. The next release follows `release/README.md`.
 **The independent toolchain:** rows 1 to 12 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
-executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's 22 SSE
-instructions, steps 1 to 4 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
+executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's other
+instructions with AVX2 and F16C, steps 1 to 4 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
 a type; `f32` and `f64`), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each wave is one draft PR into `main` (decision 373). The next free decision
-number is 377. 344 to 346 are reserved for the toolchain's next PRs.
+number is 381. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2624,6 +2624,20 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 376. **The error for a whole number made by `/` that becomes a float without a type is put into plain words,** the owner, 2027-01-01:
      ``an integer computed with `/` can't become a float: integer division rounds toward zero``, with the hint ``write the division with
      floats, as in `7.0 / 2.0`, or convert it explicitly with `f64(…)` ``. The interpreter and the native runtime change together.
+377. **Efe's parser is fuzzed with `cargo-fuzz`, for one hour each night on `main`,** the owner, 2027-01-01. It lives in `fuzz/`, outside the
+     product, with a lock file of its own that pins its three packages (`libfuzzer-sys`, `arbitrary`, `cc`). The workflow may only read. Its results are
+     public, which is fine for the parser. Before anything that handles memory or a stranger's files is fuzzed, the owner decides how a serious
+     finding stays private. The seven packages of Efe still have no dependency.
+378. **Errors show hidden characters in a visible form,** such as `\u{1b}`, the owner, 2027-01-01: control characters, and the invisible ones that change
+     the direction of text, such as U+202E and U+2066 to U+2069. It holds wherever an error shows something from outside: the source line, names,
+     texts and file names. The interpreter and native programs change together. What a program prints itself stays as it is.
+379. **The text of floats stays exact and slow for now,** the owner, 2027-01-01. A faster way for ordinary numbers comes after increment 6, unless a test gets
+     too slow before, and this version is its reference.
+380. **The assembler's contract says why LLVM's two special cases for VEX never come up,** in the owner's words, 2027-01-01. Section 5 of `assembly.md` has the
+     sentence. Addresses may use `r8` to `r11`, as `backend.md` says.
+- **TODO:** print ordinary floats faster in native programs, after increment 6 (decision 379). `runtime/shortest.efe` computes each one with long whole numbers. The
+  outside review measured 200,000 lines in a loader of its own on Linux: `f64` 2.4 s against 0.4 to 0.5 in `efe run`, `f32` 1.1 against 0.4, and `f64` near 1e-300 21 against
+  1.1. Today's version is exact, so a faster one is compared with it.
 - **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
   IR written by hand can have one: `ir_check.efe` and the backend accept it (run). A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
   owner left it for later on 2026-12-29.
