@@ -47,7 +47,7 @@ tool or a library that the build uses.
 | Doesn't protect | |
 |---|---|
 | **The owner's account is the one key to everything.** No second person has to agree to a change, and no rule of GitHub stops a wrong push | Asked. How the account itself is protected wasn't checked |
-| Commits and tags aren't signed by the owner, so a commit's name proves nothing | Checked for the tag `v0.1.0` |
+| The owner's commits and tags aren't signed, so the name in them proves nothing. Only a merge on GitHub's page has GitHub's signature | Asked, for the last 30 commits on `main`: 5 are signed. Checked for the tag `v0.1.0` |
 | Rust, the machines of GitHub and their tools are trusted. Rust is pinned to a version and not to a hash | Read |
 | A hidden change that everybody reads over. Every change is public, but that helps only if somebody looks | |
 
