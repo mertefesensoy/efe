@@ -1,4 +1,4 @@
-# Throwaway: the steps of fuzz.yml on two planted panics, and what the inputs reach.
+# Throwaway: the steps of fuzz.yml, for the full hour, on the repaired parser.
 name: quick
 
 on:
@@ -24,8 +24,8 @@ defaults:
     shell: bash
 
 jobs:
-  bounds:
-    name: bounds
+  parser:
+    name: the lexer and the parser, for an hour
     runs-on: ubuntu-latest
     permissions:
       contents: read # to check out the repository
@@ -34,7 +34,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: git apply planted/bounds.patch
       - name: Install Rust and cargo-fuzz
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
@@ -66,7 +65,7 @@ jobs:
         run: |
           export CARGO_NET_OFFLINE=true
           cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
-            -max_total_time=1500 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
+            -max_total_time=3600 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
       # The run is red already. This may fail, and the input as it was found stays.
       - name: Make the finding small
         if: ${{ failure() }}
@@ -87,7 +86,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: findings-bounds
+          name: parser-findings
           path: fuzz/artifacts
           if-no-files-found: ignore
           retention-days: 90
@@ -106,115 +105,3 @@ jobs:
         with:
           path: fuzz/corpus
           key: fuzz-parser-${{ github.run_id }}
-
-  letters:
-    name: letters
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # to check out the repository
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: git apply planted/letters.patch
-      - name: Install Rust and cargo-fuzz
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup default "$RUST_VERSION"
-          cargo install cargo-fuzz --version =0.13.2 --locked
-      # `cargo fuzz` has no `--locked`. So this fetches exactly what fuzz/Cargo.lock says, and the steps
-      # below work without the network.
-      - name: Fetch the packages of fuzz/Cargo.lock
-        run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
-      # The newest inputs of an earlier night. A key can't be written twice, so each run has its own.
-      - name: Get the inputs of the nights before
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: fuzz/corpus
-          key: fuzz-parser-${{ github.run_id }}
-          restore-keys: fuzz-parser-
-      # What an earlier run found is in fuzz/found and is tried first too.
-      # Longer files would be cut off, maybe in the middle of a letter.
-      - name: Add the .efe files of the repository
-        run: |
-          mkdir -p fuzz/corpus/parser fuzz/seeds
-          find compiler crates examples runtime std -name '*.efe' -size -8193c | while read -r file; do
-            cp "$file" "fuzz/seeds/$(echo "$file" | tr / -)"
-          done
-          echo "$(ls fuzz/corpus/parser | wc -l) inputs of the nights before, $(ls fuzz/seeds | wc -l) files of the repository"
-      # There is no sanitizer: the lexer and the parser have no `unsafe` code, and one would make the
-      # stack larger than it is in Efe. The overflow checks of a debug build are on.
-      - name: Fuzz
-        run: |
-          export CARGO_NET_OFFLINE=true
-          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
-            -max_total_time=1500 -use_value_profile=1 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
-      # The run is red already. This may fail, and the input as it was found stays.
-      - name: Make the finding small
-        if: ${{ failure() }}
-        run: |
-          export CARGO_NET_OFFLINE=true
-          for found in fuzz/artifacts/parser/*; do
-            [ -f "$found" ] || continue
-            timeout 900 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=300 || true
-          done
-          # Each step on the way left a file. Only the smallest is of use.
-          find fuzz/artifacts -name 'minimized-from-*' -printf '%s %p\n' | sort -n | tail -n +2 | cut -d ' ' -f 2- | xargs -r rm
-          for found in fuzz/artifacts/parser/*; do
-            [ -f "$found" ] || continue
-            echo "$found"
-            head -c 2000 "$found" | od -A d -c
-          done
-      - name: Keep the finding
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-letters
-          path: fuzz/artifacts
-          if-no-files-found: ignore
-          retention-days: 90
-
-  reached:
-    name: reached
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # to check out the repository
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust and cargo-fuzz
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup default "$RUST_VERSION"
-          cargo install cargo-fuzz --version =0.13.2 --locked
-      # `cargo fuzz` has no `--locked`. So this fetches exactly what fuzz/Cargo.lock says, and the steps
-      # below work without the network.
-      - name: Fetch the packages of fuzz/Cargo.lock
-        run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
-      # The newest inputs of an earlier night. A key can't be written twice, so each run has its own.
-      - name: Get the inputs of the nights before
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: fuzz/corpus
-          key: fuzz-parser-${{ github.run_id }}
-          restore-keys: fuzz-parser-
-      # What an earlier run found is in fuzz/found and is tried first too.
-      # Longer files would be cut off, maybe in the middle of a letter.
-      - name: Add the .efe files of the repository
-        run: |
-          mkdir -p fuzz/corpus/parser fuzz/seeds
-          find compiler crates examples runtime std -name '*.efe' -size -8193c | while read -r file; do
-            cp "$file" "fuzz/seeds/$(echo "$file" | tr / -)"
-          done
-          echo "$(ls fuzz/corpus/parser | wc -l) inputs of the nights before, $(ls fuzz/seeds | wc -l) files of the repository"
-      - name: What the inputs reach
-        run: |
-          rustup component add llvm-tools
-          cargo fuzz coverage --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found > cov.txt 2>&1 || { tail -40 cov.txt; exit 1; }
-          bin=$(find . -type f -name parser -path '*release*' -path '*coverage*' | head -1)
-          echo "$bin"
-          "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov" report "$bin" \
-            -instr-profile=fuzz/coverage/parser/coverage.profdata crates/efe_lexer/src crates/efe_parser/src
