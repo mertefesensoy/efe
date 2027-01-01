@@ -160,7 +160,7 @@ fn float_op(op: B, x: f64, y: f64) -> Option<ConstVal> {
         B::Mul => x * y,
         B::Div => x / y,
         B::Rem => x % y,
-        B::Pow => x.powf(y),
+        B::Pow => crate::math::pow64(x, y),
         _ => return None,
     };
     Some(ConstVal::Float(r))
