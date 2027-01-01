@@ -95,6 +95,11 @@ jobs:
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
+      # All 2^32 arguments of the five functions, for about three minutes. Every run compares their
+      # bits on the three systems for many arguments, so all of them on one system are enough.
+      - name: The math functions for every f32
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --release -p efe_interp --test own_math -- --include-ignored
       # The depth limits are counts, so a program stops at the same point in
       # every build: the same edge tests, in release. The sign of a zero must
       # not depend on the build or the platform either. The IR reader's rule

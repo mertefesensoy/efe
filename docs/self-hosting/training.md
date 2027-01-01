@@ -45,7 +45,7 @@ cargo build --release --locked --bin efe
 | Program | Recorded seed 0 result and conditions |
 |---|---|
 | [MNIST MLP](../../examples/mnist_mlp.efe) | Test accuracy 10.82% initially, then 92.15%, 93.92% and 94.95% over three epochs. Plain SGD, batch 100, learning rate 0.1. |
-| [Tiny transformer](../../examples/tiny_transformer.efe) | Full Windows reference at 3,000 steps, training loss 1.9564474 and held-out loss 2.104634. Byte vocabulary 256, context 64, width 64, batch 16, learned positions, one attention head, gradient clipping and momentum 0.9. `n_heads` only affects scaling today. |
+| [Tiny transformer](../../examples/tiny_transformer.efe) | Full run of 3,000 steps, training loss 1.9564474 and held-out loss 2.104634. Byte vocabulary 256, context 64, width 64, batch 16, learned positions, one attention head, gradient clipping and momentum 0.9. `n_heads` only affects scaling today. |
 
 For a fast comparison make a copy under `target/` and change only
 `let QUICK = false;` to `let QUICK = true;` in that copy. Run it from the
@@ -56,9 +56,10 @@ and [text training](../implementations/2026-12-17-stage-4-text.md).
 The [G3c measurements](https://github.com/mertefesensoy/efe/blob/d7dea5f/docs/implementations/2026-12-19-g3c-maps.md)
 show why to repeat full runs in both orders.
 
-Use exact output on the same platform for representation-only changes.
+Use exact output for representation-only changes. It is the same on every system.
 Compare exact integers, shapes, error positions and deterministic random
-draws where defined. Platform math functions can vary in their last bits.
+draws where defined. `exp`, `log`, `sin`, `cos`, `tanh` and `**` give the same bits on every system.
+The two results above were confirmed on 2027-01-01, with Efe's own math functions: seed 0 gives the same output on Windows, Linux and macOS.
 For changed reduction order, hardware or precision, agree absolute and
 relative tolerances before the run, check non-finite values explicitly,
 then compare loss curves and evaluation over several seeds. Keep compiler

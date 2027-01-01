@@ -31,9 +31,6 @@ can build Efe from its source:
 
     https://github.com/mertefesensoy/efe/blob/vVERSION/README.md#get-started
 
-The last digits of a result can differ from one Linux to another, because Efe
-uses the math functions of the system.
-
 
 CHECKSUM
 

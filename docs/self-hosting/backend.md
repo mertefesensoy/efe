@@ -2128,12 +2128,12 @@ A weak `neg` goes on to the end, since its error may name two elements ([section
 - **A weak constant can round twice, on purpose.** `{float}` is the nearest `f64`, and `adapt`
   rounds that to the type it meets. The IR text asks for it.
 - `exp`, `log`, `sin`, `cos`, `tanh` and float `pow` are the project's own functions, written in
-  Efe. The interpreter will use the same ones, so their results are the same bits everywhere, with
+  Efe. The interpreter uses the same ones, so their results are the same bits everywhere, with
   one fixed NaN pattern for each type. **All of them come with increment 8, `**` on floats too.** Both
-  the functions and the interpreter's switch to them merge before that (rows 15 and 16 of
+  the functions and the interpreter's switch to them are done (rows 15 and 16 of
   [the order](compiler.md#the-order-of-the-pull-requests)). Until then the backend refuses `**` on
-  floats, with its place: `4117.0_f32 ** 2.0` is halfway between two `f32`s, and the interpreter prints
-  16949690.0 on Windows (run), where the project's function gives 16949688.0.
+  floats, with its place: `4117.0_f32 ** 2.0` is halfway between two `f32`s, and the interpreter printed
+  16949690.0 on Windows before row 16 (run), where the project's function gives 16949688.0.
 - **NaN:** those functions return one fixed pattern for each type, and **`convert` keeps it fixed,**
   so `f16(exp(x))` has the same bits everywhere too (run: in the seed, and with `vcvtps2ph`,
   `cvtsd2ss` and the listing for `bf16` in section 12):

@@ -57,7 +57,7 @@ x64 ABI. Efe bundles no LLVM tools. Release zips come with [version 0.1.0](#vers
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 13 and 15 are done.
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 13, 15 and 16 are done.
 14 comes next.
 
 | | Pull request | Needs | What it has to do |
@@ -77,12 +77,12 @@ outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to
 | 13 | **Step 5 of the backend's increment 2:** `print` of floats, floats into whole numbers, and what step 4 left | 12 | Every program in its tests gives the interpreter's output, errors and status, byte for byte. 2.4 million floats against exact whole numbers ([record](../implementations/2027-01-01-backend-float-text.md)) |
 | 14 | **Step 6 of the backend's increment 2,** the last of [six](backend.md#what-increment-2-needs): random programs | 13 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
 | 15 | **The math functions** ([#70](https://github.com/mertefesensoy/efe/pull/70)) | 1 | `exp`, `log`, `sin`, `cos`, `tanh`, and `**` on floats, written in Efe. Increment 8 of the backend needs them |
-| 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte |
+| 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte ([record](../implementations/2027-01-01-interpreter-own-math.md)) |
 
 15 and 16 can be prepared beside 11 to 14, since only increment 8 needs them (decision 348).
 
-**The switch may change the last digits of some printed results.** `4117.0_f32 ** 2.0` prints 16949690.0
-on Windows today, and 16949688.0 after it. So its pull request says what happens to every expected
+**The switch changed the last digits of some printed results.** `4117.0_f32 ** 2.0` printed 16949690.0
+on Windows before it, and prints 16949688.0 everywhere since. This was asked of it, and its record says what happened to every expected
 result:
 
 - **No golden changes,** and none of the pinned copies. They are the text of trees, types and IR, and
@@ -95,7 +95,7 @@ result:
 
 **The math functions of row 15 are written** ([record](../implementations/2026-12-24-runtime-math.md)). The five in `f32` give the nearest
 result for every argument, and `**` in `f16` and `bf16` is checked for every pair. In `f64` they are within 0.55 ulp, `tanh` within 0.65 and `**` within 0.68. The
-interpreter doesn't use them yet: that is row 16.
+interpreter and the checker use them too, in a Rust port with the same bits (row 16).
 
 ### Version 0.1.0
 
