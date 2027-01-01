@@ -61,7 +61,9 @@ value and a list of steps, each a field or an item with a key.
   `local.set` copy the set. A write removes its path if the key is the same one. Where ways meet,
   the sets are joined by union, so a part counts as there only if it is there on every way. The sets
   only grow until the end, and the keys that come from outside of a loop are finitely many, so the
-  walk ends.
+  walk ends. A key that differs between two ways gets a new name where they meet. In a loop this name
+  comes back with another value, so it is forgotten in all paths first. The first version didn't do
+  that, and accepted a wrong program.
 - **Keys.** Two keys are the same if they are equal constants, the same value, the same variable with
   no write in between, or the same arithmetic of such. They are different only if both are constants
   and not equal. Everything else may be equal.
@@ -85,18 +87,19 @@ items as at 200, plus 50. A quadratic loop copies four times as many.
 
 The programs ran in the interpreter on GitHub (Linux, release build of the source at db1c45f). The
 branch `lane/F-long` adds only the generators and a workflow: the random programs and the loops come
-from its commit f46e684, the programs for single rules from e4c52e1, and the IR of the compiler's
+from its commit f46e684, the programs for single rules from 94439dc, and the IR of the compiler's
 programs from c584219. The model ran on a laptop.
 
 | Checked | Result |
 |---|---|
 | 1,462 random programs with branches, loops, `match`, `and_then` and `return` between the read and the write (seeds 1 to 6), 300 of an older mix (101, 102) and 600 with marked entries, moving blocks and types that an item brings (201 to 203). Each with parts taken out and without | The interpreter's output each time, no object left |
-| 7 programs written by hand for single rules | The same |
+| 8 programs written by hand for single rules | The same |
 | 46 loops, at 200 and 400 passes | Linear exactly where the interpreter copies nothing: 36 linear, 10 not |
 | The IR reader of the compiler, run in the model on 14 small IR files and on one of 49,620 bytes | The same output, no object left. On the large one 44,801 parts moved out |
 | Both checkers on the steps of the compiler's own programs (1,807 functions) and of the IR tests (195) | Nothing wrong |
 | 29 planted mistakes: 13 in the analysis, 16 in what the ops do with counts, marks, blocks, nodes and two words | The run notices each of them in at least one program. The checker of the 0s notices all 13 of the analysis. It can't see the other 16 |
-| Three mistakes planted in the checker of the 0s | It then misses wrong programs, or refuses right ones |
+| 158 programs under each of the 13 wrong analyses: does the checker refuse whatever faults in a run? | 381 runs fault, and it refuses each of them. It also refuses 173 more, where the run didn't take the wrong way or another holder kept the part |
+| Four mistakes planted in the checker of the 0s | It then misses wrong programs, or refuses right ones |
 
 **Not covered.** No native code ran: increment 3 isn't written. The model has no tensors with more than
 one dimension, no layers, no `grad`, and no runtime errors. It has the test for two words, but not
