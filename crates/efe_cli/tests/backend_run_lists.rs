@@ -591,11 +591,20 @@ fn comparing_and_printing_of_deep_lists() {
     let six = "m0 6 1 n6 5 y0 3000000 m1 6 1 n6 6 y1 3000000 E0 1 q";
     // Each list is in the next one twice, so a walk has to come back to it.
     let twice = "h0 p0 n6 5 h1 p1 g0 p1 g0 h2 p2 g1 p2 g1 h3 p3 g2 p3 g2 a3 q";
-    let out = scripts("comparing_and_printing_of_deep_lists", &[five, six, twice]);
+    // Two types of which each says something that the other doesn't, in 200,000 lists. So all of these are new too.
+    let types = "K2 6 K3 21 R0 8 1 2 2 3 R1 8 1 2 3 2 N0 200000 N1 200000 J0 1 q";
+    let out = scripts(
+        "comparing_and_printing_of_deep_lists",
+        &[five, six, twice, types],
+    );
     let deep = 3_000_001;
     let list = format!("{}5{}", "[".repeat(deep), "]".repeat(deep));
     let inner = "[[[5], [5]], [[5], [5]]]";
-    let want = format!("true\n1 {list}\n0\n\nfalse\n0\n\n2 [{inner}, {inner}]\n0\n\n");
+    let want = format!(
+        "true\n1 {list}\n0\n\nfalse\n0\n\n2 [{inner}, {inner}]\n0\n\n\
+         {}8:1:32:2 2:6:32:0 2:6:32:0  lacks\n0\n\n",
+        "6:0:32:1 ".repeat(200_000)
+    );
     // Such a line is too long to show.
     let at = out.bytes().zip(want.bytes()).position(|(a, b)| a != b);
     assert_eq!((at, out.len()), (None, want.len()));
@@ -667,16 +676,32 @@ impl Type {
         }
     }
 
-    fn shown(&self) -> String {
+    /// The flags of its node, as `Types::fresh` of the interpreter has them: 1 for a float, 2 for something that `==`
+    /// can't compare, 4 for an unknown part, 16 for a number without a type, and 32 for one with a type.
+    fn flags(&self) -> u64 {
         match self {
-            Type::Plain(20) => "4:0:0 ".to_owned(),
-            Type::Plain(21) => "1:0:0 ".to_owned(),
-            Type::Plain(22) => "3:0:0 ".to_owned(),
-            Type::Plain(k) => format!("2:{k}:0 "),
-            Type::List(item) => format!("6:0:1 {}", item.shown()),
+            Type::Plain(20) => 2,
+            Type::Plain(21) => 4,
+            Type::Plain(22) => 0,
+            Type::Plain(17) => 16,
+            Type::Plain(19) => 17,
+            Type::Plain(k) => 32 + u64::from(*k > 10),
+            Type::List(item) => item.flags(),
+            Type::Record(_, _, parts) => parts.iter().fold(0, |all, p| all | p.flags()),
+        }
+    }
+
+    fn shown(&self) -> String {
+        let flags = self.flags();
+        match self {
+            Type::Plain(20) => format!("4:0:{flags}:0 "),
+            Type::Plain(21) => format!("1:0:{flags}:0 "),
+            Type::Plain(22) => format!("3:0:{flags}:0 "),
+            Type::Plain(k) => format!("2:{k}:{flags}:0 "),
+            Type::List(item) => format!("6:0:{flags}:1 {}", item.shown()),
             Type::Record(kind, number, parts) => {
                 let all: String = parts.iter().map(Type::shown).collect();
-                format!("{kind}:{number}:{} {all}", parts.len())
+                format!("{kind}:{number}:{flags}:{} {all}", parts.len())
             }
         }
     }
@@ -872,6 +897,33 @@ fn no_memory_for_lists() {
     );
 }
 
+/// Windows refuses a block in the middle of a walk: for the stack of `print`, for a type that two types make, and for
+/// the type of a list. The message then names no length.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn no_memory_for_walks() {
+    // Two types of which each says something that the other doesn't.
+    let two = "K2 6 K3 21 R0 8 1 2 2 3 R1 8 1 2 3 2 N0 200000 N1 200000 w0 J0 1";
+    // From here on, a type and a list take turns, with 48 bytes each. So one more object of 48 bytes before them decides
+    // which of the two doesn't fit any more.
+    let lists = "m0 6 1 n6 5 w0 y0 200000";
+    let shifted = "K2 6 R1 8 1 1 2 m0 6 1 n6 5 w0 y0 200000";
+    let said = refused(
+        "no_memory_for_walks",
+        &["m0 6 1 n6 5 y0 200000 w0 a0", two, lists, shifted],
+    );
+    let of_a_type = "runtime error: there isn't enough memory for a `list`\n";
+    let of_a_list = "runtime error: there isn't enough memory for a `list` of 1 items\n";
+    assert!(said[0].starts_with(of_a_type), "{}", said[0]);
+    assert!(said[1].starts_with(of_a_type), "{}", said[1]);
+    let (a, b) = (&said[2], &said[3]);
+    assert!(
+        a.starts_with(of_a_type) && b.starts_with(of_a_list)
+            || a.starts_with(of_a_list) && b.starts_with(of_a_type),
+        "{a}{b}"
+    );
+}
+
 /// The longest lists. One item more is refused before its size is computed, so no size can pass 2^64 and turn out small.
 /// The longest one itself is refused by Windows, with the same message.
 #[test]
@@ -910,22 +962,30 @@ fn lists_that_are_too_long() {
 
 /// Each script ends with the message that there is no memory for a list of so many items.
 fn no_memory(test: &str, cases: &[(&str, u64)]) {
-    let arms: String = (0..cases.len())
-        .map(|k| format!("        {k} => {{ print({}); }}\n", literal(cases[k].0)))
+    let scripts: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    for (said, (script, items)) in refused(test, &scripts).iter().zip(cases) {
+        let want =
+            format!("runtime error: there isn't enough memory for a `list` of {items} items\n");
+        assert!(said.starts_with(&want), "{script}: {said}");
+    }
+}
+
+/// What each script writes to stderr. Each ends with the status 3, which is that of memory that ran out.
+fn refused(test: &str, scripts: &[&str]) -> Vec<String> {
+    let arms: String = (0..scripts.len())
+        .map(|k| format!("        {k} => {{ print({}); }}\n", literal(scripts[k])))
         .collect();
     let source =
         format!("{WHICH}fn main() {{\n    match which() {{\n{arms}        _ => {{}}\n    }}\n}}\n");
     let of = |_: &str| program(&source);
     let got = compiled(&[of(WHICH)]).remove(0);
     let cases_of = Cases::of(test, &got, &of);
-    for (k, (script, items)) in cases.iter().enumerate() {
+    let said = |(k, script): (usize, &&str)| {
         let ran = output(&mut cases_of.native(k));
         assert_eq!(ran.status.code(), Some(3), "{script}: {}", show(&ran));
-        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-        let want =
-            format!("runtime error: there isn't enough memory for a `list` of {items} items\n");
-        assert!(said.starts_with(&want), "{script}: {said}");
-    }
+        String::from_utf8_lossy(&ran.stderr).into_owned()
+    };
+    scripts.iter().enumerate().map(said).collect()
 }
 
 /// 3,000,000 lists in each other, and a list of 1,000,000 texts. All of them are freed by one `drop`, and nothing is left.
@@ -953,22 +1013,50 @@ fn freeing_of_many() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn time_of_pushes() {
-    let scripts = [
-        "h0 q",
-        "h0 r0 100000 q",
-        "h0 r0 200000 q",
-        "h0 r0 1000000 q",
-        "h0 u0 100000 q",
-        "h0 u0 200000 q",
-        "h0 u0 1000000 q",
-        "m0 6 1 n6 5 y0 100000 q",
-        "m0 6 1 n6 5 y0 200000 q",
-        "m0 6 1 n6 5 y0 1000000 q",
-    ];
-    let got = compiled(&scripts.map(|s| scripted(&[s])));
+    times(
+        "time_of_pushes",
+        &[
+            "h0 q",
+            "h0 r0 100000 q",
+            "h0 r0 200000 q",
+            "h0 r0 1000000 q",
+            "h0 u0 100000 q",
+            "h0 u0 200000 q",
+            "h0 u0 1000000 q",
+            "m0 6 1 n6 5 y0 100000 q",
+            "m0 6 1 n6 5 y0 200000 q",
+            "m0 6 1 n6 5 y0 1000000 q",
+        ],
+    );
+}
+
+/// The same for `print` and `==` of lists that are long, and of lists in each other. Making them is part of the time.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn time_of_walks() {
+    times(
+        "time_of_walks",
+        &[
+            "h0 r0 100000 a0 q",
+            "h0 r0 200000 a0 q",
+            "m0 6 1 n6 5 y0 100000 a0 q",
+            "m0 6 1 n6 5 y0 200000 a0 q",
+            "h0 r0 100000 h1 r1 100000 E0 1 q",
+            "h0 r0 200000 h1 r1 200000 E0 1 q",
+            "h0 u0 100000 h1 u1 100000 E0 1 q",
+            "h0 u0 200000 h1 u1 200000 E0 1 q",
+            "m0 6 1 n6 5 y0 100000 m1 6 1 n6 5 y1 100000 E0 1 q",
+            "m0 6 1 n6 5 y0 200000 m1 6 1 n6 5 y1 200000 E0 1 q",
+        ],
+    );
+}
+
+fn times(test: &str, scripts: &[&str]) {
+    let programs: Vec<Program> = scripts.iter().map(|s| scripted(&[s])).collect();
+    let got = compiled(&programs);
     for (k, (script, got)) in scripts.iter().zip(&got).enumerate() {
         well_formed(got);
-        let exe = build(&folder(&format!("time_of_pushes{k}")), got, &str::to_owned);
+        let exe = build(&folder(&format!("{test}{k}")), got, &str::to_owned);
         let best = (0..5).map(|_| time(&exe)).min().expect("five");
         println!("{script}: {best} microseconds");
     }
@@ -978,11 +1066,13 @@ fn time(exe: &Path) -> u128 {
     let begin = Instant::now();
     let ran = output(&mut Command::new(exe));
     let took = begin.elapsed().as_micros();
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stdout),
-        "0\n\n",
+    assert!(
+        ran.status.success() && ran.stderr.is_empty(),
         "{}",
         show(&ran)
     );
+    // No object is left. What `print` and `==` say comes before it.
+    let end = &ran.stdout[ran.stdout.len().saturating_sub(4)..];
+    assert!(end == b"0\n\n" || end == b"\n0\n\n", "{end:?}");
     took
 }
