@@ -1,0 +1,78 @@
+// One number in digits of 10^9, the highest first, for reading and writing floats in decimal. There is room
+// for 144 digits, in the runtime's variables from +64 on. The user says behind which one the point stands.
+
+import raw;
+
+pub fn digit_of(i: u64) -> u64 {
+    raw.load32(raw.state() + 64 + i * 4)
+}
+
+pub fn set_digit(i: u64, v: u64) {
+    raw.store32(raw.state() + 64 + i * 4, v);
+}
+
+/// Makes the first `n` digits 0.
+pub fn clear(n: u64) {
+    let mut i: u64 = 0;
+    while i < n {
+        set_digit(i, 0);
+        i = i + 1;
+    }
+}
+
+/// Whether the digits from `from` up to `to` are all 0.
+pub fn zero(from: u64, to: u64) -> bool {
+    let mut i = from;
+    while i < to {
+        if digit_of(i) != 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+/// The three digits in front of `end` as one number. The first of them is at most 17.
+pub fn front(end: u64) -> u64 {
+    (digit_of(end - 3) * 1000000000 + digit_of(end - 2)) * 1000000000 + digit_of(end - 1)
+}
+
+/// Multiplies the first `n` digits by `by`, which is at most 2^29. The result has to fit, and so nothing is
+/// carried out of the first one.
+pub fn multiply(by: u64, n: u64) {
+    let mut carry: u64 = 0;
+    let mut i = n;
+    while i > 0 {
+        i = i - 1;
+        let v = digit_of(i) * by + carry;
+        set_digit(i, v % 1000000000);
+        carry = v / 1000000000;
+    }
+}
+
+/// Divides the first `n` digits by `by`, which is at most 2^29. The result says whether something was left.
+pub fn divide(by: u64, n: u64) -> bool {
+    let mut left: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        let v = left * 1000000000 + digit_of(i);
+        set_digit(i, v / by);
+        left = v % by;
+        i = i + 1;
+    }
+    left > 0
+}
+
+/// Adds `v` to the digit `i`, which then may have to carry. The first digit never does.
+pub fn add(i: u64, v: u64) {
+    let mut at = i;
+    let mut carry = v;
+    while carry > 0 {
+        let sum = digit_of(at) + carry;
+        set_digit(at, sum % 1000000000);
+        carry = sum / 1000000000;
+        if carry > 0 {
+            at = at - 1;
+        }
+    }
+}

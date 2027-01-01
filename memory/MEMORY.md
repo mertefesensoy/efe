@@ -2638,7 +2638,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      sentence. Addresses may use `r8` to `r11`, as `backend.md` says.
 - **TODO:** print ordinary floats faster in native programs, after increment 6 (decision 379). `runtime/shortest.efe` computes each one with long whole numbers. The
   outside review measured 200,000 lines in a loader of its own on Linux: `f64` 2.4 s against 0.4 to 0.5 in `efe run`, `f32` 1.1 against 0.4, and `f64` near 1e-300 21 against
-  1.1. Today's version is exact, so a faster one is compared with it.
+  1.1. On GitHub's Windows runner: `f64` 4.15 s against 1.01, `f32` 1.86 against 0.95, near 1e-300 26.35 against 1.81. Today's version is exact, so a faster one is compared with it.
 - **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
   IR written by hand can have one: `ir_check.efe` and the backend accept it (run). A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
   owner left it for later on 2026-12-29.

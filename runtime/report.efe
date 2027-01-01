@@ -31,6 +31,11 @@ pub fn begin() {
 /// Writes what follows the message, and ends the program with status 3. `hint` is a text,
 /// or 0 for none.
 pub fn finish(hint: u64) {
+    finish_between(hint, 0, 0);
+}
+
+/// The same with two numbers behind the hint, as in `3 or 5`. Two that are equal aren't shown.
+pub fn finish_between(hint: u64, a: u64, b: u64) {
     output.byte(10);
     let frame = shown(raw.frame());
     // Without a place, nothing of the program runs: the runtime failed as it starts or ends.
@@ -42,6 +47,11 @@ pub fn finish(hint: u64) {
             output.repeat(32, gutter);
             output.text(raw.text(" = help: "));
             output.text(hint);
+            if a != b {
+                output.number(a);
+                output.text(raw.text(" or "));
+                output.number(b);
+            }
             output.byte(10);
         }
         callers(outer(frame), gutter);

@@ -1,0 +1,129 @@
+// What `parse` needs to know of numbers in decimal: how their text goes, and how a binary number is rounded
+// to a float.
+//
+// Plain numbers only, and nothing of `raw`. So the interpreter runs this file too.
+
+/// Where the text of a number is after the byte `b`, if it was at `state` before. The numbers mean
+///
+///     0  the start          5  the `e`                   8  `i`
+///     1  the sign           6  the sign behind it        9  `in`
+///     2  a digit            7  a digit of the exponent  10  `inf`
+///     3  the point                                      11  `N`
+///     4  a digit behind it                              12  `Na`
+///                          14  nothing of a number      13  `NaN`
+pub fn next(state: u64, b: u64) -> u64 {
+    if b >= 48 && b <= 57 {
+        if state <= 2 { return 2; }
+        if state <= 4 { return 4; }
+        return if state <= 7 { 7 } else { 14 };
+    }
+    if b == 43 || b == 45 {
+        if state == 0 { return 1; }
+        return if state == 5 { 6 } else { 14 };
+    }
+    if b == 46 { return if state == 2 { 3 } else { 14 }; }
+    if b == 101 || b == 69 { return if state == 2 || state == 4 { 5 } else { 14 }; }
+    if b == 105 { return if state <= 1 { 8 } else { 14 }; }
+    if b == 110 { return if state == 8 { 9 } else { 14 }; }
+    if b == 102 { return if state == 9 { 10 } else { 14 }; }
+    // Only `NaN` has no sign.
+    if b == 78 { return if state == 0 { 11 } else if state == 12 { 13 } else { 14 }; }
+    if b == 97 && state == 11 { 12 } else { 14 }
+}
+
+/// Whether the text may end there.
+pub fn complete(state: u64) -> bool {
+    state == 2 || state == 4 || state == 7 || state == 10 || state == 13
+}
+
+/// The number of the highest bit of `v` that is set. `v` isn't 0.
+pub fn highest_bit(v: u64) -> u64 {
+    let mut n: u64 = 0;
+    let mut left = v / 2;
+    while left > 0 {
+        n = n + 1;
+        left = left / 2;
+    }
+    n
+}
+
+/// base^n, which has to be below 2^64.
+pub fn power(base: u64, n: u64) -> u64 {
+    let mut out: u64 = 1;
+    let mut left = n;
+    while left > 0 {
+        out = out * base;
+        left = left - 1;
+    }
+    out
+}
+
+/// The bits of the float nearest to v * 2^up / 2^down, and of the even one of two that are equally near.
+/// `more` says that the number is a little above that, by less than 1 in the last place of `v`.
+///
+/// The type has `fraction` bits behind the highest one, and counts its exponents from `bias` on. The result
+/// has no sign. A number past the largest float gives more than the bits of that one. `v` is from 2^55 to
+/// 2^63, `up` at most 1100 and `down` at most 1200.
+pub fn nearest(v: u64, more: bool, up: u64, down: u64, fraction: u64, bias: u64) -> u64 {
+    let top = highest_bit(v);
+    // The exponent as the type counts it, plus 2000, so it is never below 0. The smallest is 1.
+    let exponent = top + up + bias + 2000 - down;
+    let below = if exponent < 2001 { 2001 - exponent } else { 0 };
+    // So many bits go. With 64 or more, the number is less than half of the smallest float.
+    let drop = top - fraction + below;
+    if drop > 63 {
+        return 0;
+    }
+    let unit = power(2, drop);
+    let kept = v / unit;
+    let rest = v % unit;
+    let half = unit / 2;
+    let mut out = (exponent + below - 2001) * power(2, fraction) + kept;
+    // `kept` has the highest bit, which adds 1 to the exponent. A carry does so too, and is right.
+    if rest > half || rest == half && (more || kept % 2 == 1) {
+        out = out + 1;
+    }
+    out
+}
+
+// ----- The float types, by their codes -----
+
+/// How many bits a float has behind its highest one.
+pub fn fraction(code: u64) -> u64 {
+    if code == 11 { return 10; }
+    if code == 12 { return 7; }
+    if code == 13 { return 23; }
+    if code == 14 { return 52; }
+    if code == 15 { 3 } else { 2 }
+}
+
+pub fn bias(code: u64) -> u64 {
+    if code == 12 || code == 13 { return 127; }
+    if code == 14 { return 1023; }
+    if code == 15 { 7 } else { 15 }
+}
+
+/// The bits of the largest finite number. One more is the infinity, if the type has one.
+pub fn largest(code: u64) -> u64 {
+    if code == 11 { return 0x7BFF; }
+    if code == 12 { return 0x7F7F; }
+    if code == 13 { return 0x7F7FFFFF; }
+    if code == 14 { return 0x7FEFFFFFFFFFFFFF; }
+    if code == 15 { 0x7E } else { 0x7B }
+}
+
+/// The bits of the NaN that every function gives.
+pub fn nan(code: u64) -> u64 {
+    if code == 11 { return 0x7E00; }
+    if code == 12 { return 0x7FC0; }
+    if code == 13 { return 0x7FC00000; }
+    if code == 14 { return 0x7FF8000000000000; }
+    if code == 15 { 0x7F } else { 0x7E }
+}
+
+/// The bit of the sign.
+pub fn sign(code: u64) -> u64 {
+    if code == 11 || code == 12 { return 0x8000; }
+    if code == 13 { return 0x80000000; }
+    if code == 14 { 0x8000000000000000 } else { 0x80 }
+}
