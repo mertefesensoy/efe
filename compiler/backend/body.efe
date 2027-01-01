@@ -29,25 +29,27 @@ import backend.numbers;
 import backend.printing;
 import backend.scalar;
 import backend.state;
+import backend.texts;
 import backend.weak;
 import ir.module as m;
 
 /// Adds the function `f` of `module`. Everything in it is covered: `facts.uncovered` has
 /// looked at it. Its frame has at least `least` bytes.
 pub fn function(out0: state.Out, module: m.Module, role: names.Role, f: m.Func, least: i64) -> state.Out {
-    let first = state.Todo.Region(id: m.RegionId(n: 0), next: 0, end: state.End(home: state.Where.Nothing, label: ""));
-    let plan = match role {
-        names.Role.Program => hold.plan(module, f.body, len(f.params)),
-        names.Role.Runtime => hold.nobody(),
-    };
-    if plan.unset >= 0 {
+    let mut s = state.fresh(out0, module, role, f.label);
+    let counts = role == names.Role.Program;
+    if counts {
+        s.plan = hold.plan(module, f.body, len(f.params));
+    }
+    if s.plan.unset >= 0 {
         // The checker refuses such a program, but the reader of the IR lets it through. What is in the home then
         // would be taken for the address of an object.
         let mut out = out0;
         out.problem = "the native backend can't compile a variable that may be read before it is set";
         return out;
     }
-    let mut s = state.State(out: out0, module: module, role: role, label: f.label, code: "", cold: "", values: [], slots: [], todo: [first], plan: plan, depths: graph.depths(f.body), depth: 0, homes: 0, most: 0);
+    s.depths = graph.depths(f.body);
+    s.todo = [state.Todo.Region(id: m.RegionId(n: 0), next: 0, end: state.End(home: state.Where.Nothing, label: ""))];
     for i in 0..len(f.body.values) {
         // The first values are the parameters.
         s.values = push(s.values, if i < len(f.params) { state.Where.Home(at: f"rbp + {16 + 8 * i}") } else { state.Where.Nothing });
@@ -66,12 +68,23 @@ pub fn function(out0: state.Out, module: m.Module, role: names.Role, f: m.Func, 
         s.todo = pop(s.todo);
         match next {
             state.Todo.Lines(text) => { s.code = s.code + text; }
+            state.Todo.Drops(roots) => { s = count.released(s, roots); }
             state.Todo.Region(id, next: n, end) => {
                 let ops = f.body.regions[id.n].ops;
                 if n < len(ops) {
+                    let at = ops[n].n;
+                    let o = f.body.ops[at];
                     s.depth = s.depths[id.n];
                     s.todo = push(s.todo, state.Todo.Region(id: id, next: n + 1, end: end));
-                    s = op(s, module, f.body, f.body.ops[ops[n].n], end);
+                    if counts && n == 0 {
+                        s = count.released(s, s.plan.enter[id.n]);
+                    }
+                    s.code = s.code + f"  # {o.loc.line}:{o.loc.col} {facts.op_name(o.kind)}\n";
+                    if counts {
+                        s.todo = push(s.todo, state.Todo.Drops(roots: s.plan.after[at]));
+                        s = count.copied(s, f.body, at, o);
+                    }
+                    s = op(s, module, f.body, at, end);
                 }
             }
         }
@@ -132,11 +145,15 @@ pub fn add(out0: state.Out, name: str, frame: i64, code: str) -> state.Out {
     out
 }
 
-/// Adds the code of one op. Its first line is a comment with the op and its place in the
-/// source. `end` says what a `yield` does here.
-fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> state.State {
+/// Adds the code of the op number `at`. Before it stands a comment with the op and its place in the source, and then a
+/// count for each operand that needs one. `end` says what a `yield` does here.
+///
+/// **What is dropped after the op comes behind all of its regions.** An op that leaves its region drops nothing: what it
+/// gives on moves or gets a count, and what only other ways read was dropped before. (The `yield` of an `and_then` would,
+/// but that isn't covered.)
+fn op(s0: state.State, module: m.Module, b: m.Body, at: i64, end: state.End) -> state.State {
     let mut s = s0;
-    s.code = s.code + f"  # {o.loc.line}:{o.loc.col} {facts.op_name(o.kind)}\n";
+    let o = b.ops[at];
     match o.kind {
         m.Kind.Const(value) => numbers.constant(s, o, value),
         m.Kind.GlobalGet(global) => {
@@ -149,9 +166,15 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
             if o.ty.n != m.UNIT {
                 s.code = s.code + state.load("rax", state.Where.Home(at: "rip + " + place));
             }
+            if is_text(module, o.ty) {
+                s = count.keep(s);
+            }
             numbers.met(s, o, number.elem(module, module.globals[global.n].ty))
         }
         m.Kind.Binary(op: what, a, b: c) => {
+            if is_text(module, b.values[a.n]) {
+                return texts.binary(s, o, what, a, c);
+            }
             if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {
                 let left = state.side(s.values[a.n]);
                 let right = state.count_side(s, b, c);
@@ -194,7 +217,11 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
         }
         m.Kind.Convert(a) => numbers.converted(s, b, o, a),
         m.Kind.Adapt(a) => numbers.converted(s, b, o, a),
+        m.Kind.Index(base, at: bounds) => texts.index(s, b, o, base, bounds[0]),
         m.Kind.Builtin(name, args, ..) => {
+            if name == m.Builtin.Len {
+                return texts.length(s, o, args[0]);
+            }
             let of = number.elem(module, b.values[args[0].n]);
             let rounds = floats.rounding(name);
             if rounds != "" {
@@ -275,14 +302,20 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
             let after = f".L{first + len(arms)}";
             s.out.label = first + len(arms) + 1;
             s = state.home(s, o);
-            s.code = s.code + if of == m.Elem.WeakInt {
+            s.code = s.code + if is_text(module, b.values[value.n]) {
+                // Each pattern takes the text from its home.
+                ""
+            } else if of == m.Elem.WeakInt {
                 weak.widened("rax", "rdx", state.side(s.values[value.n]))
             } else {
                 state.load("rax", s.values[value.n])
             };
             for i in 0..len(arms) {
                 for p in arms[i].patterns {
-                    s = flow.pattern(s, p, of, f".L{first + i}");
+                    s = match p {
+                        m.Pattern.Str(text) => texts.pattern(s, o, value, text, f".L{first + i}"),
+                        _ => flow.pattern(s, p, of, f".L{first + i}"),
+                    };
                 }
             }
             // The arms cover every value, which the reader has checked.
@@ -301,7 +334,12 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
         m.Kind.Range(start, end) => state.stands(s, o, state.Where.Range(start: start, end: end)),
         m.Kind.For(item, items, body: inner) => {
             match s.values[items.n] {
-                state.Where.Range(start, end) => flow.loop(s, module, b, o, flow.Loop(item: item, body: inner, start: start), end),
+                state.Where.Range(start, end) => {
+                    if s.role == names.Role.Program {
+                        s.todo = push(s.todo, state.Todo.Drops(roots: s.plan.leave[at]));
+                    }
+                    flow.loop(s, module, b, o, flow.Loop(item: item, body: inner, start: start), end)
+                }
                 _ => state.missing(s, o),
             }
         }
@@ -312,6 +350,9 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
             let after = f".L{s.out.label + 1}";
             s.out.label = s.out.label + 2;
             s.code = s.code + again + ":\n";
+            if s.role == names.Role.Program {
+                s.todo = push(s.todo, state.Todo.Drops(roots: s.plan.leave[at]));
+            }
             s.todo = push(s.todo, state.Todo.Lines(text: after + ":\n"));
             s.todo = push(s.todo, state.Todo.Region(id: inner, next: 0, end: state.End(home: state.Where.Nothing, label: again)));
             s.todo = push(s.todo, state.Todo.Region(id: cond, next: 0, end: state.End(home: state.Where.Nothing, label: after)));
@@ -324,7 +365,7 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
         }
         m.Kind.LocalGet(slot) => {
             s.code = s.code + state.load("rax", s.slots[slot.n]);
-            state.store(s, o)
+            state.store(count.read(s, at), o)
         }
         m.Kind.LocalSet(slot, value) => {
             match s.slots[slot.n] {
@@ -366,4 +407,8 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
         }
         _ => state.missing(s, o),
     }
+}
+
+fn is_text(module: m.Module, t: m.TypeId) -> bool {
+    module.types[t.n] == m.Type.Str
 }

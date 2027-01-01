@@ -3,6 +3,7 @@
 import backend.addresses;
 import backend.body;
 import backend.calls;
+import backend.count;
 import backend.cut;
 import backend.data as data;
 import backend.facts;
@@ -30,10 +31,12 @@ pub struct Options {
     /// The least `N` of functions of the program, by name. So a test gets a large frame without
     /// thousands of values.
     frames: map[str, i64];
+    /// Counts get another encoding, which shows a change made anywhere but in `count.efe`.
+    other_counts: bool;
 }
 
 pub fn no_options() -> Options {
-    Options(frames: [:])
+    Options(frames: [:], other_counts: false)
 }
 
 /// The assembly text of a program, and the most bytes of stack that it can need. The number is
@@ -81,7 +84,9 @@ pub fn compile(i: Input) -> Result[Output, str] {
         return Result.Err(e: shown(i.files, names.Role.Runtime, unsafe[0]));
     }
 
-    let mut out = start(state.start(i.files), app);
+    let mut first = state.start(i.files);
+    first.other_counts = i.options.other_counts;
+    let mut out = start(first, app);
     out.counted = graph.counts_calls(calls_of);
     out.blocks = graph.counts_blocks(calls_of);
     out = functions(out, app, names.Role.Program, wanted, i.options);
@@ -117,7 +122,8 @@ pub fn compile(i: Input) -> Result[Output, str] {
         Option.None => {}
     }
     let text = ".intel_syntax noprefix\n.text\n" + out.text + unwinding(out.functions)
-        + "\n.section .rdata,\"dr\"\n" + data.tables(out.data) + globals.places(app) + "\n" + parts.rest;
+        + "\n.section .rdata,\"dr\"\n" + data.tables(out.data, count.number(out, -1)) + globals.places(app) + "\n" + parts.rest
+        + (if out.other_counts { "\n.bss\n.p2align 3\nrt.raw.alive:\n  .zero 8\n" } else { "" });
     Result.Ok(v: Output(text: text, stack: stack_need(calls_of, frames, rest)))
 }
 
@@ -126,11 +132,17 @@ fn start(out0: state.Out, program: m.Module) -> state.Out {
     let mut out = out0;
     out.calls["rt.start.begin"] = true;
     out.calls["rt.start.finish"] = true;
+    let mut end = "";
+    if out.other_counts {
+        let s = count.last(state.fresh(out, program, names.Role.Program, ""), globals.texts(program));
+        out = s.out;
+        end = s.code;
+    }
     body.add(
         out, "_start", 16,
         "  push rbp\n  mov rbp, rsp\n  sub rsp, 16\n  mov dword ptr [rbp - 4], 0\n"
             + "  mov qword ptr [rip + rt.raw.top], rbp\n  mov dword ptr [rip + rt.raw.calls], -1\n"
-            + "  call rt.start.begin\n" + globals.computed(program) + "  call fn.main\n  mov qword ptr [rsp], 0\n  call rt.start.finish\n  int3\n",
+            + "  call rt.start.begin\n" + globals.computed(program) + "  call fn.main\n" + end + "  mov qword ptr [rsp], 0\n  call rt.start.finish\n  int3\n",
     )
 }
 

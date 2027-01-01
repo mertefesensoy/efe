@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod float_text;
 pub mod floats;
 pub mod flow;
+pub mod held;
 #[cfg(windows)]
 pub mod lines;
 #[cfg(windows)]
@@ -188,7 +189,8 @@ pub struct Program {
     pub ir: String,
     /// The label and the text of each source file, the entry's first, with the label "".
     pub files: Vec<(String, String)>,
-    /// The least `N` of some functions, as in `f:4096 main:64`.
+    /// The least `N` of some functions, as in `f:4096 main:64`, and `#counts:1` for the other encoding
+    /// of counts.
     pub frames: String,
 }
 
@@ -196,6 +198,13 @@ impl Program {
     /// The same program with larger frames.
     pub fn with_frames(mut self, frames: &str) -> Self {
         self.frames = frames.to_owned();
+        self
+    }
+
+    /// The same program with the other encoding of counts (`compiler/backend/count.efe`). A change of a count
+    /// that `count.efe` didn't print ends it with the status 97, and an object that is left with 98.
+    pub fn with_other_counts(mut self) -> Self {
+        self.frames += " #counts:1";
         self
     }
 }
@@ -396,7 +405,10 @@ pub fn well_formed(text: &str) {
         let at = code.iter().position(|st| *st == label).expect("its label");
         assert_eq!(code[at + 1..at + 3], ["push rbp", "mov rbp, rsp"], "{name}");
     }
-    assert_eq!(scan::program(text), Vec::<String>::new());
+    // The checks of the other encoding look at counts and call Windows, so that text isn't for the scan.
+    if !text.contains("\nrt.raw.alive:\n") {
+        assert_eq!(scan::program(text), Vec::<String>::new());
+    }
 }
 
 /// The words of a line, with one space between two.
