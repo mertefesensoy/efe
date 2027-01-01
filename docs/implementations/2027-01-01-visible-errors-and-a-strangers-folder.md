@@ -114,6 +114,9 @@ cargo test --release -p efe_cli --test backend_run a_division_becomes_no_float  
   call is gone. For the other, the path of a program without `main` that `efe build` refuses, a test was missing. With that test it
   is noticed, and so is a new fault about an output whose name isn't valid UTF-8 ([run 53174675195](https://github.com/mertefesensoy/efe/actions/runs/53174675195)). After the change for the first file,
   three faults about pipes and links were planted again or new, and all were noticed ([run 53175173514](https://github.com/mertefesensoy/efe/actions/runs/53175173514)).
+- Eleven faults in the code for quoted pieces, the limit of an import and `ir_check.efe` were all noticed ([run 53189040813](https://github.com/mertefesensoy/efe/actions/runs/53189040813)).
+  None of them is about a file that the system can't answer for: on the three systems, reading such a file fails too, so no test can tell the two apart.
+- All tests passed once on Windows and macOS, each in debug and in release ([run 53189035713](https://github.com/mertefesensoy/efe/actions/runs/53189035713)).
 - The tests with a pipe or `/dev/zero` have 10 seconds, and 4 GiB of address space on Linux.
 
 **Not covered:**
