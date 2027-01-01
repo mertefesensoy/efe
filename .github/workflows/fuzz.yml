@@ -59,6 +59,7 @@ jobs:
           path: fuzz/corpus
           key: fuzz-parser-${{ github.run_id }}
           restore-keys: fuzz-parser-
+      # What an earlier run found is in fuzz/found and is tried first too.
       # Longer files would be cut off, maybe in the middle of a letter.
       - name: Add the .efe files of the repository
         run: |
@@ -72,7 +73,7 @@ jobs:
       - name: Fuzz
         run: |
           export CARGO_NET_OFFLINE=true
-          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds -- \
+          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
             -max_total_time=3600 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
       # The run is red already. This may fail, and the input as it was found stays.
       - name: Make the finding small

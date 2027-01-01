@@ -34,6 +34,7 @@ means the interpreter, `load_idx`, the runtime, the backend and finished program
    **Make the finding small** shows both too, with `\n` and other special characters as `od -c` writes them. Making it small can fail. Then only the first one is there.
 3. Write a normal test with the smaller text: to `crates/efe_parser/tests/recovery.rs`, or to the file about that part of the language. Call `common::parsed(src)`, which checks every rule, and say which errors
    the text has to give. For a fault of the lexer, use `common::checked(src)` in `crates/efe_lexer/tests/`. See that the test fails.
+   Put the smaller text into `fuzz/found/` as well, with a name that says what it is. Each night starts with the texts there, and a normal test of the parser reads all of them.
 4. Fix the fault, and see that the test passes. Test and fix go into one pull request.
 5. Start the workflow by hand on `main` when it is merged.
 
@@ -49,10 +50,10 @@ It needs Linux or macOS, a C++ compiler, and the nightly that `fuzz.yml` names:
 rustup toolchain install nightly-2026-12-15 --profile minimal
 cargo +nightly-2026-12-15 install cargo-fuzz --version =0.13.2 --locked
 mkdir -p fuzz/corpus/parser
-cargo +nightly-2026-12-15 fuzz run --sanitizer none parser fuzz/corpus/parser examples -- -max_total_time=60 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict
+cargo +nightly-2026-12-15 fuzz run --sanitizer none parser fuzz/corpus/parser examples fuzz/found -- -max_total_time=60 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict
 ```
 
-Put the name of a file in place of the two folders, and it tries only this text. `--sanitizer none` is there because the parser has no `unsafe` code, and because a sanitizer needs more of the stack
+Put the name of a file in place of the three folders, and it tries only this text. `--sanitizer none` is there because the parser has no `unsafe` code, and because a sanitizer needs more of the stack
 than Efe has.
 
 ## Raise a version
