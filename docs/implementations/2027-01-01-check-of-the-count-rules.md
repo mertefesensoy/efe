@@ -1,7 +1,7 @@
 # A check of the count rules, and parts taken out before a branch
 
 - **Date:** 2027-01-01
-- **Status:** implemented (a model and this record; no code of the compiler changed)
+- **Status:** implemented (a model, the design and this record; no code of the compiler changed)
 - **Scope:** section 6 of [the backend's design](../self-hosting/backend.md), and the Python model behind it
 
 ## 1. Problem / Motivation
@@ -16,10 +16,10 @@ such as `s.xs = push(s.xs, if c { 1 } else { 2 })`.
 
 | File | Change |
 |------|--------|
+| `docs/self-hosting/backend.md` | Sections 5, 6, 9 and 12 have the missing rules, and how a part is taken out before a branch. Section 13 has what was run |
 | `docs/implementations/2027-01-01-check-of-the-count-rules.md` | This record |
 
-The model isn't in the repository, like its earlier versions. The new text for sections 5, 6, 9 and
-13 went to the editor of the design as a proposal.
+The model isn't in the repository, like its earlier versions.
 
 ## 3. Implementation Approach
 
