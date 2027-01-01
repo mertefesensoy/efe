@@ -18,6 +18,7 @@ pub mod nested;
 pub mod planted;
 pub mod random;
 pub mod scan;
+pub mod steps;
 pub mod texts;
 pub mod weak;
 pub mod whole;

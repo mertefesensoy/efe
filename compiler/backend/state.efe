@@ -10,6 +10,7 @@ import backend.convert as conversion;
 import backend.data as data;
 import backend.facts;
 import backend.graph;
+import backend.hold;
 import backend.names;
 import backend.number;
 import backend.weak;
@@ -80,6 +81,8 @@ pub struct State {
     values: list[Where];
     slots: list[Where];
     todo: list[Todo];
+    /// Who holds what at each op. The runtime counts by itself, so there this is empty.
+    plan: hold.Plan;
     /// How many blocks of the function are open in each region, and in the one at hand.
     depths: list[i64];
     depth: i64;

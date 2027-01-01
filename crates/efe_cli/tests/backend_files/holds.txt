@@ -1,0 +1,204 @@
+efe-ir 1
+
+enum @Shape { Named(name: str, n: i64), Empty }
+
+fn @two(%a: str, %b: str) -> str {
+  %0 = add %a, %b : str
+    # mb, drops v1 after
+  return %0
+    # m
+}
+
+fn @unread(%a: str, %n: i64) -> i64 {
+    # drops v0
+  return %n
+}
+
+fn @twice(%a: str) -> str {
+  %0 = call @two(%a, %a) : str
+    # cm
+  return %0
+    # m
+}
+
+fn @doubled(%a: str) -> str {
+  %0 = add %a, %a : str
+    # cb, drops v0 after
+  return %0
+    # m
+}
+
+fn @no_result(%a: str, %b: str) {
+  %0 = call @two(%a, %b) : str
+    # mm, drops v2 after
+  return
+}
+
+fn @read_ahead(%a: str) -> str {
+  %0 = const "" : str
+  %1 = call @two(%a, %0) : str
+    # c-
+  %2 = call @two(%1, %a) : str
+    # mm
+  return %2
+    # m
+}
+
+fn @one_side(%a: str, %b: str, %c: bool) -> str {
+  %0 = if %c : str {
+    # into region 0 drops v1
+    # into region 1 drops v0
+    yield %a
+    # m
+  } else {
+    %1 = call @two(%b, %b) : str
+    # cm
+    yield %1
+    # m
+  }
+  return %0
+    # m
+}
+
+fn @overwritten(%a: str, %b: str) -> str {
+  local $s: str
+  local.set $s, %a
+    # m, drops s0 after
+  local.set $s, %b
+    # m
+  %0 = local.get $s : str
+    # m
+  %1 = const "" : str
+  %2 = call @two(%0, %1) : str
+    # m-
+  %3 = const "" : str
+  %4 = call @two(%2, %3) : str
+    # c-
+  local.set $s, %4
+    # m, drops s0 after
+  return %2
+    # m
+}
+
+fn @name_of(%s: @Shape) -> str {
+  %0 = match %s : str {
+    # b
+    # into region 0 drops v0
+    # into region 1 drops v0
+    @Shape::Named(name: %1 : str) => {
+      yield %1
+    # m
+    }
+    @Shape::Empty => {
+      %2 = const "" : str
+      yield %2
+    }
+  }
+  return %0
+    # m
+}
+
+fn @long(%xs: list[str], %most: i64) -> str {
+  for %0 : str in %xs {
+    # b, drops v0 leaving
+    %1 = len %0 : i64
+    # b
+    %2 = gt %1, %most : bool
+    if %2 {
+    # into region 0 drops v0
+    # into region 1 drops v2
+      return %0
+    # m
+    } else {
+      yield
+    }
+    yield
+  }
+  %3 = const "" : str
+  return %3
+}
+
+fn @joined(%xs: list[str]) -> str {
+  local $out: str
+  %0 = const "" : str
+  local.set $out, %0
+  for %1 : str in %xs {
+    # b, drops v0 leaving
+    %2 = local.get $out : str
+    # m
+    %3 = add %2, %1 : str
+    # mb, drops v2 after
+    local.set $out, %3
+    # m
+    yield
+  }
+  %4 = local.get $out : str
+    # m
+  return %4
+    # m
+}
+
+fn @grown(%a: str, %b: str, %c: str) -> str {
+  local $s: str
+  local.set $s, %a
+    # m
+  while {
+    # -, drops v1 v2 leaving
+    %0 = local.get $s : str
+    # c
+    %1 = len %0 : {integer}
+    # b, drops v3 after
+    %2 = len %c : {integer}
+    # b
+    %3 = lt %1, %2 : bool
+    condition %3
+  } do {
+    %4 = local.get $s : str
+    # m
+    %5 = add %4, %b : str
+    # mb
+    local.set $s, %5
+    # m
+    yield
+  }
+  %6 = local.get $s : str
+    # m
+  return %6
+    # m
+}
+
+fn @ranges() {
+  local $r: range
+  %0 = const 0 : {integer}
+  %1 = const 3 : {integer}
+  %2 = range %0..%1 : range
+  local.set $r, %2
+    # m
+  %3 = local.get $r : range
+    # m
+  for %4 : i64 in %3 {
+    # b, drops v3 before
+    %5 = const 5 : {integer}
+    %6 = const 9 : {integer}
+    %7 = range %5..%6 : range
+    local.set $r, %7
+    # m, drops s0 after
+    print %4
+    yield
+  }
+  return
+}
+
+fn @both(%a: unknown, %b: unknown) -> unknown {
+  %0 = and_then %a : unknown {
+    # b, drops v0 after, drops v1 leaving
+    yield %b
+    # m
+  }
+  return %0
+    # m
+}
+
+fn @main() {
+  return
+}
