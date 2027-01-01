@@ -61,6 +61,7 @@ const COMPILER: &[Change] = &[
     // A `str` has the only type node so far.
     Replaced(row: Row(name: \"raw.node\", args: [\"str\"], result: \"u64\"), by: Raw.Code(lines: \"  lea rax, [rip + type.str]\\n\")),
     counting(\"fresh\", [\"u64\", \"u64\", \"u64\"], \"()\"),
+    counting(\"keep\", [\"u64\"], \"()\"),
     counting(\"drop\", [\"u64\"], \"()\"),
     counting(\"sole\", [\"u64\"], \"bool\"),
 ",
@@ -126,9 +127,13 @@ pub fn printed(s0: state.State, what: str, args: list[m.ValueId]) -> state.State
         s.code = s.code + \"  cmp dword ptr [rax], 1   # count\\n  sete al\\n  movzx eax, al\\n\";
         return s;
     }
-    // `drop`: one holder less. At 0 the object is freed.
     let after = f\".L{s.out.label}\";
     s.out.label = s.out.label + 1;
+    if what == \"keep\" {
+        s.code = s.code + f\"  cmp dword ptr [rax], 0   # count\\n  jle {after}\\n  add dword ptr [rax], 1   # count\\n{after}:\\n\";
+        return s;
+    }
+    // `drop`: one holder less. At 0 the object is freed.
     s = state.calling(s, \"rt.free.object\", 1);
     s.code = s.code + f\"  cmp dword ptr [rax], 0   # count\\n  jle {after}\\n  sub dword ptr [rax], 1   # count\\n\"
         + f\"  jne {after}\\n  mov qword ptr [rsp], rax\\n  call rt.free.object\\n{after}:\\n\";
@@ -145,6 +150,9 @@ pub fn store16(at: u64, v: u64) { }
 
 /// An object of `bytes` bytes gets a count of 1, this tag and this type node. Only `memory` may ask for it.
 pub fn fresh(p: u64, tag: u64, node: u64) { }
+
+/// One holder more. A constant counts none.
+pub fn keep(p: u64) { }
 
 /// One holder less. Without any, the object is freed.
 pub fn drop(p: u64) { }

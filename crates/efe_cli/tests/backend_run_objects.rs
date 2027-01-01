@@ -61,6 +61,7 @@ pub fn text(s: u64) {
     if what == 6 { output.number(edges()); }
     if what == 7 { output.number(again()); }
     if what == 8 { output.number(large()); }
+    if what == 10 { output.number(shared()); }
     if what == 9 {
         // No memory for this one: the program stops.
         let end = joined.make(140737488355328);
@@ -142,6 +143,31 @@ fn again() -> u64 {
         round = round + 1;
     }
     before - raw.load64(raw.pool() + 616)
+}
+
+/// A text with two holders and room for more: what one adds must not reach the other. Each thing that is wrong
+/// counts 1,000.
+fn shared() -> u64 {
+    let mut out: u64 = 0;
+    let s = joined.make(3);
+    filled(s, 3, 120);
+    if raw.load64(s + 24) < 4 || !is_text(s, 3) { out = out + 1000; }
+    raw.keep(s);
+    if raw.sole(s) { out = out + 1000; }
+    let c = joined.grow(s, raw.text(\"z\") + 32, 1);
+    if c == s || !is_text(c, 4) || !holds(c, 3, 120) || raw.load8(c + 35) != 122 { out = out + 1000; }
+    // The other holder has it alone now.
+    if !is_text(s, 3) || !holds(s, 3, 120) { out = out + 1000; }
+    if joined.grow(s, raw.text(\"z\") + 32, 1) != s { out = out + 1000; }
+    raw.drop(s);
+    raw.drop(c);
+    // A constant counts no holders.
+    let a = raw.text(\"a\");
+    raw.keep(a);
+    raw.drop(a);
+    raw.drop(a);
+    if raw.sole(a) || raw.load8(a + 32) != 97 { out = out + 1000; }
+    out
 }
 
 /// Blocks that Windows gives: 1,000 for each thing that is wrong.
@@ -373,7 +399,7 @@ fn offsets_that_are_wrong() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn blocks_of_memory() {
-    let source = "fn main() {\n    print(6_u64, \"\");\n    print(7_u64, \"\");\n    print(8_u64, \"\");\n    \
+    let source = "fn main() {\n    print(6_u64, \"\");\n    print(7_u64, \"\");\n    print(8_u64, \"\");\n    print(10_u64, \"\");\n    \
                   print(9_u64, \"abc\");\n}\n";
     let got = compiled(&[program(source)]).remove(0);
     let folder = folder("blocks_of_memory");
@@ -381,14 +407,14 @@ fn blocks_of_memory() {
     // Of 74 sizes, one pair stands in two chunks.
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        " 73\n 0\n 0\n ",
+        " 73\n 0\n 0\n 0\n ",
         "{}",
         show(&ran)
     );
     assert_eq!(ran.status.code(), Some(3));
     let said = String::from_utf8_lossy(&ran.stderr).into_owned();
     let want =
-        "runtime error: there isn't enough memory for a `str` of 3 bytes\n --> main.efe:5:5\n";
+        "runtime error: there isn't enough memory for a `str` of 3 bytes\n --> main.efe:6:5\n";
     assert!(said.starts_with(want), "{said}");
 }
 
