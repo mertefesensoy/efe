@@ -2,8 +2,8 @@
 // calls `run` with the script.
 //
 // A script has eight lists, by number. A command is a letter and then numbers, with blanks between them. An item is
-// `n` with a code and a payload, `t` with a length, `:` and as many bytes, `k` for a constant text, or `g` with the
-// number of a list.
+// `n` with a code and a payload, `t` with a length, `:` and as many bytes, `k` for a constant text, `r` with the code and
+// the payload of both bounds of a range, or `g` with the number of a list.
 
 import equals;
 import joined;
@@ -80,6 +80,14 @@ fn item() {
         set_slot(11, slot(11) + n);
         set_slot(9, p);
     }
+    if what == 114 {
+        let p = memory.object(48, 0, node(23));
+        raw.store32(p + 32, number());
+        raw.store64(p + 16, number());
+        raw.store32(p + 36, number());
+        raw.store64(p + 24, number());
+        set_slot(9, p);
+    }
     if what == 107 { set_slot(9, raw.text("constant")); }
     if what == 103 {
         let p = slot(number());
@@ -115,6 +123,7 @@ fn step(op: u64) {
     let r = number();
     if op == 75 { replace(r, node(number())); return; }
     if op == 76 { let of = slot(number()); replace(r, types.list_of(of)); return; }
+    if op == 78 { deeper(r, number()); return; }
     if op == 82 { replace(r, record(number(), number(), number())); return; }
     if op == 101 { replace(r, empty(number())); return; }
     if op == 104 { replace(r, lists.make(node(45), 255, 0)); return; }
@@ -248,7 +257,10 @@ fn one(xs: u64, i: u64) {
     let p = lists.payload(xs, i);
     if c != 0 { shows.number(c, p); }
     if c == 0 {
-        if raw.load32(raw.load64(p + 8) + 4) == 3 { output.text(p); } else { shows.list(p); }
+        let kind = raw.load32(raw.load64(p + 8) + 4);
+        if kind == 3 { output.text(p); }
+        if kind == 5 { shows.range(p); }
+        if kind == 6 { shows.list(p); }
         raw.drop(p);
     }
     output.byte(10);
@@ -273,7 +285,16 @@ fn equal(a: u64, b: u64) {
     output.byte(10);
 }
 
-/// A type node for the struct (8) or the enum (9) `def`, with `n` parts, which are the lists of numbers that follow.
+/// The type in the slot `r` becomes that of a list of it, and so on, `n` times.
+fn deeper(r: u64, n: u64) {
+    let mut i: u64 = 0;
+    while i < n {
+        replace(r, types.list_of(slot(r)));
+        i = i + 1;
+    }
+}
+
+/// A type node for the struct (8) or the enum (9) `def`, with `n` parts, which stand in the slots that follow.
 fn record(kind: u64, def: u64, n: u64) -> u64 {
     let p = memory.object(32 + n * 8, kind, raw.types());
     raw.store32(p + 16, 0);
@@ -284,9 +305,27 @@ fn record(kind: u64, def: u64, n: u64) -> u64 {
         let part = slot(number());
         raw.keep(part);
         raw.store64(p + 32 + i * 8, part);
+        raw.store32(p + 16, both(raw.load32(p + 16), flags(part)));
         i = i + 1;
     }
     p
+}
+
+/// The flags of a type without 8, which only says that the node is shared.
+fn flags(p: u64) -> u64 {
+    let all = raw.load32(p + 16);
+    if all / 8 % 2 == 1 { all - 8 } else { all }
+}
+
+/// The flags that `a` or `b` has.
+fn both(a: u64, b: u64) -> u64 {
+    let mut out: u64 = 0;
+    let mut bit: u64 = 1;
+    while bit < 256 {
+        if a / bit % 2 == 1 || b / bit % 2 == 1 { out = out + bit; }
+        bit = bit * 2;
+    }
+    out
 }
 
 /// Shows the type that holds both, or `none`, and whether the first one holds the second.
@@ -300,7 +339,7 @@ fn joins(a: u64, b: u64) {
     if p != 0 { raw.drop(p); }
 }
 
-/// A type as its kind, its number and how many parts it has, and then its parts.
+/// A type as its kind, its number, its flags and how many parts it has, and then its parts.
 fn shown(p: u64) {
     let mut stack = pending.push(0, p, 0, 0);
     while pending.size(stack) > 0 {
@@ -309,6 +348,8 @@ fn shown(p: u64) {
         output.number(raw.load32(x + 4));
         output.byte(58);
         output.number(raw.load64(x + 24));
+        output.byte(58);
+        output.number(flags(x));
         output.byte(58);
         let mut i = raw.load32(x + 20);
         output.number(i);

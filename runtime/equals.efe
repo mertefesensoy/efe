@@ -60,8 +60,9 @@ fn begins(a: u64, b: u64) -> bool {
     let n = raw.load64(a + 16);
     if n != raw.load64(b + 16) { return false; }
     let tag = raw.load32(a + 4);
-    if n == 0 || tag == 0 || tag == 20 { return true; }
-    if tag != raw.load32(b + 4) { bounds.unfit(); }
+    if n == 0 || tag == 0 { return true; }
+    // `==` doesn't apply to `()`, and the same goes for a range above.
+    if tag != raw.load32(b + 4) || tag == 20 { bounds.unfit(); }
     if tag < 11 { return bytes(a, b, n * widths.step(tag)); }
     let mut i: u64 = 0;
     while i < n && item(a, b, tag, i) {

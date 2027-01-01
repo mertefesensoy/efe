@@ -1,2 +1,0 @@
-fn same[type T](a: T, b: T) -> bool where T: eq { a == b }
-fn main() { print(same(0..2, 0..2)); }

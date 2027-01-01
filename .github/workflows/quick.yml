@@ -1,9 +1,10 @@
-# Only for this branch, which is never merged: the tests of the runtime's lists alone.
+# Only for this branch, which is never merged: planted faults.
 name: quick
 on:
   push:
     branches: ['lane/B2-faults']
-permissions: {}
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -15,15 +16,19 @@ defaults:
   run:
     shell: bash
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # to check out the repository
-    timeout-minutes: 30
+  faults:
+    name: planted faults, ${{ matrix.part }} of 4
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy && rustup default "$RUST_VERSION"
-      - run: cargo build --release --locked -p efe_cli
-      - run: for f in probe/*.efe; do echo "== $f"; ./target/release/efe check $f 2>&1 || true; ./target/release/efe run $f 2>&1 || true; done
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - run: python faults.py ${{ matrix.part }} 4
+        env:
+          PYTHONUTF8: 1

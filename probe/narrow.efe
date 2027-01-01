@@ -1,5 +1,0 @@
-fn main() {
-    let xs: list[f16] = [1.5, 2.0];
-    print(xs);
-    print(xs == xs);
-}
