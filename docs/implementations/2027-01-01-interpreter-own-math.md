@@ -151,13 +151,14 @@ one version differ by up to 6%.
 - **Single functions are two to five times slower than the platform's.** 20 million numbers on Linux took, before and after: `exp` 0.08 s and 0.29 s, `tanh` 0.09 s and
   0.44 s, `sin` 0.20 s and 0.77 s, `log` 0.17 s and 0.44 s, `**` 0.34 s and 0.88 s, all in `f32`.
 - **Four functions are always inlined:** `exp32`, `exp64`, `tanh32` and `tanh64`. That made `exp` and `tanh` of a whole tensor about twice as fast. **It hardly helped
-  the transformer:** it was 16% slower than before without it and 15% with it, on the slower of the two Linux runners.
+  the transformer:** in two runs on Linux it was 16% slower than before without it, and 15% with it.
 - **Why a call is slow:** in the machine code the first conversion from `f32` keeps half of an old register, so each call waits for the one before. This is read from the
   code, and not measured by itself.
 - **Not all of it is explained.** On tensors of the transformer's shapes, `gelu`, `cross_entropy`, `softmax` and their slopes account for about 3 of the 6 seconds on the
   slower runner. Scores that the mask sets to -1e9 aren't the rest: `softmax` of those took 0.20 s in both versions.
 
 **In a debug build** `own_math` takes 16 to 19 seconds, so CI can run it there.
+
 ### Planted faults
 
 40 faults, one at a time, on Linux and on Windows, at 771b1a7. 33 of them put one call back to the platform's library, one for each place.
