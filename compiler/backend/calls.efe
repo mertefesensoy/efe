@@ -80,6 +80,10 @@ let CALLED = [
     Row(name: "texts.begin", args: [], result: "()"),
     Row(name: "texts.end", args: [], result: "u64"),
     Row(name: "texts.padded", args: ["u64", "u64", "bool"], result: "u64"),
+    Row(name: "ranges.new", args: ["u64", "u64", "u64", "u64"], result: "u64"),
+    Row(name: "ranges.code", args: ["u64", "bool"], result: "u64"),
+    Row(name: "ranges.shown", args: ["u64"], result: "()"),
+    Row(name: "ranges.slice", args: ["u64", "u64"], result: "u64"),
     Row(name: "fail.internal", args: ["u64"], result: "()"),
 ];
 
@@ -92,6 +96,8 @@ pub enum Raw {
     Call(name: str),
     /// What `count.efe` prints under this name.
     Count(name: str),
+    /// The address of the type node that the argument names, a constant.
+    Node,
 }
 
 struct Replaced { row: Row; by: Raw; }
@@ -126,8 +132,7 @@ let REPLACED = [
     stub("write_console", ["u64", "u64", "u64"], "i64"),
     stub("virtual_alloc", ["u64"], "u64"),
     stub("virtual_free", ["u64"], "()"),
-    // A `str` has the only type node so far.
-    Replaced(row: Row(name: "raw.node", args: ["str"], result: "u64"), by: Raw.Code(lines: "  lea rax, [rip + type.str]\n")),
+    Replaced(row: Row(name: "raw.node", args: ["str"], result: "u64"), by: Raw.Node),
     counting("fresh", ["u64", "u64", "u64"], "()"),
     counting("keep", ["u64"], "()"),
     counting("drop", ["u64"], "()"),

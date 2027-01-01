@@ -297,32 +297,20 @@ fn decimal_numbers_build() {
     }
 }
 
-/// `efe build` covers `for` over a range, but not every range. The note says why it stops there.
+/// A range may stand in a variable that can change, come from an `if` or a `match`, and become a text.
 #[test]
-fn a_range_that_is_not_covered_is_explained() {
+fn ranges_build() {
     let folder = Folder::new("ranges");
-    let said = |body: &str| {
-        folder.write("app.efe", &format!("fn main() {{\n    {body}\n}}\n"));
-        let (status, said) = folder.build(&["app.efe"]);
-        assert_eq!(status, Some(1), "{said}");
-        said
-    };
-    let note = "= note: a range is used here in a way that isn't covered, for example in a variable that can change (`let mut`). A `for` loop or a `print` can take one directly, or from a `let` without `mut`\n";
-    for (body, place) in [
-        ("let mut r = 0..2; for i in r { print(i); }", "app.efe:2:17"),
-        (
-            "let r = if true { 0..2 } else { 1..3 }; for i in r { print(i); }",
-            "app.efe:2:13",
-        ),
-        (
-            "let b = true; let r = match b { true => 0..2, false => 1..3 }; print(r);",
-            "app.efe:2:27",
-        ),
-        ("print(f\"{0..2}\");", "app.efe:2:14"),
-    ] {
-        let said = said(body);
-        assert!(said.contains(note), "{said}");
-        assert!(said.contains(&format!("--> {place}\n")), "{said}");
+    let source = "fn main() {\n    let mut r = 0..2;\n    for i in r { r = if i > 0 { 1..3 } else { ..4 }; print(r); }\n    let b = true;\n    let s = match b { true => r, false => 5.. };\n    print(f\"{s} {0..2}\");\n}\n";
+    folder.write("app.efe", source);
+    let (status, said) = folder.build(&["app.efe"]);
+    assert_eq!(status, Some(0), "{said}");
+    if cfg!(windows) {
+        let native = Command::new(folder.0.join("app.exe"))
+            .output()
+            .expect("run the program");
+        assert_eq!(native.status.code(), Some(0));
+        assert_eq!(native.stdout, b"..4\n1..3\n1..3 0..2\n");
     }
 }
 

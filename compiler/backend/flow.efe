@@ -52,7 +52,8 @@ fn against(digits: str, untyped: bool) -> str {
     right.before + f"  cmp rax, {right.text}\n"
 }
 
-pub struct Loop { item: m.ValueId; body: m.RegionId; start: Option[m.ValueId]; }
+/// A loop: its variable, its body, and its two bounds.
+pub struct Loop { item: m.ValueId; body: m.RegionId; low: state.Bound; high: state.Bound; }
 
 /// A bound of a loop whose variable is a `to`. A constant without a type counts as a `to` if that
 /// has the number. If not, it is an `i64` below 0, and else a `u64`.
@@ -62,21 +63,29 @@ fn bound(s: state.State, module: m.Module, b: m.Body, v: m.ValueId, to: m.Elem) 
     state.Bound(at: s.values[v.n], of: of)
 }
 
-/// The code of the `for` `o`. The body stands once, and the test for the next step after it.
-pub fn loop(s0: state.State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.ValueId]) -> state.State {
-    let mut s = s0;
-    let to = number.elem(module, b.values[l.item.n]);
+/// The code of the `for` `o` over a range without an object.
+pub fn loop(s: state.State, module: m.Module, b: m.Body, o: m.Op, item: m.ValueId, body: m.RegionId, start: Option[m.ValueId], end: Option[m.ValueId]) -> state.State {
+    let to = number.elem(module, b.values[item.n]);
     let high = match end {
         Option.Some(v) => bound(s, module, b, v, to),
         Option.None => {
             // Nothing after this runs, so the body needs no code.
-            return state.checked(s, o, number.one(f"  jmp .L{s.out.label}\n", "rt.fail.range_open", []), l.item, l.item);
+            return state.checked(s, o, number.one(f"  jmp .L{s.out.label}\n", "rt.fail.range_open", []), item, item);
         }
     };
-    let low = match l.start {
+    let low = match start {
         Option.Some(v) => bound(s, module, b, v, to),
         Option.None => state.Bound(at: state.Where.Number(digits: "0"), of: to),
     };
+    steps(s, module, b, o, Loop(item: item, body: body, low: low, high: high))
+}
+
+/// The steps of the loop `l`. The body stands once, and the test for the next step after it.
+pub fn steps(s0: state.State, module: m.Module, b: m.Body, o: m.Op, l: Loop) -> state.State {
+    let mut s = s0;
+    let to = number.elem(module, b.values[l.item.n]);
+    let low = l.low;
+    let high = l.high;
     let at = state.free(s);
     s.homes = s.homes + 1;
     s.values[l.item.n] = state.Where.Home(at: at);

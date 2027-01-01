@@ -68,11 +68,11 @@ pub fn places(module: m.Module) -> str {
     if out == "" { "" } else { "\n.bss\n.p2align 3\n" + out }
 }
 
-/// Where the globals that hold a text stand.
-pub fn texts(module: m.Module) -> list[str] {
+/// Where the globals that hold an object stand: a text or a range.
+pub fn objects(module: m.Module) -> list[str] {
     let mut out: list[str] = [];
     for g in module.globals {
-        if module.types[g.ty.n] == m.Type.Str {
+        if module.types[g.ty.n] == m.Type.Str || module.types[g.ty.n] == m.Type.Range {
             out = push(out, names.global(g.name));
         }
     }

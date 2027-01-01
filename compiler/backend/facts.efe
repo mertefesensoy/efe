@@ -150,14 +150,10 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 };
                 out = push(out, cannot(f.label, f.loc, f"`[{kind}{v.name}]`"));
             }
-            let first = len(out);
-            let mut a_range = false;
             let computes = role == names.Role.Program && i >= globals.first(module);
             for t in signature(f) {
                 if computes && (types[t.n] == covered.UNTYPED || types[t.n] == covered.UNTYPED_FLOAT) {
                     // The global's own type: an initializer has no parameters and no variables that change.
-                } else if types[t.n] == "range" {
-                    a_range = true;
                 } else if !has(known_types, types[t.n]) {
                     out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
                 }
@@ -171,7 +167,7 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     // The checker refuses such a number, but the reader of the IR lets it through.
                     out = push(out, cannot(f.label, op.loc, "a number that neither `i64` nor `u64` holds"));
                 }
-                if name == "range" && !is_one(op, ranges) {
+                if role == names.Role.Runtime && name == "range" && !is_one(op, ranges) {
                     out = push(out, cannot(f.label, op.loc, "a `range` that needs an object"));
                 }
                 if len(on) == 0 && !has(known_ops, name) {
@@ -212,20 +208,15 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
                 }
             }
-            if a_range && len(out) == first {
-                // A variable that holds a range got it somewhere, and that place says more. Only in IR
-                // that somebody wrote there may be none.
-                out = push(out, cannot(f.label, f.loc, "`range`"));
-            }
         }
     }
     out
 }
 
 /// Whether an op may make a `to` of a `from`. A number without a type may become any that is covered, but a
-/// float only a float, and no number a text.
+/// float only a float, and no number a text or a range.
 fn becomes(from: str, to: str) -> bool {
-    from == to || from == covered.UNTYPED && to != "str" || from == covered.UNTYPED_FLOAT && (to == "f64" || to == "f32")
+    from == to || from == covered.UNTYPED && to != "str" && to != "range" || from == covered.UNTYPED_FLOAT && (to == "f64" || to == "f32")
 }
 
 /// Whether the result of an op may have the type `to` if its operand has the type `from`. Whole numbers with a
@@ -306,8 +297,8 @@ fn not_of_a_spec(from: str, spec: Option[str]) -> str {
     match spec {
         Option.Some(v: text) => {
             let s = specs.read(text);
-            if from == "()" {
-                return if text == "" { "" } else { "`format` on `()` with a spec" };
+            if from == "()" || from == "range" {
+                return if text == "" { "" } else { f"`format` on `{from}` with a spec" };
             }
             let narrow = from == "f16" || from == "bf16" || from == "f8e4m3" || from == "f8e5m2";
             if narrow && !s.places {

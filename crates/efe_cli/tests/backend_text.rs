@@ -82,6 +82,13 @@ fn the_text_of_formats() {
     golden("formats.s", &program_part(&got));
 }
 
+/// A range in a variable that can change, one that an arm gives, and one in a global.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn the_text_of_ranges() {
+    text_with_globals("ranges");
+}
+
 /// The checker has read each spec, but somebody may write another one into the IR.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
@@ -1214,10 +1221,6 @@ fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
         (
-            "let r = match f() { 1 => 0..2, _ => 1..2 };",
-            &format!("21: {NOT} `match` on `range`"),
-        ),
-        (
             "let x = match f() { 1 => 0.5_f16, _ => 1.5_f16 };",
             &format!("21: {NOT} `match` on `f16`"),
         ),
@@ -1252,16 +1255,6 @@ fn refuses_ops_that_are_not_covered() {
             &format!("32: {NOT} `pow` on `{{float}}`"),
         ),
         ("print(exp(f64(f())) > 1.0);", &format!("19: {NOT} `exp`")),
-        // A range that needs an object: in a variable that can change, given by an arm, or taken by
-        // another function. The place is that of the range, or of what gives it.
-        (
-            "let mut r = 0..f(); r = 1..2; for i in r { }",
-            &format!("25: {NOT} a `range` that needs an object"),
-        ),
-        (
-            "let r = if true { 0..f() } else { 0..1 }; for i in r { }",
-            &format!("21: {NOT} `if` on `range`"),
-        ),
         ("for i in [1, 2] { }", &format!("22: {NOT} `list.new`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
     ]);
@@ -1373,10 +1366,6 @@ fn refuses_globals() {
         (
             "let G = 1.5;\nfn main() { print(G ** 2.0); }",
             &format!("main.efe:2:19: {NOT} `pow` on `{{float}}` yet"),
-        ),
-        (
-            "fn end() -> i64 { 3 }\nlet R = 0..end();\nfn main() { for i in R { print(i); } }",
-            &format!("main.efe:2:9: {NOT} a `range` that needs an object yet"),
         ),
         (
             "let XS = [1_i64, 2];\nfn main() { }",

@@ -87,6 +87,8 @@ pub struct State {
     todo: list[Todo];
     /// Who holds what at each op. The runtime counts by itself, so there this is empty.
     plan: hold.Plan;
+    /// For each value, whether it is a range that stands in the frame (`facts.in_the_frame`).
+    framed: list[bool];
     /// How many blocks of the function are open in each region, and in the one at hand.
     depths: list[i64];
     depth: i64;
@@ -100,7 +102,7 @@ pub struct State {
 pub fn fresh(out: Out, module: m.Module, role: names.Role, label: str) -> State {
     State(
         out: out, module: module, role: role, label: label, code: "", cold: "", values: [], slots: [], todo: [],
-        plan: hold.nobody(), depths: [], depth: 0, homes: 0, most: 0,
+        plan: hold.nobody(), framed: [], depths: [], depth: 0, homes: 0, most: 0,
     )
 }
 

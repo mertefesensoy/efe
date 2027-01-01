@@ -1,0 +1,28 @@
+// Ranges that need an object: each way to compile one (`compiler/backend/ranges.efe`).
+
+fn until(n: u8) -> u8 { n }
+
+let G = 1..until(4);
+
+/// A variable that can change. The loop has the bounds of the range that it began with.
+fn changed(n: i64) {
+    let mut r = 0..n;
+    for i in r {
+        r = 5..;
+        print(i);
+    }
+    print(r);
+}
+
+/// An arm gives it, and a slice, a text and a loop read it.
+fn given(b: bool, s: str) -> str {
+    let r = if b { 1..3 } else { ..2 };
+    for i in r { print(i); }
+    s[r] + f"{r}"
+}
+
+fn main() {
+    changed(3);
+    print(given(true, "abcd"), given(false, "abcd"));
+    for i in G { print(i); }
+}

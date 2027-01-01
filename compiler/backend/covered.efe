@@ -50,7 +50,7 @@ let FLOATS = ["f32", "f64"];
 let NARROW_FLOATS = ["f16", "bf16", "f8e4m3", "f8e5m2"];
 
 /// The same lists with what later increments add.
-pub let PROGRAM_TYPES = joined([FIRST_TYPES, NARROW, FLOATS]);
+pub let PROGRAM_TYPES = joined([FIRST_TYPES, NARROW, FLOATS, ["range"]]);
 
 /// **Each group of ops has a list of its own below,** and a new group adds one line here.
 pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, ADAPT_OPS, each(UNTYPED_OPS, [UNTYPED]), ALL_FLOAT_OPS, TEXT_OPS]);
@@ -58,7 +58,7 @@ pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, ADAPT_
 /// `match`, and loops over a range. **`and_then` and `or_else` aren't here:** the checker makes them only where a side is
 /// `unknown`. The steps for their left side (`hold.efe`) have been checked, but never run. So whoever adds them has to run
 /// them with real counts, on the way through the region and on the way past it.
-let FLOW_OPS = ["match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"];
+let FLOW_OPS = ["match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range", "if range", "format range"];
 
 /// Texts. An `index` gives a byte, or a text for a range. `str(x)` is a `convert`, and takes every type that is converted or
 /// printed.
