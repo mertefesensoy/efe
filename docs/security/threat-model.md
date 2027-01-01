@@ -66,12 +66,12 @@ tool or a library that the build uses.
 | Deep nesting gives an error and doesn't use up the stack: 256 levels, and 1,024 for an expression | Tests `stack.rs`, `limits.rs` |
 | Random and damaged text gives errors, and no panic and no endless loop | Tests `fuzz.rs` of four crates, with fixed inputs. They aren't guided by what an input reaches |
 | Text from a program can't become an instruction. The texts that it prints reach the assembler in plain ASCII between quotes, with every other byte, `"` and `\` as a number. Names reach it with only letters, digits, `_`, `.` and `$` | Read: `ascii` in `compiler/backend/data.efe`, `spelled` in `names.efe` |
+| **An error shows control characters, and the invisible ones that turn the direction of writing round, in a visible form,** such as `\u{1b}` and `\u{202e}`. So a line of the source, a name or the name of a file can't hide or fake what stands on the screen. `efe`, `efe run` and a native program have the same rule. What a program prints itself goes out as it is, and so does the text of an `Err` that `main` returns | Tests `hidden.rs`, `backend_run_hidden.rs`, and those in `visible.rs` and `render.rs` of the lexer |
 
 | Doesn't protect | |
 |---|---|
 | **Nothing limits time and memory.** A small file can keep `efe check`, `efe build` or `efe run` busy for very long, or take all memory. One `grad` has a limit of 2 GiB for its tape, and nothing else has one | Read. No worst case was looked for |
-| An error shows the line of the source as it is. A comment or a text in it can hold control characters, and then the terminal gets them: they can change colours, or hide and fake what stands on the screen. The name of a file gets there the same way. With a file that you don't trust, send the errors to a file first | Read: `render.rs` of the lexer. Run on Linux: an ESC in a line and in the name of a file reaches the terminal |
-| **Invisible characters in a comment or a text pass without a word.** Some turn the direction of writing round (U+202E) or take no space (U+200B), so a line can look different from what it does. In names and between words they are errors | Run on Linux: both in a comment, and U+202E in a text |
+| **Invisible characters in a comment or a text pass without a word.** Some turn the direction of writing round (U+202E) or take no space (U+200B), so a line can look different from what it does. Only an error shows the first kind. In names and between words they are errors | Run on Linux: both in a comment, and U+202E in a text |
 | A panic ends the command with a message from Rust. That is a fault to report, but no danger to other memory | |
 
 ### A hostile IR file
@@ -110,14 +110,13 @@ tool or a library that the build uses.
 | An import names only letters, digits, `_` and dots, so it can't say `..` or an absolute path. It starts at the folder of the first file | Read `modules.rs` |
 | `efe` reads no settings from the folder, and runs nothing that lies there | Read |
 | A file is written beside its destination under a new name and then renamed, so an interrupted write leaves the old file. A file with that name is never opened | Read `file_io.rs`. Test `file_io.rs`, `failed_replacement_cleans_up_and_keeps_the_destination` |
-| `efe build` never writes over a source file of the program | Test `build.rs`, `a_file_that_must_stay_is_never_written` |
+| `efe build` and `efe ir` never write over a source file of the program | Tests `build.rs`, `a_file_that_must_stay_is_never_written`, and `strangers_folder.rs`, `efe_ir_never_writes_over_a_source_file` |
+| For the first file and for an import, `efe` reads only an ordinary file, after following links. A pipe, or a device such as `/dev/zero`, is an error, so neither can make `efe check` wait for ever or fill the memory. An ordinary file may still be as large as it likes | Test `strangers_folder.rs`, `not_ordinary`, on Linux and macOS |
 
 | Doesn't protect | |
 |---|---|
 | **An import follows a link.** If `part.efe` in the folder is a link to a file somewhere else, that file is read, and an error shows a line of it. That matters where others see the errors, as in the public log of a test run | Run on Linux |
-| **An import can wait or read without an end.** If it is a pipe, `efe check` waits for ever. If it leads to `/dev/zero`, it reads until the memory is full | Run on Linux |
-| **`efe build app.efe` replaces an `app.exe`** in the current folder without asking. With `--keep` the same happens to an `app.ir` and an `app.s` | Run on Linux |
-| **`efe ir own.efe -o own.efe` overwrites the source** with its IR. Only `efe build` refuses that | Run on Linux |
+| **`efe build app.efe` replaces an `app.exe`** in the current folder without asking. With `--keep` the same happens to an `app.ir` and an `app.s`, and `efe ir -o` replaces any file that isn't a source of the program | Run on Linux |
 | Windows looks for a program in the current folder first in some shells. So starting `efe` by its name inside a stranger's folder may start the stranger's `efe.exe`. Efe can't prevent that | Not tried |
 
 ## 3. The `.exe` files that Efe makes
