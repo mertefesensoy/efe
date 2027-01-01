@@ -1,0 +1,99 @@
+"""Plants one fault at a time in the runtime and says which tests notice it. `faults.py K N` takes every N-th.
+
+The tests read the .efe files and raw.s when they run, so they are built once."""
+import json, pathlib, re, subprocess, sys, time
+
+ROOT = pathlib.Path('.').resolve()
+RT = ROOT / 'runtime'
+LISTS, TEXT = 'backend_run_lists', 'backend_text_lists'
+ALL = [LISTS, TEXT]
+HELP = 'crates/efe_cli/tests/backend_common/containers.rs'
+FREE = 'crates/efe_cli/tests/backend_files/lists/free.efe'
+
+F = []
+def fault(what, tests, path, old, new): F.append((what, tests, path, old, new))
+L, T = [LISTS], [TEXT]
+fault('growing with drop', L, 'lists.efe', '        memory.release(xs, widths.bytes(tag, if widths.step(tag) == 0 { 0 } else { raw.load64(xs + 24) }));\n', '        raw.drop(xs);\n')
+fault('a copy without keep on items', L, 'lists.efe', '    raw.keep(raw.load64(p + 8));\n    if tag == 0 { shared(p, 0, count); }\n', '    raw.keep(raw.load64(p + 8));\n')
+fault('a copy without keep on the node', L, 'lists.efe', '    raw.keep(raw.load64(p + 8));\n    if tag == 0 { shared(p, 0, count); }\n', '    if tag == 0 { shared(p, 0, count); }\n')
+fault('a shared list with room changed in place', L, 'lists.efe', '    if alone && n <= raw.load64(xs + 24) { return xs; }', '    if n <= raw.load64(xs + 24) { return xs; }')
+fault('the fast push into a shared list', L, 'lists.efe', ' && n < raw.load64(xs + 24) && raw.sole(xs) {', ' && n < raw.load64(xs + 24) {')
+fault('a part that moved out gets a count', L, 'lists.efe', '        if part != 0 { raw.keep(part); }', '        raw.keep(part);')
+fault('the old part is dropped though it moved out', L, 'lists.efe', '    if tag == 0 && old != 0 { raw.drop(old); }', '    if tag == 0 { raw.drop(old); }')
+fault('the old part is not dropped', L, 'lists.efe', '    if tag == 0 && old != 0 { raw.drop(old); }', '')
+fault('pop forgets the item', L, 'lists.efe', '    if raw.load32(p + 4) == 0 { raw.drop(raw.load64(p + 32 + n * 8)); }\n    p\n', '    p\n')
+fault('a missing sign', L, 'widths.efe', '    if tag == 4 && v > 32767 {', '    if tag == 4 && v > 65535 {')
+fault('room for one item too few', L, 'lists.efe', '    let p = open(xs, n + 1, code, payload);\n    put(p, raw.load32(p + 4), n, code, payload);', '    let p = open(xs, n, code, payload);\n    put(p, raw.load32(p + 4), n, code, payload);')
+fault('a slice without counts', L, 'lists.efe', '    if tag == 0 { shared(p, 0, end - start); }', '')
+fault('concat counts one too few', L, 'lists.efe', '    if tag == 0 { shared(p, n, n + more); }', '    if tag == 0 { shared(p, n + 1, n + more); }')
+fault('insert moves down', L, 'lists.efe', 'raw.copy_up(p + 32', 'raw.copy(p + 32')
+fault('a new type is not stored', L, 'lists.efe', '        raw.store64(p + 8, types.list_of(new));\n        raw.drop(node);\n', '')
+fault('the old type is not dropped', L, 'lists.efe', '        raw.drop(node);\n', '')
+fault('a freed list forgets its items', L, FREE, '            if tag == 0 { chain = each(dead, raw.load64(dead + 16), chain); }', '')
+fault('a freed list walks its room', L, FREE, '            if tag == 0 { chain = each(dead, raw.load64(dead + 16), chain); }', '            if tag == 0 { chain = each(dead, raw.load64(dead + 24), chain); }')
+fault('a freed object forgets its node', L, FREE, '        chain = raw.drop_later(node, chain);\n', '')
+fault('the check of the length is off by one', L, 'lists.efe', '    if i >= end {', '    if i > end {')
+fault('a chain that forgets what was on it', L, FREE, 'chain = word / 1048576 * 16;', 'chain = 0;')
+fault('a freed list of numbers gives back too little', L, FREE, 'else { raw.load64(dead + 24) });', 'else { raw.load64(dead + 16) });')
+fault('a freed node forgets its parts', L, FREE, 'chain = each(dead, parts, chain);', '')
+fault('the longest list is one too long', T, 'widths.efe', '140737488355296 / step(tag)', '140737488355296 / step(tag) + 1')
+fault('a list that grows is copied each time', T + L, 'lists.efe', 'if alone { sizes.grown(bytes) } else { bytes }', 'bytes')
+fault('no memory names another length', L, 'lists.efe', 'if p == 0 { bounds.memory(n); }\n    raw.store64(p + 16, 0);', 'if p == 0 { bounds.memory(n + 1); }\n    raw.store64(p + 16, 0);')
+fault('a list without memory goes on', L, 'lists.efe', 'if p == 0 { bounds.memory(n); }\n    raw.store64(p + 16, 0);', 'raw.store64(p + 16, 0);')
+fault('bytes that move up start at the wrong end', L, HELP, '  sub rcx, 8\n  mov rax, qword ptr [rsi + rcx]', '  mov rax, qword ptr [rsi + rcx - 8]\n  sub rcx, 8')
+fault('the rest of the bytes that move up is lost', L, HELP, '.L15:\n  test rcx, rcx\n  je .L16', '.L15:\n  jmp .L16')
+fault('drop_later frees one too early', L, HELP, r'sub dword ptr [rax], 1   # count\\n  jne {after}', r'sub dword ptr [rax], 1   # count\\n  jl {after}')
+fault('the link forgets the tag', L, HELP, 'mov edx, dword ptr [rax + 4]', 'mov edx, 0')
+fault('a static empty list without a tag', L, HELP, 'if k == 21 { 255 }', 'if k == 21 { 0 }')
+
+def binaries():
+    out = subprocess.run(['cargo', 'test', '--release', '--locked', '-p', 'efe_cli', '--no-run', '--message-format=json']
+                         + [a for t in ALL for a in ('--test', t)], stdout=subprocess.PIPE, check=True, text=True, encoding='utf-8').stdout
+    found = {}
+    for line in out.splitlines():
+        m = json.loads(line) if line.startswith('{') else {}
+        if m.get('reason') == 'compiler-artifact' and m.get('executable') and m['target']['name'] in ALL:
+            found[m['target']['name']] = m['executable']
+    assert sorted(found) == sorted(ALL), found
+    return found
+
+def run(found, tests):
+    failed = []
+    for t in tests:
+        p = subprocess.run([found[t]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', cwd=ROOT / 'crates' / 'efe_cli')
+        names = re.findall(r'^test (\S+) \.\.\. FAILED', p.stdout, re.M)
+        assert (p.returncode == 0) == (not names), p.stdout[-3000:]
+        failed += names
+        if failed: break
+    return failed
+
+def main():
+    k, n = int(sys.argv[1]), int(sys.argv[2])
+    global F
+    if len(sys.argv) > 3: F = [f for f in F if any(w in f[0] for w in sys.argv[3].split(';'))]
+    for what, tests, path, old, new in F:
+        file = ROOT / path if '/' in path else RT / path
+        c = file.read_text(encoding='utf-8').count(old)
+        assert c == 1, (what, c)
+    if n == 0: return print(len(F), 'faults, each has its place')
+    rust = [f for f in F if '/' in f[2]]
+    plain = [f for f in F if '/' not in f[2]]
+    found = binaries()
+    base = run(found, ALL)
+    assert base == [], f'without a fault: {base}'
+    missed = []
+    mine = plain[k::n] + rust[k::n]
+    for what, tests, path, old, new in mine:
+        start = time.time()
+        file = ROOT / path if '/' in path else RT / path
+        good = file.read_text(encoding='utf-8')
+        file.write_text(good.replace(old, new), encoding='utf-8', newline='\n')
+        try:
+            failed = run(binaries() if '/' in path else found, tests)
+        finally:
+            file.write_text(good, encoding='utf-8', newline='\n')
+        print(f'{"FOUND " if failed else "MISSED"} | {what} | {", ".join(failed)} | {time.time() - start:.0f} s', flush=True)
+        if not failed: missed.append(what)
+    print(f'{len(mine) - len(missed)} of {len(mine)} found; missed: {missed}')
+
+main()

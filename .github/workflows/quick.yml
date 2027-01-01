@@ -1,107 +1,34 @@
-# A quick check of each push to a branch that is being worked on. It says within minutes what
-# ci.yml says later, when the work is a pull request. ci.yml stays the one that counts: it also
-# has the debug tests, macOS and Rust 1.85.
-#
-# It leaves the program `efe.exe` behind, so nobody has to build it to try something.
+# Only for this branch, which is never merged: planted faults.
 name: quick
-
 on:
   push:
-    branches: ['lane/**', 'wave/**']
-
-# No right for the whole file. Each job names the ones it needs, and why.
-permissions: {}
-
-# A new push cancels the older run of the same branch.
+    branches: ['lane/B2-faults']
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: never
-  # The same as in ci.yml.
   RUST_VERSION: 1.95.0
-  # What a debug build has and a release build hasn't.
   CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
-
 defaults:
   run:
     shell: bash
-
 jobs:
-  linux:
-    name: fmt, clippy and all tests in release (Linux)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # to check out the repository
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust with rustfmt and clippy
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
-          rustup default "$RUST_VERSION"
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # The tests run even if clippy complains, so one push shows both.
-      - name: All tests
-        if: ${{ !cancelled() }}
-        run: cargo test --release --locked --workspace --no-fail-fast
-      - name: The slow tests of the backend's text, and what efe build covers
-        if: ${{ !cancelled() }}
-        run: cargo test --release --locked -p efe_cli --no-fail-fast --test 'backend_text*' --test docs -- --ignored
-      # Somebody who can't build has no other way to see what an expected file would be now. It is
-      # only a proposal: each line of it has to be right for a reason before it goes into the repository.
-      - name: What the expected files would be now
-        if: ${{ failure() }}
-        env:
-          EFE_BLESS: 1
-        run: |
-          cargo test --release --locked --workspace --no-fail-fast > /dev/null 2>&1 || true
-          cargo test --release --locked -p efe_cli --no-fail-fast --test 'backend_text*' -- --ignored > /dev/null 2>&1 || true
-          git diff --binary > expected.patch
-          git diff --stat
-      - name: Keep them
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: expected
-          path: expected.patch
-          retention-days: 7
-
-  # The tests that start a real .exe. .github/native-tests.sh says which, and splits them.
-  windows:
-    name: native tests ${{ matrix.part }} of 2 (Windows)
+  faults:
+    name: planted faults, ${{ matrix.part }} of 4
     runs-on: windows-latest
-    permissions:
-      contents: read # to check out the repository
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust with clippy
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
-          rustup default "$RUST_VERSION"
-      - run: cargo build --release --locked -p efe_cli
-      - name: Keep efe.exe
-        if: matrix.part == 1
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: efe-windows
-          path: target/release/efe.exe
-          if-no-files-found: error
-          retention-days: 7
-      - name: Run this part of the tests
-        run: bash .github/native-tests.sh ${{ matrix.part }} 2
-      # Linux never compiles what is only for Windows.
-      - name: clippy
-        if: ${{ !cancelled() && matrix.part == 2 }}
-        run: cargo clippy --locked -p efe_cli --all-targets -- -D warnings
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - run: python faults.py ${{ matrix.part }} 4
+        env:
+          PYTHONUTF8: 1
