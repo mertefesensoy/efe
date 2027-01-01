@@ -39,7 +39,7 @@ jobs:
         run: |
           t() { cargo test --release --locked -p efe_cli --test backend_run_random; }
           t > base.txt 2>&1 || { tail -60 base.txt; exit 1; }
-          for k in $(seq ${{ matrix.part }} 7 52); do
+          for k in $(seq ${{ matrix.part }} 7 53); do
             what=$(python .github/fault.py "$k")
             if t > out.txt 2>&1; then echo "FAULT $k NOT FOUND: $what"
             elif grep -q "differs\.$" out.txt; then echo "FAULT $k found by running: $what"; python .github/small.py out.txt || true
