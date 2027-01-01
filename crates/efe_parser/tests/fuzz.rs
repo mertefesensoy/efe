@@ -3,9 +3,10 @@
 //! A linear congruential generator builds many random sources, and each must
 //! parse without panicking, terminate, and satisfy every invariant in
 //! `common::check_invariants` (span nesting and bounds, sorted diagnostics,
-//! correct positions, lexing errors passed through exactly). This is not
-//! coverage-guided fuzzing; it is a cheap, reproducible net for panics, hangs and
-//! invariant breaks in combinations nobody thought to write by hand.
+//! correct positions, lexing errors passed through exactly). It isn't guided by
+//! the code that an input reaches; it is a cheap, reproducible net for panics, hangs and
+//! invariant breaks in combinations nobody thought to write by hand. The folder
+//! `fuzz/` has the guided one, with the same rules for the syntax.
 //!
 //! Termination is checked with a watchdog: the cases run on a worker thread, and
 //! the test fails if that thread does not finish in time.
@@ -17,7 +18,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use common::check_invariants;
-use efe_parser::{Diagnostic, parse, parse_tokens};
+use common::syntax::tokens_agree;
+use efe_parser::{parse, parse_tokens};
 
 /// Knuth's MMIX LCG, as in the lexer's fuzz test: `state = state *
 /// 6364136223846793005 + 1442695040888963407 (mod 2^64)`, full period 2^64,
@@ -186,16 +188,7 @@ const POOL: &[&str] = &[
 fn check(src: &str) {
     let out = parse(src);
     check_invariants(src, &out);
-    let lexed = efe_lexer::lex(src);
-    let again = parse_tokens(src, &lexed.tokens);
-    assert_eq!(again.file, out.file, "parse_tokens disagrees with parse");
-    let parse_only: Vec<_> = out
-        .diagnostics
-        .iter()
-        .filter(|d| matches!(d, Diagnostic::Parse(_)))
-        .cloned()
-        .collect();
-    assert_eq!(again.diagnostics, parse_only);
+    tokens_agree(src, &out);
 }
 
 /// Runs `cases` on a worker thread; fails if any case panics, or if the whole

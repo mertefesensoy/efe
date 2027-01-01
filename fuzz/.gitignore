@@ -1,0 +1,5 @@
+/target
+# What a run reads and writes.
+/corpus
+/seeds
+/artifacts

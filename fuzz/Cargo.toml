@@ -1,0 +1,31 @@
+# Fuzzing that is guided by which code an input reaches, with `cargo fuzz`. It is no part of Efe:
+# this is a workspace of its own with a lock file of its own, and the `Cargo.toml` of the
+# repository doesn't name it. So the packages that it needs never get into a program of Efe.
+#
+# docs/security/fuzzing.md says how to run it and what it may not reach.
+[workspace]
+
+[package]
+name = "efe_fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# `cargo fuzz` looks for this line.
+[package.metadata]
+cargo-fuzz = true
+
+# Only the lexer and the parser. crates/efe_cli/tests/fuzz_folder.rs holds this list and every
+# package of the lock file.
+[dependencies]
+efe_lexer = { path = "../crates/efe_lexer" }
+efe_parser = { path = "../crates/efe_parser" }
+libfuzzer-sys = "=0.4.13"
+
+[[bin]]
+name = "parser"
+path = "fuzz_targets/parser.rs"
+test = false
+doc = false
+bench = false

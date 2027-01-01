@@ -13,6 +13,8 @@
 //! - **Every checkout leaves no token behind** in the folder where the tests run.
 //! - **Every job of `release.yml` is held word for word** in `workflows/held-jobs.txt`, and no other job may
 //!   stand in that file. They make, sign and offer the files of a release.
+//! - **Only `fuzz.yml` starts by the clock or by hand,** and only it has the actions that keep inputs from one
+//!   night to the next. No other workflow may name `fuzz`.
 //!
 //! **What it can't see:**
 //!
@@ -58,6 +60,15 @@ const RELEASE_GROUP: [&str; 3] = [
     "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
 ];
 
+/// The workflow that fuzzes the parser each night, with the only way in which it starts.
+const FUZZ: &str = "fuzz.yml";
+const FUZZ_ON: [&str; 4] = [
+    "on:",
+    "  schedule:",
+    "    - cron: 17 2 * * *",
+    "  workflow_dispatch:",
+];
+
 /// Stands under every list of errors, for somebody who changes a workflow.
 const HELP: &str = "The lists are in `crates/efe_cli/tests/workflows.rs`. Write values without quotes, \
     lists of machines as `[a, b]`, longer commands under `run: |`, comments on a line of their own, and \
@@ -70,37 +81,58 @@ struct Action {
     version: &'static str,
     commit: &'static str,
     with: &'static [&'static str],
+    /// The one workflow that may use it, if not all may.
+    only: Option<&'static str>,
 }
 
-static ACTIONS: [Action; 4] = [
+static ACTIONS: [Action; 6] = [
     Action {
         name: "actions/checkout",
         version: "v7.0.1",
         commit: "3d3c42e5aac5ba805825da76410c181273ba90b1",
         with: &["fetch-depth", "persist-credentials"],
+        only: None,
     },
     Action {
         name: "actions/upload-artifact",
         version: "v7.0.2",
         commit: "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         with: &["name", "path", "if-no-files-found", "retention-days"],
+        only: None,
     },
     Action {
         name: "actions/download-artifact",
         version: "v8.0.2",
         commit: "9000827ccba6bdab643e8b6fd33ac0654aef8333",
         with: &["name", "pattern", "path", "merge-multiple"],
+        only: None,
     },
     Action {
         name: "actions/attest",
         version: "v4.2.2",
         commit: "1e69f48acb82d1966a394da916b4c1698aa569d6",
         with: &["subject-path"],
+        only: None,
+    },
+    // What one run keeps in the cache, a later one reads. A release must never read from there.
+    Action {
+        name: "actions/cache/restore",
+        version: "v6.1.0",
+        commit: "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+        with: &["path", "key", "restore-keys"],
+        only: Some(FUZZ),
+    },
+    Action {
+        name: "actions/cache/save",
+        version: "v6.1.0",
+        commit: "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+        with: &["path", "key"],
+        only: Some(FUZZ),
     },
 ];
 
 /// The events that start a workflow. Others, like `pull_request_target`, can give something that a
-/// stranger wrote the rights of this repository.
+/// stranger wrote the rights of this repository. `fuzz.yml` has [`FUZZ_ON`] instead.
 const EVENTS: [(&str, &[&str]); 2] = [
     ("push", &["branches", "tags"]),
     ("pull_request", &["paths"]),
@@ -140,8 +172,9 @@ const BLESS: (&str, &str) = ("quick.yml", "What the expected files would be now"
 
 /// What may stand in `${{ … }}` outside `run:`, besides `matrix.…`. Inside `run:` only `matrix.…` may:
 /// GitHub puts the value into the script before the shell reads it, so a title of a pull request
-/// would run as a command there. `github.token` is only for the jobs of [`HELD`].
-const EXPRESSIONS: [&str; 12] = [
+/// would run as a command there. The jobs of [`HELD`] may use `github.token` too, and `fuzz.yml` may use
+/// `github.run_id`.
+const EXPRESSIONS: [&str; 11] = [
     "!cancelled()",
     "!cancelled() && matrix.part == 2",
     "failure()",
@@ -153,7 +186,6 @@ const EXPRESSIONS: [&str; 12] = [
     "github.ref_name",
     "github.repository",
     "github.workflow",
-    "github.token",
 ];
 
 fn github() -> PathBuf {
@@ -414,13 +446,16 @@ fn only(place: &str, nodes: &[Node], known: &[&str], wrong: &mut Vec<String>) {
 }
 
 /// What is wrong with the action that `value` names, with the comment behind it.
-fn action_problem(value: &str, comment: &str) -> Option<&'static str> {
+fn action_problem(file: &str, value: &str, comment: &str) -> Option<&'static str> {
     let Some((name, commit)) = value.split_once('@') else {
         return Some("no commit is named");
     };
     let Some(action) = ACTIONS.iter().find(|a| a.name == name) else {
         return Some("this isn't an action of our list");
     };
+    if action.only.is_some_and(|only| only != file) {
+        return Some("this workflow may not use this action");
+    }
     let digit = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
     if commit.len() != 40 || !commit.chars().all(digit) {
         return Some("this isn't a full commit hash, which has 40 digits");
@@ -456,7 +491,7 @@ fn step_problems(file: &str, job: &str, step: &Node, wrong: &mut Vec<String>) {
     if step.get("run").is_some() {
         wrong.push(format!("line {line}: {place} has both `uses` and `run`"));
     }
-    if let Some(why) = action_problem(&action.value, &action.comment) {
+    if let Some(why) = action_problem(file, &action.value, &action.comment) {
         wrong.push(format!("line {}: {why}: `{}`", action.line, action.value));
     }
     let name = action.value.split('@').next().unwrap_or("");
@@ -579,8 +614,8 @@ fn job_problems(file: &str, job: &Node, wrong: &mut Vec<String>) {
     }
 }
 
-/// Looks at each `${{ … }}` in `node` and under it.
-fn expression_problems(node: &Node, held: bool, wrong: &mut Vec<String>) {
+/// Looks at each `${{ … }}` in `node` and under it. `also` is what may stand there beside [`EXPRESSIONS`].
+fn expression_problems(node: &Node, also: &[&str], wrong: &mut Vec<String>) {
     let said = format!("{}\n{}", node.value, node.text.join("\n"));
     let mut rest = said.as_str();
     while let Some(at) = rest.find("${{") {
@@ -588,8 +623,7 @@ fn expression_problems(node: &Node, held: bool, wrong: &mut Vec<String>) {
         let end = rest.find("}}").unwrap_or(rest.len());
         let inner = rest[..end].trim();
         let matrix = inner.strip_prefix("matrix.").is_some_and(is_key);
-        let listed =
-            node.key != "run" && EXPRESSIONS.contains(&inner) && (held || inner != "github.token");
+        let listed = node.key != "run" && (EXPRESSIONS.contains(&inner) || also.contains(&inner));
         if !matrix && !listed {
             wrong.push(format!(
                 "line {}: the expression `{inner}` isn't on our list for this place",
@@ -599,7 +633,7 @@ fn expression_problems(node: &Node, held: bool, wrong: &mut Vec<String>) {
         rest = &rest[end..];
     }
     for child in &node.under {
-        expression_problems(child, held, wrong);
+        expression_problems(child, also, wrong);
     }
 }
 
@@ -634,6 +668,13 @@ fn held_problem(top: &Node) -> Option<String> {
     ))
 }
 
+/// The packages in `fuzz/` are not ours, and what a run of it keeps comes from outside too.
+const ONLY_FUZZ: &str = "only `fuzz.yml` may name `fuzz`";
+
+fn names_fuzz(text: &str) -> bool {
+    text.to_lowercase().contains("fuzz")
+}
+
 /// Everything that is wrong with one workflow.
 fn workflow_problems(file: &str, text: &str) -> Vec<String> {
     let mut wrong = character_problems(text);
@@ -664,7 +705,14 @@ fn workflow_problems(file: &str, text: &str) -> Vec<String> {
     if top.under("on").is_empty() {
         wrong.push("`on:` needs a line for each event".to_owned());
     }
-    for event in top.under("on") {
+    let mut shown = Vec::new();
+    if let Some(on) = top.get("on") {
+        show(on, &mut shown);
+    }
+    if file == FUZZ && shown != FUZZ_ON {
+        wrong.push("`on:` of the fuzzing isn't what `FUZZ_ON` says".to_owned());
+    }
+    for event in top.under("on").iter().filter(|_| file != FUZZ) {
         match EVENTS.iter().find(|e| e.0 == event.key) {
             Some((name, known)) => only(name, &event.under, known, &mut wrong),
             None => wrong.push(format!(
@@ -693,17 +741,25 @@ fn workflow_problems(file: &str, text: &str) -> Vec<String> {
         }
     }
 
+    if file != FUZZ && names_fuzz(text) {
+        wrong.push(ONLY_FUZZ.to_owned());
+    }
+
     let jobs = top.under("jobs");
     if jobs.is_empty() {
         wrong.push("no job was found".to_owned());
     }
     for job in jobs {
         job_problems(file, job, &mut wrong);
-        let held = file == "release.yml" && HELD.contains(&job.key.as_str());
-        expression_problems(job, held, &mut wrong);
+        let also: &[&str] = match file {
+            "release.yml" if HELD.contains(&job.key.as_str()) => &["github.token"],
+            FUZZ => &["github.run_id"],
+            _ => &[],
+        };
+        expression_problems(job, also, &mut wrong);
     }
     for node in top.under.iter().filter(|n| n.key != "jobs") {
-        expression_problems(node, false, &mut wrong);
+        expression_problems(node, &[], &mut wrong);
     }
 
     // A right that nothing uses any more has to go from the list too.
@@ -755,8 +811,17 @@ fn every_workflow_has_only_what_is_on_the_lists() {
             ));
         }
     }
+    // The scripts that the workflows start.
+    files.retain(|path| !path.starts_with(github().join("workflows")));
+    files_below(&github().join("../release"), &mut files);
+    for path in &files {
+        let text = std::fs::read(path).expect("a file");
+        if names_fuzz(&String::from_utf8_lossy(&text)) {
+            wrong.push(format!("{}: {ONLY_FUZZ}", path.display()));
+        }
+    }
     assert!(wrong.is_empty(), "{}\n\n{HELP}", wrong.join("\n"));
-    for file in ["ci.yml", "release.yml"] {
+    for file in ["ci.yml", FUZZ, "release.yml"] {
         assert!(workflows.iter().any(|w| w == file), "{file} wasn't found");
     }
 }
@@ -1148,4 +1213,108 @@ fn only_one_step_may_rewrite_the_expected_files() {
         let wrong = missed(file, &text, &[(from, to.as_str(), "has `EFE_BLESS`")]);
         assert!(wrong.is_empty(), "{file}: {}", wrong.join("\n"));
     }
+}
+
+/// What only the fuzzing may have gives an error in each of the other workflows.
+#[test]
+fn only_the_fuzzing_has_a_clock_and_a_cache() {
+    let steps = "    steps:\n";
+    let cache = |name: &str| {
+        format!(
+            "{steps}      - uses: actions/cache/{name}@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n        \
+             with:\n          path: target\n          key: x\n"
+        )
+    };
+    let named = format!("{steps}      - run: cd fuzz && cargo run\n");
+    let number = format!("{steps}      - name: x ${{{{ github.run_id }}}}\n        run: ls\n");
+    let refused = "may not use this action";
+    for file in ["ci.yml", "llvm-mc.yml", "quick.yml", "release.yml"] {
+        let text = std::fs::read_to_string(github().join("workflows").join(file));
+        let text = text.expect("a workflow").replace("\r\n", "\n");
+        let wrong = missed(
+            file,
+            &text,
+            &[
+                (
+                    "\non:\n",
+                    "\non:\n  schedule:\n    - cron: 17 2 * * *\n",
+                    "starts on `schedule`",
+                ),
+                (
+                    "\non:\n",
+                    "\non:\n  workflow_dispatch:\n",
+                    "starts on `workflow_dispatch`",
+                ),
+                (steps, cache("restore").as_str(), refused),
+                (steps, cache("save").as_str(), refused),
+                (steps, named.as_str(), ONLY_FUZZ),
+                (
+                    steps,
+                    number.as_str(),
+                    "the expression `github.run_id` isn't on our list",
+                ),
+            ],
+        );
+        assert!(wrong.is_empty(), "{file}: {}", wrong.join("\n"));
+    }
+}
+
+/// The fuzzing itself gets only what it needs.
+#[test]
+fn each_change_of_the_fuzzing_is_found() {
+    let text = std::fs::read_to_string(github().join("workflows").join(FUZZ));
+    let text = text.expect("a workflow").replace("\r\n", "\n");
+    let on = "isn't what `FUZZ_ON` says";
+    let more = "is more than the test allows";
+    let wrong = missed(
+        FUZZ,
+        &text,
+        &[
+            ("17 2 * * *", "* * * * *", on),
+            ("  workflow_dispatch:\n", "", on),
+            (
+                "  workflow_dispatch:\n",
+                "  workflow_dispatch:\n    inputs:\n      what:\n        type: string\n",
+                on,
+            ),
+            (
+                "  workflow_dispatch:\n",
+                "  workflow_dispatch:\n  pull_request:\n",
+                on,
+            ),
+            (
+                "  workflow_dispatch:\n",
+                "  workflow_dispatch:\n  pull_request_target:\n",
+                on,
+            ),
+            ("contents: read #", "contents: write #", more),
+            (
+                "    timeout-minutes: 90\n",
+                "      actions: read # to get the inputs\n    timeout-minutes: 90\n",
+                more,
+            ),
+            (
+                "cache/save@55cc8345",
+                "cache/save@55cc8346",
+                "another commit",
+            ),
+            ("cache/save@", "cache@", "isn't an action of our list"),
+            (
+                "          restore-keys: fuzz-parser-\n",
+                "          restore-keys: fuzz-parser-\n          fail-on-cache-miss: true\n",
+                "has `fail-on-cache-miss`",
+            ),
+            (
+                "          mkdir -p fuzz/corpus/parser",
+                "          echo ${{ github.run_id }}\n          mkdir -p fuzz/corpus/parser",
+                "the expression `github.run_id` isn't on our list",
+            ),
+            (
+                "fuzz-parser-${{ github.run_id }}",
+                "fuzz-parser-${{ github.token }}",
+                "the expression `github.token` isn't on our list",
+            ),
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
