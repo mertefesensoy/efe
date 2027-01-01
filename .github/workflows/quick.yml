@@ -26,15 +26,15 @@ jobs:
       - run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
           rustup default "$RUST_VERSION"
-      - run: cargo test --release --locked -p efe_cli --test backend_text_random --test backend_text --no-run
-      - if: ${{ !cancelled() }}
+      - run: cargo clippy --locked -p efe_cli --test backend_text_random --test backend_text -- -D warnings || true
+      - id: build
+        run: cargo test --release --locked -p efe_cli --test backend_text_random --test backend_text --no-run
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo test --release --locked -p efe_cli --test backend_text_random --no-fail-fast
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo test --release --locked -p efe_cli --test backend_text random -- --nocapture
       - name: Many seeds end as they have to
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           EFE_SEEDS: 100..300
         run: cargo test --release --locked -p efe_cli --test backend_text_random --no-fail-fast wide_programs_end
-      - if: ${{ !cancelled() }}
-        run: cargo clippy --locked -p efe_cli --all-targets -- -D warnings

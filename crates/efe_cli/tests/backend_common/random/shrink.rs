@@ -146,7 +146,7 @@ impl Work<'_> {
         loop {
             let before = files.clone();
             for file in [0, 1] {
-                let units = units(&files.0[file], 0..files.0[file].len());
+                let units = top(&files.0[file]);
                 for unit in units.into_iter().rev() {
                     let lines = &files.0[file];
                     let first = lines[unit.start].as_str();

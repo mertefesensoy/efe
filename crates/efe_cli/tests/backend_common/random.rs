@@ -506,7 +506,7 @@ impl Ty {
 }
 
 /// The ways to make a value.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Form {
     Add,
     Sub,
