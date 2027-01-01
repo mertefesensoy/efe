@@ -1,0 +1,57 @@
+// What a program does with texts that makes new ones. Without memory, each of these stops the program.
+
+import fail;
+import format;
+import joined;
+import offsets;
+import output;
+import raw;
+
+/// `a + b`. It takes `a`, and appends in place if nobody else holds it.
+pub fn join(a: u64, b: u64) -> u64 {
+    let n = raw.load64(a + 16) + raw.load64(b + 16);
+    made(joined.grow(a, b + 32, raw.load64(b + 16)), n)
+}
+
+/// `s[a..b]`, a text of its own. The bounds come as `offsets.slice` has them.
+pub fn slice(s: u64, a_code: u64, a: u64, b_code: u64, b: u64) -> u64 {
+    let end = if b_code == 0 { raw.load64(s + 16) } else { b };
+    offsets.slice(s, a_code, a, b_code, end);
+    copied(s + 32 + a, end - a)
+}
+
+/// A new text with the `n` bytes at `at`.
+fn copied(at: u64, n: u64) -> u64 {
+    let p = made(joined.make(n), n);
+    raw.copy(p + 32, at, n);
+    p
+}
+
+/// `p`, or an error if that is 0.
+fn made(p: u64, n: u64) -> u64 {
+    if p == 0 {
+        fail.memory(n);
+    }
+    p
+}
+
+// ----- The text of a value -----
+
+/// From here on, what goes to the output is collected, and `end` gives it back as a text. So `str(x)` is
+/// what `print` shows.
+pub fn begin() {
+    output.collect();
+}
+
+pub fn end() -> u64 {
+    made(output.collected(), 0)
+}
+
+/// The text `body` in the width that the format spec `s` asks for. It takes `body`. `numeric` is as in
+/// `format.padded`.
+pub fn padded(body: u64, s: u64, numeric: bool) -> u64 {
+    begin();
+    format.padded(body, s, numeric);
+    raw.drop(body);
+    end()
+}

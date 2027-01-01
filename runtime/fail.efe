@@ -2,6 +2,7 @@
 // check fails, with the operands. None of them returns: each computes the exact result
 // again for its message, and ends in `report.finish`.
 
+import letters;
 import output;
 import raw;
 import report;
@@ -534,4 +535,64 @@ fn misfit(s: u64, to: u64) {
 fn type_name(code: u64) -> u64 {
     if code == 1 { return raw.text("bool"); }
     if code > 10 { float(code) } else { name(code) }
+}
+
+// ----- Offsets into a text -----
+
+/// An offset is below 0, and `size` is its opposite.
+pub fn offset_below(size: u64) {
+    report.begin();
+    output.text(raw.text("a byte offset can't be negative: -"));
+    output.number(size);
+    report.finish(0);
+}
+
+/// The text has `n` bytes, and `i` is further on.
+pub fn offset_outside(i: u64, n: u64) {
+    report.begin();
+    output.text(raw.text("byte offset "));
+    output.number(i);
+    output.text(raw.text(" is out of range: the `str` has "));
+    output.number(n);
+    output.text(if n == 1 { raw.text(" byte") } else { raw.text(" bytes") });
+    report.finish(0);
+}
+
+pub fn slice_order(a: u64, b: u64) {
+    report.begin();
+    output.text(raw.text("the slice starts at byte "));
+    output.number(a);
+    output.text(raw.text(", after its end, byte "));
+    output.number(b);
+    report.finish(0);
+}
+
+/// The offset `i` is inside the letter that starts at `start`.
+pub fn inside_letter(s: u64, i: u64, start: u64) {
+    let end = start + letters.size(raw.load8(s + 32 + start));
+    report.begin();
+    output.text(raw.text("byte offset "));
+    output.number(i);
+    output.text(raw.text(" is inside the character `"));
+    strings.escaped(s, start);
+    output.text(raw.text("` (bytes "));
+    output.number(start);
+    output.text(raw.text(".."));
+    output.number(end);
+    output.byte(41);
+    report.finish_between(raw.text("slice at a character boundary: "), start, end);
+}
+
+// ----- Memory -----
+
+/// Windows has no memory for a text of `n` bytes. For 0, its length isn't known.
+pub fn memory(n: u64) {
+    report.begin();
+    output.text(raw.text("there isn't enough memory for a `str`"));
+    if n > 0 {
+        output.text(raw.text(" of "));
+        output.number(n);
+        output.text(raw.text(" bytes"));
+    }
+    report.finish(0);
 }

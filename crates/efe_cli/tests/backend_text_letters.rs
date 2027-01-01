@@ -1,6 +1,6 @@
-//! The parts of the runtime for text that are written on plain numbers, `runtime/letters.efe` and
-//! `runtime/decimals.efe`, run by the interpreter: against the standard library of Rust for UTF-8 and UTF-16,
-//! and against the lexer for what a literal has to escape.
+//! The parts of the runtime that are written on plain numbers, `runtime/letters.efe`, `decimals.efe` and
+//! `sizes.efe`, run by the interpreter: against the standard library of Rust for UTF-8 and UTF-16, and against
+//! the lexer for what a literal has to escape.
 
 mod backend_common;
 
@@ -205,5 +205,43 @@ fn main() {{
         }
         want.push('\n');
     }
+    assert_eq!(run(&tool, &[]), want);
+}
+
+/// Each number of bytes up to 2^20 gets the smallest size that holds it, and no size is missing.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn sizes_of_blocks() {
+    let tool = compile_tool_in(
+        "runtime",
+        "import sizes;
+fn main() {
+    let mut k: u64 = 1;
+    while k < 77 {
+        print(sizes.size(k));
+        k = k + 1;
+    }
+    let mut n: u64 = 1;
+    let mut want: u64 = 1;
+    while n <= 1048576 {
+        if n > sizes.size(want) { want = want + 1; }
+        if sizes.class(n) != want || sizes.room(n) != sizes.size(want) { print(\"wrong\", n); }
+        n = n + 1;
+    }
+    print(want, sizes.room(1048577), sizes.room(1052672), sizes.room(1052673));
+    print(sizes.grown(1), sizes.grown(64), sizes.grown(65), sizes.grown(281474976710656));
+}
+",
+    );
+    let mut want = String::new();
+    for size in (1..=32).map(|k| k * 16) {
+        writeln!(want, "{size}").unwrap();
+    }
+    for unit in (7..=17).map(|power| 1 << power) {
+        for steps in 5..=8 {
+            writeln!(want, "{}", steps * unit).unwrap();
+        }
+    }
+    want += "76 1052672 1052672 1056768\n64 64 128 281474976710656\n";
     assert_eq!(run(&tool, &[]), want);
 }

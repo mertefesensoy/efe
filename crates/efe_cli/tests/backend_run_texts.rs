@@ -8,10 +8,10 @@
 mod backend_common;
 
 use std::fmt::Write;
-use std::process::Command;
 use std::sync::OnceLock;
 
-use backend_common::native::{Cases, WHICH, build, folder, interpreter, output, show, write};
+use backend_common::lines;
+use backend_common::native::{Cases, WHICH, build, output, show};
 use backend_common::random::seeds;
 use backend_common::{Program, compile_tool, compile_with, program, raw, runtime};
 use efe_interp::{Options, Stop};
@@ -121,40 +121,11 @@ const TYPES: [(&str, u64, &str); 16] = [
     ("f8e5m2", 16, "to_bits(X)"),
 ];
 
-/// Runs lines natively and in the interpreter: what stands for a line in each, and how to name it. Lines that
-/// fit one program of the backend go together.
 #[track_caller]
 fn same_lines(test: &str, lines: &[(String, String)]) {
-    let mut programs = Vec::new();
-    for part in lines.chunks(400) {
-        for native in [true, false] {
-            let mut source = String::from("fn main() {\n");
-            for line in part {
-                writeln!(source, "    {}", if native { &line.0 } else { &line.1 }).unwrap();
-            }
-            programs.push(program(&format!("{source}}}\n")));
-        }
-    }
-    let (native, want): (Vec<_>, Vec<_>) = programs
-        .into_iter()
-        .enumerate()
-        .partition(|(n, _)| n % 2 == 0);
-    let native: Vec<Program> = native.into_iter().map(|p| p.1).collect();
-    for ((n, got), (_, want)) in compiled(&native).iter().enumerate().zip(&want) {
-        let folder = folder(&format!("{test}{n}"));
-        write(&folder, want);
-        let want = output(&mut interpreter(&folder, want));
-        assert_eq!(want.status.code(), Some(0), "{}", show(&want));
-        let ran = output(&mut Command::new(build(&folder, got, &str::to_owned)));
-        let texts = [&want, &ran].map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-        let [want, got] = &texts;
-        for (k, (got, want)) in got.lines().zip(want.lines()).enumerate() {
-            assert_eq!(got, want, "{test}: {}", lines[n * 400 + k].1);
-        }
-        assert_eq!(got.lines().count(), want.lines().count(), "{}", show(&ran));
-        assert_eq!(ran.status.code(), Some(0), "{}", show(&ran));
-        assert!(ran.stderr.is_empty(), "{}", show(&ran));
-    }
+    lines::same_lines(test, lines, &compiled, &|folder, got| {
+        build(folder, got, &str::to_owned)
+    });
 }
 
 /// `parse` of a text in every type that can hold it.

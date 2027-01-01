@@ -76,6 +76,7 @@ const RUNTIME: Files = files![
     "floats.efe",
     "format.efe",
     "letters.efe",
+    "offsets.efe",
     "output.efe",
     "parse.efe",
     "power.efe",
