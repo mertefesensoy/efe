@@ -147,7 +147,17 @@ small one 15 times. In the review on Linux these were about 3, 5 to 6 and 19 tim
 ([run 53146362494](https://github.com/mertefesensoy/efe/actions/runs/53146362494)). That program grows from 27,648 to 39,936 bytes, because the allocator and the way to a console are then part of every
 program. Three tests need a line changed for that: which marks a text may have (`backend_common/scan.rs`, `backend_text.rs`), and which `GetLastError` a fault replaces (`backend_run.rs`).
 
-**Not checked:** what a console shows, by eye. Rust 1.85 and a debug build, which `quick` doesn't have. Nobody has attacked the sizes yet. `raw.write_console` with more than one process on
+**An independent check** by an agent that wrote none of it. No program read or wrote memory that wasn't its own.
+
+- **In Python,** with the runtime's own files translated and each sum, product and address checked: every size of a block up to 2^21, 662 runs of the allocator, also while Windows gives no memory, 3.36 million texts
+  for `parse` and 700,000 formats against exact fractions, and 8,611 texts and slices. None was wrong.
+- **Natively on Windows:** `backend_run_check.rs` compares 3,928 values and over 1,000 errors of `parse`, 1,976 formats and 713 widths with the interpreter. The values also have to be those in `backend_files/check/`, which come from Python's
+  exact fractions. They were made once, and the files themselves are the reference.
+- **Planted faults:** 25. The tests above noticed 15, and those of the check 7 more, among them two that used memory wrongly. Three stay unnoticed natively: the rest of a chunk is lost, which wastes memory; a text isn't dropped
+  when its length would pass 2^47, which no real text reaches; and one that changes nothing.
+- **It found one thing to correct before the missing lines go into their files:** `raw.is_console` compares 64 bits of an answer of which Windows promises only 32.
+
+**Not checked:** what a console shows, by eye. Rust 1.85 and a debug build, which `quick` doesn't have. `raw.write_console` with more than one process on
 the console. The speed of `parse`, formats and the allocator.
 
 **What is left:**
