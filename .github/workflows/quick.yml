@@ -1,36 +1,107 @@
-# A quick check of each push to a branch that is being worked on. It says within minutes what
-# ci.yml says later, when the work is a pull request. ci.yml stays the one that counts: it also
-# has the debug tests, macOS and Rust 1.85.
-#
-# It leaves the program `efe.exe` behind, so nobody has to build it to try something.
+# Throwaway: faults planted in the parser, and what the steps of fuzz.yml make of them. Never merged.
 name: quick
 
 on:
   push:
-    branches: ['lane/**', 'wave/**']
+    branches: [lane/check-G2-faults]
 
-# No right for the whole file. Each job names the ones it needs, and why.
 permissions: {}
 
-# A new push cancels the older run of the same branch.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: never
-  # The same as in ci.yml.
-  RUST_VERSION: 1.95.0
-  # What a debug build has and a release build hasn't.
-  CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
+  RUST_VERSION: nightly-2026-12-15
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  linux:
-    name: fmt, clippy and all tests in release (Linux)
+  # A first night: no inputs of an earlier one.
+  find:
+    name: find ${{ matrix.fault }}
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [pattern, hole, span, time]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # to check out the repository
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and cargo-fuzz
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cargo install cargo-fuzz --version =0.13.2 --locked
+      - run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
+      - name: Plant the fault and add the seeds
+        run: |
+          git apply g2check/${{ matrix.fault }}.patch
+          mkdir -p fuzz/corpus/parser fuzz/seeds
+          find compiler crates examples runtime std -name '*.efe' -size -8193c | while read -r file; do
+            cp "$file" "fuzz/seeds/$(echo "$file" | tr / -)"
+          done
+      - name: Fuzz
+        id: fuzz
+        run: |
+          export CARGO_NET_OFFLINE=true
+          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
+            -max_total_time=3000 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
+      - name: Make the finding small
+        if: ${{ failure() }}
+        run: |
+          export CARGO_NET_OFFLINE=true
+          for found in fuzz/artifacts/parser/*; do
+            [ -f "$found" ] || continue
+            timeout 900 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=300 || true
+          done
+          find fuzz/artifacts -name 'minimized-from-*' -printf '%s %p\n' | sort -n | tail -n +2 | cut -d ' ' -f 2- | xargs -r rm
+          for found in fuzz/artifacts/parser/*; do
+            [ -f "$found" ] || continue
+            echo "$found"
+            head -c 2000 "$found" | od -A d -c
+          done
+      - name: Use the finding as fuzzing.md says
+        if: ${{ failure() && matrix.fault != 'time' }}
+        run: |
+          small=$(ls fuzz/artifacts/parser/minimized-from-* 2>/dev/null | head -1)
+          [ -n "$small" ] || small=$(ls fuzz/artifacts/parser/* | head -1)
+          echo "== only this text, as the page says"
+          cargo fuzz run --sanitizer none parser "$small" 2>&1 | grep -a 'planted\|escapes\|panicked\|ERROR' | head -5
+          cp "$small" fuzz/found/planted
+          echo "== the normal test with the fault"
+          cargo test --release -p efe_parser --test fuzz everything_the_fuzzer_found 2>&1 | grep -a 'panicked\|planted\|escapes\|test result' || true
+          git apply -R g2check/${{ matrix.fault }}.patch
+          echo "== the normal test without it"
+          cargo test --release -p efe_parser --test fuzz everything_the_fuzzer_found 2>&1 | grep -a 'panicked\|test result' || true
+      - name: A text that takes too long
+        if: ${{ !cancelled() && matrix.fault == 'time' }}
+        run: |
+          export CARGO_NET_OFFLINE=true
+          rm -rf fuzz/artifacts/parser/*
+          python3 -c "print('const C = ' + '(' * 46 + 'x' + ')' * 46 + ';')" > slow
+          echo "== with -timeout=10, as in the step Fuzz"
+          time cargo fuzz run --sanitizer none parser slow -- -timeout=10 2>&1 | grep -av '^ *#' | tail -12
+          ls -l fuzz/artifacts/parser
+          echo "== tmin as in fuzz.yml"
+          for found in fuzz/artifacts/parser/*; do
+            time timeout 900 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=300 2>&1 | tail -15 || true
+            echo "== tmin with -timeout=10"
+            time timeout 600 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=120 -timeout=10 2>&1 | tail -15 || true
+            break
+          done
+          ls -l fuzz/artifacts/parser
+
+  # What cmin makes of the kept inputs when many of them reach a new fault.
+  keep:
+    name: the kept inputs after a red night
     runs-on: ubuntu-latest
     permissions:
       contents: read # to check out the repository
@@ -39,69 +110,43 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust with rustfmt and clippy
+      - name: Install Rust and cargo-fuzz
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # The tests run even if clippy complains, so one push shows both.
-      - name: All tests
-        if: ${{ !cancelled() }}
-        run: cargo test --release --locked --workspace --no-fail-fast
-      - name: The slow tests of the backend's text, and what efe build covers
-        if: ${{ !cancelled() }}
-        run: cargo test --release --locked -p efe_cli --no-fail-fast --test 'backend_text*' --test docs -- --ignored
-      # Somebody who can't build has no other way to see what an expected file would be now. It is
-      # only a proposal: each line of it has to be right for a reason before it goes into the repository.
-      - name: What the expected files would be now
-        if: ${{ failure() }}
-        env:
-          EFE_BLESS: 1
+          cargo install cargo-fuzz --version =0.13.2 --locked
+      - run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
+      - name: A quiet night of eight minutes
         run: |
-          cargo test --release --locked --workspace --no-fail-fast > /dev/null 2>&1 || true
-          cargo test --release --locked -p efe_cli --no-fail-fast --test 'backend_text*' -- --ignored > /dev/null 2>&1 || true
-          git diff --binary > expected.patch
-          git diff --stat
-      - name: Keep them
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: expected
-          path: expected.patch
-          retention-days: 7
-
-  # The tests that start a real .exe. .github/native-tests.sh says which, and splits them.
-  windows:
-    name: native tests ${{ matrix.part }} of 2 (Windows)
-    runs-on: windows-latest
-    permissions:
-      contents: read # to check out the repository
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust with clippy
+          export CARGO_NET_OFFLINE=true
+          mkdir -p fuzz/corpus/parser fuzz/seeds
+          find compiler crates examples runtime std -name '*.efe' -size -8193c | while read -r file; do
+            cp "$file" "fuzz/seeds/$(echo "$file" | tr / -)"
+          done
+          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
+            -max_total_time=480 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1 2>&1 | grep -a 'INITED\|stat::\|Done'
+          cargo fuzz cmin --sanitizer none parser fuzz/corpus/parser -- -max_len=8192 2>&1 | grep -a MERGE-OUTER
+          echo "KEPT after the quiet night: $(ls fuzz/corpus/parser | wc -l)"
+          cp -r fuzz/corpus/parser before
+      - name: The night after a change with two faults
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
-          rustup default "$RUST_VERSION"
-      - run: cargo build --release --locked -p efe_cli
-      - name: Keep efe.exe
-        if: matrix.part == 1
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: efe-windows
-          path: target/release/efe.exe
-          if-no-files-found: error
-          retention-days: 7
-      - name: Run this part of the tests
-        run: bash .github/native-tests.sh ${{ matrix.part }} 2
-      # Linux never compiles what is only for Windows.
-      - name: clippy
-        if: ${{ !cancelled() && matrix.part == 2 }}
-        run: cargo clippy --locked -p efe_cli --all-targets -- -D warnings
+          export CARGO_NET_OFFLINE=true
+          git apply g2check/common.patch
+          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
+            -max_total_time=3600 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict > night.txt 2>&1 && echo "GREEN?" || echo "red, as it has to be"
+          grep -a 'planted' night.txt | head -3
+          echo "ARTIFACTS that are uploaded (before cmin): $(ls fuzz/artifacts/parser)"
+          cargo fuzz cmin --sanitizer none parser fuzz/corpus/parser -- -max_len=8192 > cmin.txt 2>&1 || true
+          grep -a 'MERGE-OUTER: \(success\|[0-9]\)' cmin.txt | tail -4
+          echo "different faults that cmin met:"; grep -ao 'planted: [a-z-]*' cmin.txt | sort | uniq -c
+          echo "KEPT after the red night: $(ls fuzz/corpus/parser | wc -l)"
+          echo "ARTIFACTS after cmin: $(ls fuzz/artifacts/parser | wc -l)"
+      - name: What the next night starts with
+        run: |
+          export CARGO_NET_OFFLINE=true
+          git apply -R g2check/common.patch
+          for c in before fuzz/corpus/parser; do
+            echo "== $c: $(ls $c | wc -l) files"
+            cargo fuzz run --sanitizer none parser $c -- -runs=0 -max_len=8192 2>&1 | grep -a 'INITED\|DONE'
+          done
+          echo "of the inputs before, with f-strings: $(grep -la 'f"' before/* | wc -l), with match: $(grep -la 'match' before/* | wc -l)"
