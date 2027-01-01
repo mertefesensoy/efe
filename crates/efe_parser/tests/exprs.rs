@@ -508,8 +508,8 @@ fn a_hole_holds_one_expression() {
     assert!(found[0].0.contains("expected an expression"), "{found:?}");
 }
 
-/// The placeholder for a value that is missing lies inside the hole. `diags` and `parsed` check that
-/// each child lies inside its parent.
+/// The placeholder for a value that is missing lies inside the hole. `diags` checks that
+/// each child lies inside its parent and that the parts of the string don't overlap.
 #[test]
 fn a_hole_without_a_value_keeps_its_place() {
     // Found by the fuzzing. Only a comment is no value, and the lexer says so.

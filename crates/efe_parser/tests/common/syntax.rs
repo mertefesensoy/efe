@@ -35,6 +35,7 @@ fn positions(src: &str) -> Vec<Option<(u32, u32)>> {
 /// Tree:
 /// - every span is in bounds and on char boundaries, with `start <= end`;
 /// - every parent span contains every child span;
+/// - the parts of an `f"…"` stand one behind the other, after its `f"`;
 /// - the file span is the whole source.
 ///
 /// Diagnostics:
@@ -377,6 +378,24 @@ impl SpanCheck<'_> {
                 self.expr(span, wrt);
             }
             ExprKind::Interp(parts) => {
+                // Behind the `f"`. Each part begins where the one before has ended, or later.
+                let mut end = span.start + 2;
+                let mut follows = |at: Span| {
+                    let src = self.src;
+                    assert!(end <= at.start, "{at:?} begins before {end} in {src:?}");
+                    end = at.end;
+                };
+                for part in parts {
+                    match part {
+                        efe_parser::InterpPart::Text { span: at, .. } => follows(*at),
+                        efe_parser::InterpPart::Hole { expr, spec } => {
+                            follows(expr.span);
+                            if let Some((_, at)) = spec {
+                                follows(*at);
+                            }
+                        }
+                    }
+                }
                 for part in parts {
                     match part {
                         efe_parser::InterpPart::Text { span: at, .. } => {
