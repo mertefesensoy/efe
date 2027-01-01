@@ -167,10 +167,10 @@ impl Item {
             Item::Text => 22,
             Item::Number(_, code) => code,
         };
-        if random.below(2) == 0 {
-            format!("h{r} ")
-        } else {
-            format!("e{r} {node} ")
+        match random.below(3) {
+            0 => format!("h{r} "),
+            1 => format!("e{r} 21 "),
+            _ => format!("e{r} {node} "),
         }
     }
 }
@@ -207,7 +207,7 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
         script += &if inside == 0 {
             item.empty(r, random)
         } else {
-            format!("h{r} ")
+            [format!("h{r} "), format!("e{r} 21 ")][random.below(2)].clone()
         };
     }
     for _ in 0..steps {
@@ -344,6 +344,108 @@ fn random_lists() {
     for (n, (got, want)) in compiled(&natives).iter().zip(&wants).enumerate() {
         agrees_as(&format!("random_lists{n}"), want, got);
     }
+}
+
+/// Lists of numbers without a type, whole ones and floats. No typed program has one. So no interpreter says what is right
+/// here, but a second version of the lists in Rust does. Each item shows as the number that it is, and a list that once got
+/// a float has the type of floats without a type (19), also when whole numbers came first.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn numbers_without_a_type() {
+    // Its code and payload, and its text. Marks of `/` (32) and of bit operations (64) change nothing here.
+    let items = [
+        (17, 5, "5"),
+        (17, u64::MAX, "-1"),
+        (18, 1 << 63, "9223372036854775808"),
+        (17 + 32, 3, "3"),
+        (18 + 64, u64::MAX, "18446744073709551615"),
+        (19, 1.5_f64.to_bits(), "1.5"),
+        (19, (-0.0_f64).to_bits(), "-0.0"),
+        (19, 1e300_f64.to_bits(), "1e300"),
+        (19, f64::NAN.to_bits(), "NaN"),
+    ];
+    let random = &mut Random(99);
+    let mut parts = Vec::new();
+    let mut want = String::new();
+    // Lists that got a float after whole numbers.
+    let mut changed = 0;
+    for _ in 0..100 {
+        // For each of three lists its items and the code of its type.
+        let mut lists = [(Vec::new(), 21), (Vec::new(), 21), (Vec::new(), 21)];
+        let mut script = String::from("h0 e1 21 h2 ");
+        for _ in 0..40 {
+            let (r, other) = (random.below(3), random.below(3));
+            let (code, payload, text) =
+                items[random.below(if random.below(3) == 0 { 9 } else { 5 })];
+            let n = lists[r].0.len();
+            let i = random.below(n + 1);
+            let kind = if code == 19 { 19 } else { 17 };
+            let op = random.below(8);
+            let before = lists[r].1;
+            match op {
+                0..=2 => {
+                    write!(script, "p{r} n{code} {payload} ").unwrap();
+                    lists[r].0.push(text);
+                }
+                3 => {
+                    write!(script, "i{r} 6 {i} n{code} {payload} ").unwrap();
+                    lists[r].0.insert(i, text);
+                }
+                4 if i < n => {
+                    write!(script, "s{r} 6 {i} n{code} {payload} ").unwrap();
+                    lists[r].0[i] = text;
+                }
+                5 if i < n => {
+                    write!(script, "d{r} 6 {i} ").unwrap();
+                    lists[r].0.remove(i);
+                }
+                6 if other != r && n < 40 => {
+                    write!(script, "c{r} {other} ").unwrap();
+                    let (more, its) = lists[other].clone();
+                    lists[r].0.extend(more);
+                    lists[r].1 = if before == 21 { its } else { before };
+                    if its == 19 {
+                        lists[r].1 = 19;
+                    }
+                }
+                7 if other != r => {
+                    // A slice, or one more holder.
+                    if random.below(2) == 0 {
+                        write!(script, "l{other} {r} 6 {i} 0 0 ").unwrap();
+                        lists[other] = (lists[r].0[i..].to_vec(), before);
+                    } else {
+                        write!(script, "={other} {r} ").unwrap();
+                        lists[other] = lists[r].clone();
+                    }
+                }
+                _ => {}
+            }
+            if op < 5 && (op < 4 || i < n) {
+                lists[r].1 = if before == 19 { 19 } else { kind };
+            }
+            changed += usize::from(before == 17 && lists[r].1 == 19);
+            let (shown, of) = &lists[r];
+            write!(script, "a{r} T{r} ").unwrap();
+            writeln!(want, "{} [{}]", shown.len(), shown.join(", ")).unwrap();
+            let of = Type::Plain(*of).shown();
+            writeln!(want, "{of}").unwrap();
+        }
+        // Each list is equal to itself, unless it has a NaN.
+        for (r, (shown, _)) in lists.iter().enumerate() {
+            write!(script, "E{r} {r} ").unwrap();
+            writeln!(want, "{}", !shown.contains(&"NaN")).unwrap();
+        }
+        want += "0\n\n";
+        parts.push(script + "q");
+    }
+    println!("{changed} times a list of whole numbers got a float");
+    assert!(changed > 50);
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let out = scripts("numbers_without_a_type", &parts);
+    for (n, (got, want)) in out.lines().zip(want.lines()).enumerate() {
+        assert_eq!(got, want, "line {n}");
+    }
+    assert_eq!(out.len(), want.len());
 }
 
 // ----- Deep lists, and types -----
@@ -606,6 +708,9 @@ fn full_blocks() {
         assert!((70..=74).contains(&neighbours), "{out}");
         assert_eq!(rest, "0\n\n", "{out}");
     }
+    // A list that grows goes to blocks of 64 bytes, 128, and so on. The last one holds 1,000,000 items, and has 2^23.
+    let out = scripts("full_blocks", &["h0 g0 1000 q", "e0 6 g0 1000000 q"]);
+    assert_eq!(out, "8\n0\n\n18\n0\n\n");
 }
 
 /// Windows gives no more blocks from some point on. Then each function stops with a message, and the program has

@@ -104,12 +104,14 @@ fn step(op: u64) {
         let mut i: u64 = 0;
         while i < 8 { replace(i, 0); i = i + 1; }
         output.number(raw.load64(raw.state() + 656));
+        if raw.load64(raw.state() + 760) != 0 { output.text(raw.text(" and not as many bytes back as were taken")); }
         output.byte(10);
         return;
     }
     if op == 69 { let a = slot(number()); equal(a, slot(number())); return; }
     if op == 74 { let a = slot(number()); joins(a, slot(number())); return; }
     if op == 119 { raw.store64(raw.state() + 648, number() + 1); return; }
+    if op == 84 { let xs = slot(number()); shown(raw.load64(raw.load64(xs + 8) + 32)); output.byte(10); return; }
     let r = number();
     if op == 75 { replace(r, node(number())); return; }
     if op == 76 { let of = slot(number()); replace(r, types.list_of(of)); return; }
@@ -131,6 +133,7 @@ fn step(op: u64) {
     }
     if op == 122 { one(xs, lists.last(xs)); }
     if op == 114 { set_slot(r, many(xs, number())); }
+    if op == 103 { set_slot(r, moves(xs, number())); }
     if op == 121 { set_slot(r, nested(xs, number())); }
     if op == 117 { set_slot(r, texts(xs, number())); }
     if op == 105 { let c = number(); let i = number(); item(); set_slot(r, lists.insert(xs, c, i, slot(8), slot(9))); }
@@ -174,6 +177,22 @@ fn many(list: u64, n: u64) -> u64 {
         xs = lists.push(xs, 6, i);
         i = i + 1;
     }
+    xs
+}
+
+/// The same, and shows how often the list went to another block.
+fn moves(list: u64, n: u64) -> u64 {
+    let mut xs = list;
+    let mut i: u64 = 0;
+    let mut times: u64 = 0;
+    while i < n {
+        let old = xs;
+        xs = lists.push(xs, 6, i);
+        if xs != old { times = times + 1; }
+        i = i + 1;
+    }
+    output.number(times);
+    output.byte(10);
     xs
 }
 

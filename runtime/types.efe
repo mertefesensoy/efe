@@ -41,9 +41,12 @@ pub fn joined(a: u64, b: u64) -> u64 {
     let lacks = compared(a, b);
     if lacks == 4 { return 0; }
     if lacks == 3 { return mixed(a, b); }
-    let p = if lacks == 1 { b } else { a };
-    raw.keep(p);
-    p
+    if lacks == 1 {
+        raw.keep(b);
+        return b;
+    }
+    raw.keep(a);
+    a
 }
 
 /// Whether `a` says all that `b` says.
@@ -138,9 +141,8 @@ fn mixed(a: u64, b: u64) -> u64 {
                 stack = pending.push(stack, v, w, new);
                 made = pending.push(made, new, 0, 0);
             } else {
-                let old = if part == 1 { w } else { v };
-                raw.keep(old);
-                raw.store64(p + 32 + i * 8, old);
+                if part == 1 { raw.keep(w); } else { raw.keep(v); }
+                raw.store64(p + 32 + i * 8, if part == 1 { w } else { v });
             }
             i = i + 1;
         }
