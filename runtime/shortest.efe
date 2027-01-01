@@ -44,7 +44,7 @@ fn nearest_single(bits: u64) -> u64 {
     let exponent = bits / 0x10000000000000 % 2048;
     let fraction = bits % 0x10000000000000;
     if exponent == 2047 {
-        let size = if fraction > 0 { 0x7FC00000 } else { 0x7F800000 };
+        let size: u64 = if fraction > 0 { 0x7FC00000 } else { 0x7F800000 };
         return sign + size;
     }
     // An `f32` counts its exponent from 896 further up, and has 29 bits less behind it. A carry out of
