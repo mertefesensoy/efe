@@ -1,6 +1,6 @@
 //! Every op and built-in against hand-computed values. Inputs are chosen so
 //! the exact results are known (`exp(0)`, `sqrt(4)`), so the expected text
-//! doesn't depend on the platform's math library.
+//! doesn't depend on how the math functions compute. `own_math.rs` tests those.
 
 mod common;
 
