@@ -39,7 +39,7 @@ tool or a library that the build uses.
 | Protects today | How it was checked |
 |---|---|
 | No library from anywhere else. `Cargo.lock` has seven packages, all in this repository | Read |
-| Every action is GitHub's own and named by a commit hash. Each job has only the rights that it needs, and no checkout leaves a token behind ([the list](workflows.md)) | Test `workflows.rs`, and the planted faults in the record |
+| Every action is GitHub's own and named by the commit hash that a test has on its list. Each job has only the rights that it needs, and no checkout leaves a token behind ([the list](workflows.md)) | Test `workflows.rs`, and the planted faults in the record |
 | A pull request from a copy of the repository can only read, and there are no secrets that it could take. Whoever contributes for the first time needs an approval before anything runs | Asked: no secrets, no variables, no self-hosted machines, approval for first-time contributors |
 | No build takes files from a cache, so an earlier run can't leave something for a release | Read: no cache in any workflow. Asked: no cache exists |
 | GitHub looks for passwords and keys in commits, and blocks a push with one | Asked: both are on. Not tried with a real key |
@@ -52,7 +52,7 @@ tool or a library that the build uses.
 | The owner's commits and tags aren't signed, so the name in them proves nothing. Only a merge on GitHub's page has GitHub's signature | Asked, for the last 30 commits on `main`: 5 are signed. Checked for the tag `v0.1.0` |
 | Rust, the machines of GitHub and their tools are trusted. Rust is pinned to a version and not to a hash | Read |
 | **A pull request with a red run can be merged.** The rule for `main` doesn't ask for a green check | Asked |
-| A command in a workflow that downloads something and starts it. The test for the workflows can't see that, but for the four jobs of a release that it holds word for word. The other jobs can only read | Read |
+| A command in a workflow that downloads something and starts it. The test for the workflows refuses a changed command only in `release.yml`. The jobs of the other workflows can only read | Read |
 | A hidden change that everybody reads over. Every change is public, but that helps only if somebody looks | |
 
 ## 2. Somebody who uses Efe
@@ -155,7 +155,7 @@ loaded at a random address too, and on Linux its stack can't run as code (run: t
 | A draft stays only if GitHub shows exactly the five files with their sizes. Otherwise the workflow deletes it. If that fails too, it stops with an error and the draft is still there, for the owner to delete | Run with a tool that plays GitHub, and never with a real draft |
 | A version that has a release or a draft is neither signed nor offered again | The same |
 | The tag has to fit the version, and its commit has to be on `main`. That stops a mistake, and nobody who may push a tag: the check is in the same commit as the rest | Read `release.yml`. It ran for 0.1.0. Test `workflows.rs` holds the step |
-| The build has no write access. The three jobs that sign or may write (`unreleased`, `attest`, `draft`) check out nothing and run no script of ours | Test `workflows.rs`, which holds every word of them |
+| The build has no write access. The three jobs that sign or may write (`unreleased`, `attest`, `draft`) check out nothing and run no script of ours | Test `workflows.rs`, which compares every word of the jobs in `release.yml`, and the commits of their actions with a list. It doesn't compare the scripts that the other jobs start |
 | The Linux file is built in a container that is pinned by its digest | Read `old-linux.sh` |
 | The program that `efe build` makes of `primes.efe` has to have the same bytes on all four systems, or there is no release | Run |
 | A draft is public only after the owner has pressed the button | Read |

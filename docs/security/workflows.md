@@ -12,16 +12,19 @@ GitHub's machines test Efe and build its releases. This page says what they may 
   repository.
 - **Everything else is on a list too:** the actions and what they are told, the events that start a workflow, the machines, the keys, the variables, and
   what may stand in `${{ … }}`. In a `run:` only `matrix.…` may, because GitHub puts the value into the script before the shell reads it.
-- **Four jobs of `release.yml` are held word for word:** `check`, `unreleased`, `attest` and `draft`. They decide what is signed and offered.
-  Only a tag that starts with `v` may start them.
+- **Every job of `release.yml` is held word for word,** and that file may have no other job. The commits of the actions are compared with the list of actions, for all
+  workflows. The scripts in `release/` that these jobs start aren't compared.
+- **A release starts only with a tag that begins with `v`.** In a pull request the same workflow runs without `unreleased`, `attest` and `draft`.
 
 `crates/efe_cli/tests/workflows.rs` checks all of this, in every run of the tests. It reads a small part of YAML, and only plain ASCII. What it doesn't know is an
 error, so a new key or event needs a line there, and a change in a held job needs the same change in `tests/workflows/held-jobs.txt`.
 
 **What the test can't see:**
 
-- **What a command in a `run:` does.** One that downloads something and starts it, as `curl … | bash` or `docker run` do, passes in every job but the four
-  held ones. Those other jobs can only read, and that limits the harm. Only reading the change helps.
+- **What a command in a `run:` does.** One that downloads something and starts it, as `curl … | bash` or `docker run` do, passes in every workflow but
+  `release.yml`. The jobs of the others can only read, and that limits the harm. Only reading the change helps.
+- **A stranger's text that reaches a command without `${{ … }}`.** Variables such as `$GITHUB_HEAD_REF` and the file `$GITHUB_EVENT_PATH` hold text that the author of a pull request
+  chose. A command must never run it as code.
 - What a script of the repository or an action does, and whether a hash belongs to its version.
 - A wrong change that is made in the test and its lists as well.
 
@@ -67,7 +70,8 @@ A pinned action gets no fixes by itself, so somebody has to look at the releases
 
 2. Look for the same hash behind the tag on GitHub's page of that repository. A hash from a **fork** opens under the address
    of the original too, so a hash that somebody sends you proves nothing.
-3. Change the hash and the comment in every workflow, and the table above. The test can't see whether the two belong together.
+3. Change the hash and the comment in every workflow, in the list `ACTIONS` of `crates/efe_cli/tests/workflows.rs`, and in the table above. All workflows use the same
+   version of an action. The test compares them with its list, and can't see whether the hash belongs to the version.
 
 ## What isn't pinned
 
