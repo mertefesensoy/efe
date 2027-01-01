@@ -1,0 +1,13 @@
+diff --git a/crates/efe_parser/src/parser/items.rs b/crates/efe_parser/src/parser/items.rs
+index 5bc4a79..5cfe5b3 100644
+--- a/crates/efe_parser/src/parser/items.rs
++++ b/crates/efe_parser/src/parser/items.rs
+@@ -259,7 +259,7 @@ impl<'a> Parser<'a, '_> {
+             bounds.push(Bound {
+                 var,
+                 kind,
+-                span: Span::new(var.span.start, tok.span.end),
++                span: Span::new(if bounds.len() == 2 { tok.span.start } else { var.span.start }, tok.span.end),
+             });
+             if self.eat(TokenKind::Comma).is_none() {
+                 break;

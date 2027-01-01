@@ -1,0 +1,20 @@
+diff --git a/crates/efe_parser/src/parser/exprs.rs b/crates/efe_parser/src/parser/exprs.rs
+index 66fa45f..13dc4f5 100644
+--- a/crates/efe_parser/src/parser/exprs.rs
++++ b/crates/efe_parser/src/parser/exprs.rs
+@@ -882,6 +882,7 @@ impl<'a> Parser<'a, '_> {
+             return self.group_too_deep();
+         }
+         let tok = self.bump();
++        assert!(false, "planted: f-string");
+         // The text starts after `f"`.
+         let base = tok.span.start + 2;
+         let mut parts = Vec::new();
+@@ -1304,6 +1305,7 @@ impl<'a> Parser<'a, '_> {
+             return self.rest_too_deep(self.cur().span.start);
+         }
+         let start = self.bump().span.start;
++        assert!(false, "planted: match");
+         let scrutinee = self.parse_header_expr();
+         if !self.at(TokenKind::LBrace) {
+             let e = self.match_without_arms(start);

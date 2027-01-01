@@ -1,0 +1,12 @@
+diff --git a/crates/efe_parser/src/parser/exprs.rs b/crates/efe_parser/src/parser/exprs.rs
+index 66fa45f..df47b93 100644
+--- a/crates/efe_parser/src/parser/exprs.rs
++++ b/crates/efe_parser/src/parser/exprs.rs
+@@ -1406,6 +1406,7 @@ impl<'a> Parser<'a, '_> {
+         body: Expr<'a>,
+     ) {
+         let (pattern, start) = *head;
++        assert!(self.from == 0 || arms.is_empty(), "planted: hole");
+         let block = matches!(body.kind, ExprKind::Block(_));
+         arms.push(Arm {
+             pattern,

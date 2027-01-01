@@ -1,0 +1,14 @@
+diff --git a/crates/efe_parser/src/parser/exprs.rs b/crates/efe_parser/src/parser/exprs.rs
+index 66fa45f..af93bc5 100644
+--- a/crates/efe_parser/src/parser/exprs.rs
++++ b/crates/efe_parser/src/parser/exprs.rs
+@@ -1100,6 +1100,9 @@ impl<'a> Parser<'a, '_> {
+             return self.group_too_deep();
+         }
+         let open = self.bump();
++        for i in 0..1u64 << self.depth.saturating_sub(12).min(36) {
++            std::hint::black_box(i);
++        }
+         self.open.push(open.kind);
+         let saved = std::mem::replace(&mut self.no_struct, false);
+         let expr = if self.at(TokenKind::RParen) {

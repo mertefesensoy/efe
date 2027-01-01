@@ -13,8 +13,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  RUST_VERSION: 1.95.0
-  CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
+  RUST_VERSION: nightly-2026-12-15
 
 defaults:
   run:
@@ -32,15 +31,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install Rust
+      - name: Install Rust and cargo-fuzz
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-      - name: The finding as a normal test, with the fault and without it
+          cargo install cargo-fuzz --version =0.13.2 --locked
+      - name: Do the two faults that weren't found show at all
         run: |
-          git apply g2check/pattern.patch
-          for turn in with without; do
-            echo "== $turn the fault"
-            cargo test --release --locked -p efe_parser --no-fail-fast --test fuzz --test recovery 2>&1 | grep -a 'test result\|FAILED\|planted' || true
-            [ $turn = without ] || git apply -R g2check/pattern.patch
+          printf 'fn f[type A, type B, type C](a: A, b: B, c: C) where A: eq, B: eq, C: eq { }' > span
+          printf 'fn f(x: i64) { let s = f"{match x { 1 => 2, _ => 3 }}"; }' > hole
+          for f in span hole; do
+            git apply g2check/$f.patch
+            echo "== $f"
+            cargo fuzz run --sanitizer none parser $f > out.txt 2>&1 || true
+            grep -a 'escapes\|planted\|Executed' out.txt | cut -c1-200 || true
+            git apply -R g2check/$f.patch
+          done
+      - name: A text that takes too long
+        run: |
+          git apply g2check/time.patch
+          python3 -c "print('let s = ' + '(' * 50 + 'x' + ')' * 50 + ';')" > slow
+          rm -rf fuzz/artifacts
+          cargo fuzz run --sanitizer none parser slow -- -timeout=10 > out.txt 2>&1 || true
+          grep -a 'Executed\|ERROR' out.txt || true
+          found=$(ls fuzz/artifacts/parser/*)
+          for more in "" "-timeout=10"; do
+            echo "== tmin with '$more'"
+            SECONDS=0
+            timeout 400 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=120 $more > out.txt 2>&1 || true
+            echo "$SECONDS seconds"
+            grep -a 'did not crash\|failed to min\|ERROR' out.txt | sort | uniq -c | head -5 || true
+            ls -l fuzz/artifacts/parser | awk '{print $5, $9}'
           done
