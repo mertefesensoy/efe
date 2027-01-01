@@ -50,7 +50,13 @@ fn compare(sample: &Sample, text: &str) -> Option<String> {
     let cases = Cases::of(&format!("wide{}", sample.seed), text, &source);
     for (case, what) in sample.cases.iter().enumerate() {
         let native = run(&mut cases.native(case), LIMIT);
-        let want = run(&mut cases.interpreter(case), LIMIT);
+        // Only on a throwaway branch: the interpreter gets no time at all.
+        let short = std::env::var_os("CHECK_C_SHORT").is_some();
+        let limit = if short { Duration::ZERO } else { LIMIT };
+        let want = run(&mut cases.interpreter(case), limit);
+        if short && case < 3 {
+            println!("case {case}: the interpreter: {}", if want.is_ok() { "ended" } else { "ran too long" });
+        }
         let Some(kind) = differs(&native, &want) else {
             continue;
         };
@@ -158,4 +164,12 @@ fn ends(place: &Path, program: &Program, text: &str) -> (Ended, Ended) {
         run(&mut Command::new(exe), SHORT),
         run(&mut interpreter(place, program), SHORT),
     )
+}
+
+/// Only on a throwaway branch.
+#[test]
+fn check_c_a_late_interpreter_is_the_same() {
+    let fails = run(Command::new("cmd").args(["/c", "echo wrong& exit 7"]), LIMIT);
+    println!("native {}", said(&fails));
+    println!("LATE {:?}", differs(&fails, &Err("ran too long".to_owned())));
 }
