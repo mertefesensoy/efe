@@ -1,5 +1,5 @@
 // One instruction to its bytes: finds the row of `table.efe` that fits the arguments,
-// and writes prefix, REX, opcode, ModRM, SIB, displacement and immediate. Where no row
+// and writes prefix, REX or VEX, opcode, ModRM, SIB, displacement and immediate. Where no row
 // fits, the error is made from the rows, so it can't disagree with them.
 //
 // A name's address and a jump's distance aren't known yet. The encoder writes the field
@@ -89,6 +89,12 @@ pub fn instruction(c0: Code, op: inst.OpId, args: list[inst.Arg], line: i64, col
             c.bytes = modrm(c.bytes, row.prefix, wide | extend(r, 4), row.op, number(r) & 7, args[1].is);
         }
         table.Slots.D => { return distance(c, row.op, args[0], line); }
+        table.Slots.Vex(bits, reg, inside, rm: at) => {
+            rm = at;
+            let r = if reg < 0 { row.digit } else { number(args[reg].is) };
+            let v = if inside < 0 { 0 } else { number(args[inside].is) };
+            c.bytes = vex(c.bytes, row.prefix, row.wide, row.op, bits, r, v, args[at].is);
+        }
     }
     if rm >= 0 {
         match args[rm].is {
@@ -143,9 +149,13 @@ fn takes(want: table.Want, got: inst.Operand) -> bool {
             table.Want.Reg(bits: b) => b == bits,
             table.Want.Only(bits: b, n: k) => b == bits && k == n,
             table.Want.Either(reg, ..) => reg == bits,
+            table.Want.Low(bits: b) => b == bits && n < 8,
             _ => false,
         },
-        inst.Operand.Mem(bits, ..) => takes_address(want, bits),
+        inst.Operand.Mem(bits, at) => match want {
+            table.Want.Near(bits: b) => b == bits && at.base < 12 && at.index < 12,
+            _ => takes_address(want, bits),
+        },
         inst.Operand.Rip(bits, ..) => takes_address(want, bits),
         inst.Operand.Imm(v, big) => match want {
             table.Want.One => v == 1,
@@ -164,6 +174,7 @@ fn takes_address(want: table.Want, bits: i64) -> bool {
     match want {
         table.Want.Mem(bits: b) => b == bits,
         table.Want.Either(mem, ..) => mem == bits,
+        table.Want.Near(bits: b) => b == bits,
         _ => false,
     }
 }
@@ -242,6 +253,35 @@ fn modrm(out0: list[u8], prefix: i64, rex: i64, op: i64, reg: i64, rm: inst.Oper
             place(opcode(out0, prefix, rex | x | b, op), reg, at)
         }
         _ => push(opcode(out0, prefix, rex, op), u8((reg << 3) | 5)),
+    }
+}
+
+/// As `modrm`, with a VEX prefix. It holds what the prefix, REX and the opcode's first
+/// bytes say elsewhere, then `bits` and one more register, `v`. R, X, B and `v` are
+/// inverted. All registers but those of an address are 0 to 7 (`Want.Low`), so R is
+/// always 1, and only an address can need X or B.
+fn vex(out0: list[u8], prefix: i64, wide: bool, op: i64, bits: i64, reg: i64, v: i64, rm: inst.Operand) -> list[u8] {
+    let mut out = out0;
+    let xb = match rm {
+        inst.Operand.Mem(at, ..) => (if at.index > 7 { 0 } else { 0x40 }) | (if at.base > 7 { 0 } else { 0x20 }),
+        _ => 0x60,
+    };
+    let map = if op >> 8 == 0x0F38 { 2 } else if op >> 8 == 0x0F3A { 3 } else { 1 };
+    let end = ((15 - v) << 3) | (if bits == 256 { 4 } else { 0 }) | (if prefix == 0x66 { 1 } else { 0 });
+    // Two bytes have no room for X, B, W and another map than `0F`.
+    if xb == 0x60 && map == 1 && !wide {
+        out = push(out, 0xC5);
+        out = push(out, u8(0x80 | end));
+    } else {
+        out = push(out, 0xC4);
+        out = push(out, u8(0x80 | xb | map));
+        out = push(out, u8((if wide { 0x80 } else { 0 }) | end));
+    }
+    out = push(out, u8(op & 255));
+    match rm {
+        inst.Operand.Reg(n, ..) => push(out, u8(0xC0 | (reg << 3) | n)),
+        inst.Operand.Mem(at, ..) => place(out, reg, at),
+        _ => push(out, u8((reg << 3) | 5)),
     }
 }
 
@@ -347,7 +387,7 @@ fn refuse(op: inst.OpId, args: list[inst.Arg], line: i64, col: i64) -> object.Pr
         return object.Problem(line: line, col: at, why: f"`{name}` takes {takes}, but has {operands(len(args))}");
     }
     let bad = args[agreed];
-    let mut why = f"expected {wanted(close, agreed)}, but found {found(bad.is)}";
+    let mut why = f"expected {wanted(close, agreed)}, but found {instead(close, agreed, bad.is)}";
     if is_unsized(bad.is) && len(addresses(close, agreed)) > 0 {
         // The other arguments may leave one size, or no address at all: there are never
         // two of them.
@@ -405,6 +445,7 @@ fn addresses(rows: list[table.Row], i: i64) -> list[i64] {
         match row.args[i] {
             table.Want.Mem(bits) => { sizes = with(sizes, bits); }
             table.Want.Either(mem, ..) => { sizes = with(sizes, mem); }
+            table.Want.Near(bits) => { sizes = with(sizes, bits); }
             _ => {}
         }
     }
@@ -414,6 +455,7 @@ fn addresses(rows: list[table.Row], i: i64) -> list[i64] {
 /// What the argument `i` can be in one of `rows`, for an error.
 fn wanted(rows: list[table.Row], i: i64) -> str {
     let mut registers: list[i64] = [];
+    let mut low = false;
     let mut rest: list[str] = [];
     for row in rows {
         match row.args[i] {
@@ -422,7 +464,11 @@ fn wanted(rows: list[table.Row], i: i64) -> str {
                 if n == 0 { registers = with(registers, bits); } else { rest = with(rest, "`cl`"); }
             }
             table.Want.Either(reg, ..) => { registers = with(registers, reg); }
-            table.Want.Mem(..) => {}
+            table.Want.Low(bits) => {
+                registers = with(registers, bits);
+                low = true;
+            }
+            table.Want.Mem(..) | table.Want.Near(..) => {}
             // `Full` or `Count` stands beside these with all the numbers.
             table.Want.One | table.Want.Small(..) => {}
             table.Want.Count(bits) => { rest = with(rest, f"a number from 0 to {bits - 1}"); }
@@ -437,7 +483,7 @@ fn wanted(rows: list[table.Row], i: i64) -> str {
     let mut each: list[str] = [];
     for bits in registers {
         if bits > 64 {
-            all = push(all, register(bits));
+            all = push(all, if low { f"{vector(bits, 0)} to {vector(bits, 7)}" } else { register(bits) });
         } else {
             general = push(general, bits);
             each = push(each, f"{bits}");
@@ -471,6 +517,38 @@ fn either(xs: list[str]) -> str {
         out = out + x + (match left { 0 => "", 1 => " or ", _ => ", " });
     }
     out
+}
+
+/// What stands where the argument `i` of one of `rows` should. Where only the number of a
+/// register is wrong, it names that register.
+fn instead(rows: list[table.Row], i: i64, o: inst.Operand) -> str {
+    for row in rows {
+        match row.args[i] {
+            table.Want.Low(bits: b) => match o {
+                inst.Operand.Reg(bits, n) => {
+                    if b == bits {
+                        return vector(bits, n);
+                    }
+                }
+                _ => {}
+            },
+            table.Want.Near(bits: b) => match o {
+                inst.Operand.Mem(bits, at) => {
+                    if b == bits {
+                        return f"an address with `r{max([at.base, at.index])}`, and it can't have `r12` to `r15` here";
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    found(o)
+}
+
+/// The name of a vector register.
+fn vector(bits: i64, n: i64) -> str {
+    if bits == 128 { f"`xmm{n}`" } else { f"`ymm{n}`" }
 }
 
 fn found(o: inst.Operand) -> str {

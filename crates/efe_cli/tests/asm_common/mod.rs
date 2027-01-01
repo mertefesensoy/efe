@@ -246,12 +246,10 @@ pub fn forms(rows: &str) -> BTreeSet<String> {
     all
 }
 
-/// Instructions that the contract names and the table doesn't have yet.
-pub const NOT_BUILT: [&str; 6] = ["movaps", "movups", "xorps", "andps", "andnps", "orps"];
-
-/// The instruction of a form, as `mov` of `mov | r64,r64`.
-pub fn mnemonic(form: &str) -> &str {
-    form.split(" | ").next().expect("a mnemonic")
+/// True for a form of AVX2 or F16C, of `mov | r64,r64` and the like. Each of these instructions
+/// has a VEX prefix, and no other one begins with `v`.
+pub fn is_vex(form: &str) -> bool {
+    form.starts_with('v')
 }
 
 // ----- Random input -----

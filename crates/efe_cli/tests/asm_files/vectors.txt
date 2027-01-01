@@ -1,0 +1,930 @@
+# The SSE instructions for 128 bits, and every form of AVX2 and F16C that the contract names, one case per line:
+#   bytes | relocations | text
+# as in `integers.txt`. What the bytes rest on is in docs/implementations/2027-01-01-vector-instructions.md.
+
+# SSE, two registers: every register on each side, with a high one on neither, one or both.
+0F 28 C5 | | movaps xmm0, xmm5
+0F 28 CE | | movaps xmm1, xmm6
+0F 28 D7 | | movaps xmm2, xmm7
+41 0F 28 D8 | | movaps xmm3, xmm8
+41 0F 28 E1 | | movaps xmm4, xmm9
+41 0F 28 EA | | movaps xmm5, xmm10
+41 0F 28 F3 | | movaps xmm6, xmm11
+41 0F 28 FC | | movaps xmm7, xmm12
+45 0F 28 C5 | | movaps xmm8, xmm13
+45 0F 28 CE | | movaps xmm9, xmm14
+45 0F 28 D7 | | movaps xmm10, xmm15
+44 0F 28 D8 | | movaps xmm11, xmm0
+44 0F 28 E1 | | movaps xmm12, xmm1
+44 0F 28 EA | | movaps xmm13, xmm2
+44 0F 28 F3 | | movaps xmm14, xmm3
+44 0F 28 FC | | movaps xmm15, xmm4
+0F 10 C5 | | movups xmm0, xmm5
+0F 10 CE | | movups xmm1, xmm6
+0F 10 D7 | | movups xmm2, xmm7
+41 0F 10 D8 | | movups xmm3, xmm8
+41 0F 10 E1 | | movups xmm4, xmm9
+41 0F 10 EA | | movups xmm5, xmm10
+41 0F 10 F3 | | movups xmm6, xmm11
+41 0F 10 FC | | movups xmm7, xmm12
+45 0F 10 C5 | | movups xmm8, xmm13
+45 0F 10 CE | | movups xmm9, xmm14
+45 0F 10 D7 | | movups xmm10, xmm15
+44 0F 10 D8 | | movups xmm11, xmm0
+44 0F 10 E1 | | movups xmm12, xmm1
+44 0F 10 EA | | movups xmm13, xmm2
+44 0F 10 F3 | | movups xmm14, xmm3
+44 0F 10 FC | | movups xmm15, xmm4
+0F 57 C5 | | xorps xmm0, xmm5
+0F 57 CE | | xorps xmm1, xmm6
+0F 57 D7 | | xorps xmm2, xmm7
+41 0F 57 D8 | | xorps xmm3, xmm8
+41 0F 57 E1 | | xorps xmm4, xmm9
+41 0F 57 EA | | xorps xmm5, xmm10
+41 0F 57 F3 | | xorps xmm6, xmm11
+41 0F 57 FC | | xorps xmm7, xmm12
+45 0F 57 C5 | | xorps xmm8, xmm13
+45 0F 57 CE | | xorps xmm9, xmm14
+45 0F 57 D7 | | xorps xmm10, xmm15
+44 0F 57 D8 | | xorps xmm11, xmm0
+44 0F 57 E1 | | xorps xmm12, xmm1
+44 0F 57 EA | | xorps xmm13, xmm2
+44 0F 57 F3 | | xorps xmm14, xmm3
+44 0F 57 FC | | xorps xmm15, xmm4
+0F 54 C5 | | andps xmm0, xmm5
+0F 54 CE | | andps xmm1, xmm6
+0F 54 D7 | | andps xmm2, xmm7
+41 0F 54 D8 | | andps xmm3, xmm8
+41 0F 54 E1 | | andps xmm4, xmm9
+41 0F 54 EA | | andps xmm5, xmm10
+41 0F 54 F3 | | andps xmm6, xmm11
+41 0F 54 FC | | andps xmm7, xmm12
+45 0F 54 C5 | | andps xmm8, xmm13
+45 0F 54 CE | | andps xmm9, xmm14
+45 0F 54 D7 | | andps xmm10, xmm15
+44 0F 54 D8 | | andps xmm11, xmm0
+44 0F 54 E1 | | andps xmm12, xmm1
+44 0F 54 EA | | andps xmm13, xmm2
+44 0F 54 F3 | | andps xmm14, xmm3
+44 0F 54 FC | | andps xmm15, xmm4
+0F 55 C5 | | andnps xmm0, xmm5
+0F 55 CE | | andnps xmm1, xmm6
+0F 55 D7 | | andnps xmm2, xmm7
+41 0F 55 D8 | | andnps xmm3, xmm8
+41 0F 55 E1 | | andnps xmm4, xmm9
+41 0F 55 EA | | andnps xmm5, xmm10
+41 0F 55 F3 | | andnps xmm6, xmm11
+41 0F 55 FC | | andnps xmm7, xmm12
+45 0F 55 C5 | | andnps xmm8, xmm13
+45 0F 55 CE | | andnps xmm9, xmm14
+45 0F 55 D7 | | andnps xmm10, xmm15
+44 0F 55 D8 | | andnps xmm11, xmm0
+44 0F 55 E1 | | andnps xmm12, xmm1
+44 0F 55 EA | | andnps xmm13, xmm2
+44 0F 55 F3 | | andnps xmm14, xmm3
+44 0F 55 FC | | andnps xmm15, xmm4
+0F 56 C5 | | orps xmm0, xmm5
+0F 56 CE | | orps xmm1, xmm6
+0F 56 D7 | | orps xmm2, xmm7
+41 0F 56 D8 | | orps xmm3, xmm8
+41 0F 56 E1 | | orps xmm4, xmm9
+41 0F 56 EA | | orps xmm5, xmm10
+41 0F 56 F3 | | orps xmm6, xmm11
+41 0F 56 FC | | orps xmm7, xmm12
+45 0F 56 C5 | | orps xmm8, xmm13
+45 0F 56 CE | | orps xmm9, xmm14
+45 0F 56 D7 | | orps xmm10, xmm15
+44 0F 56 D8 | | orps xmm11, xmm0
+44 0F 56 E1 | | orps xmm12, xmm1
+44 0F 56 EA | | orps xmm13, xmm2
+44 0F 56 F3 | | orps xmm14, xmm3
+44 0F 56 FC | | orps xmm15, xmm4
+
+# SSE, an address: for every form each kind of address, and every register.
+0F 28 00 | | movaps xmm0, xmmword ptr [rax]
+0F 28 4B 08 | | movaps xmm1, xmmword ptr [rbx + 8]
+41 0F 28 91 80 00 00 00 | | movaps xmm2, xmmword ptr [r9 + 128]
+0F 28 5D 00 | | movaps xmm3, xmmword ptr [rbp]
+0F 28 65 F8 | | movaps xmm4, xmmword ptr [rbp - 8]
+41 0F 28 6D 00 | | movaps xmm5, xmmword ptr [r13]
+0F 28 34 24 | | movaps xmm6, xmmword ptr [rsp]
+41 0F 28 3C 24 | | movaps xmm7, xmmword ptr [r12]
+44 0F 28 44 24 20 | | movaps xmm8, xmmword ptr [rsp + 32]
+44 0F 28 0C 8A | | movaps xmm9, xmmword ptr [rdx + rcx*4]
+47 0F 28 54 C8 10 | | movaps xmm10, xmmword ptr [r8 + r9*8 + 16]
+46 0F 28 1C 38 | | movaps xmm11, xmmword ptr [rax + r15]
+45 0F 28 A4 7E 7F FF FF FF | | movaps xmm12, xmmword ptr [r14 + rdi*2 - 129]
+44 0F 28 2C 8D 00 00 00 00 | | movaps xmm13, xmmword ptr [rcx*4]
+44 0F 28 34 25 10 00 00 00 | | movaps xmm14, xmmword ptr [16]
+44 0F 28 3D 00 00 00 00 | 4:REL32:const.1 | movaps xmm15, xmmword ptr [rip + const.1]
+0F 28 05 08 00 00 00 | 3:REL32:const.1 | movaps xmm0, xmmword ptr [rip + const.1 + 8]
+0F 28 0D F8 FF FF FF | 3:REL32:const.1 | movaps xmm1, xmmword ptr [rip + const.1 - 8]
+0F 29 28 | | movaps xmmword ptr [rax], xmm5
+0F 29 73 08 | | movaps xmmword ptr [rbx + 8], xmm6
+41 0F 29 B9 80 00 00 00 | | movaps xmmword ptr [r9 + 128], xmm7
+44 0F 29 45 00 | | movaps xmmword ptr [rbp], xmm8
+44 0F 29 4D F8 | | movaps xmmword ptr [rbp - 8], xmm9
+45 0F 29 55 00 | | movaps xmmword ptr [r13], xmm10
+44 0F 29 1C 24 | | movaps xmmword ptr [rsp], xmm11
+45 0F 29 24 24 | | movaps xmmword ptr [r12], xmm12
+44 0F 29 6C 24 20 | | movaps xmmword ptr [rsp + 32], xmm13
+44 0F 29 34 8A | | movaps xmmword ptr [rdx + rcx*4], xmm14
+47 0F 29 7C C8 10 | | movaps xmmword ptr [r8 + r9*8 + 16], xmm15
+42 0F 29 04 38 | | movaps xmmword ptr [rax + r15], xmm0
+41 0F 29 8C 7E 7F FF FF FF | | movaps xmmword ptr [r14 + rdi*2 - 129], xmm1
+0F 29 14 8D 00 00 00 00 | | movaps xmmword ptr [rcx*4], xmm2
+0F 29 1C 25 10 00 00 00 | | movaps xmmword ptr [16], xmm3
+0F 29 25 00 00 00 00 | 3:REL32:const.1 | movaps xmmword ptr [rip + const.1], xmm4
+0F 29 2D 08 00 00 00 | 3:REL32:const.1 | movaps xmmword ptr [rip + const.1 + 8], xmm5
+0F 29 35 F8 FF FF FF | 3:REL32:const.1 | movaps xmmword ptr [rip + const.1 - 8], xmm6
+44 0F 10 10 | | movups xmm10, xmmword ptr [rax]
+44 0F 10 5B 08 | | movups xmm11, xmmword ptr [rbx + 8]
+45 0F 10 A1 80 00 00 00 | | movups xmm12, xmmword ptr [r9 + 128]
+44 0F 10 6D 00 | | movups xmm13, xmmword ptr [rbp]
+44 0F 10 75 F8 | | movups xmm14, xmmword ptr [rbp - 8]
+45 0F 10 7D 00 | | movups xmm15, xmmword ptr [r13]
+0F 10 04 24 | | movups xmm0, xmmword ptr [rsp]
+41 0F 10 0C 24 | | movups xmm1, xmmword ptr [r12]
+0F 10 54 24 20 | | movups xmm2, xmmword ptr [rsp + 32]
+0F 10 1C 8A | | movups xmm3, xmmword ptr [rdx + rcx*4]
+43 0F 10 64 C8 10 | | movups xmm4, xmmword ptr [r8 + r9*8 + 16]
+42 0F 10 2C 38 | | movups xmm5, xmmword ptr [rax + r15]
+41 0F 10 B4 7E 7F FF FF FF | | movups xmm6, xmmword ptr [r14 + rdi*2 - 129]
+0F 10 3C 8D 00 00 00 00 | | movups xmm7, xmmword ptr [rcx*4]
+44 0F 10 04 25 10 00 00 00 | | movups xmm8, xmmword ptr [16]
+44 0F 10 0D 00 00 00 00 | 4:REL32:const.1 | movups xmm9, xmmword ptr [rip + const.1]
+44 0F 10 15 08 00 00 00 | 4:REL32:const.1 | movups xmm10, xmmword ptr [rip + const.1 + 8]
+44 0F 10 1D F8 FF FF FF | 4:REL32:const.1 | movups xmm11, xmmword ptr [rip + const.1 - 8]
+44 0F 11 38 | | movups xmmword ptr [rax], xmm15
+0F 11 43 08 | | movups xmmword ptr [rbx + 8], xmm0
+41 0F 11 89 80 00 00 00 | | movups xmmword ptr [r9 + 128], xmm1
+0F 11 55 00 | | movups xmmword ptr [rbp], xmm2
+0F 11 5D F8 | | movups xmmword ptr [rbp - 8], xmm3
+41 0F 11 65 00 | | movups xmmword ptr [r13], xmm4
+0F 11 2C 24 | | movups xmmword ptr [rsp], xmm5
+41 0F 11 34 24 | | movups xmmword ptr [r12], xmm6
+0F 11 7C 24 20 | | movups xmmword ptr [rsp + 32], xmm7
+44 0F 11 04 8A | | movups xmmword ptr [rdx + rcx*4], xmm8
+47 0F 11 4C C8 10 | | movups xmmword ptr [r8 + r9*8 + 16], xmm9
+46 0F 11 14 38 | | movups xmmword ptr [rax + r15], xmm10
+45 0F 11 9C 7E 7F FF FF FF | | movups xmmword ptr [r14 + rdi*2 - 129], xmm11
+44 0F 11 24 8D 00 00 00 00 | | movups xmmword ptr [rcx*4], xmm12
+44 0F 11 2C 25 10 00 00 00 | | movups xmmword ptr [16], xmm13
+44 0F 11 35 00 00 00 00 | 4:REL32:const.1 | movups xmmword ptr [rip + const.1], xmm14
+44 0F 11 3D 08 00 00 00 | 4:REL32:const.1 | movups xmmword ptr [rip + const.1 + 8], xmm15
+0F 11 05 F8 FF FF FF | 3:REL32:const.1 | movups xmmword ptr [rip + const.1 - 8], xmm0
+0F 57 20 | | xorps xmm4, xmmword ptr [rax]
+0F 57 6B 08 | | xorps xmm5, xmmword ptr [rbx + 8]
+41 0F 57 B1 80 00 00 00 | | xorps xmm6, xmmword ptr [r9 + 128]
+0F 57 7D 00 | | xorps xmm7, xmmword ptr [rbp]
+44 0F 57 45 F8 | | xorps xmm8, xmmword ptr [rbp - 8]
+45 0F 57 4D 00 | | xorps xmm9, xmmword ptr [r13]
+44 0F 57 14 24 | | xorps xmm10, xmmword ptr [rsp]
+45 0F 57 1C 24 | | xorps xmm11, xmmword ptr [r12]
+44 0F 57 64 24 20 | | xorps xmm12, xmmword ptr [rsp + 32]
+44 0F 57 2C 8A | | xorps xmm13, xmmword ptr [rdx + rcx*4]
+47 0F 57 74 C8 10 | | xorps xmm14, xmmword ptr [r8 + r9*8 + 16]
+46 0F 57 3C 38 | | xorps xmm15, xmmword ptr [rax + r15]
+41 0F 57 84 7E 7F FF FF FF | | xorps xmm0, xmmword ptr [r14 + rdi*2 - 129]
+0F 57 0C 8D 00 00 00 00 | | xorps xmm1, xmmword ptr [rcx*4]
+0F 57 14 25 10 00 00 00 | | xorps xmm2, xmmword ptr [16]
+0F 57 1D 00 00 00 00 | 3:REL32:const.1 | xorps xmm3, xmmword ptr [rip + const.1]
+0F 57 25 08 00 00 00 | 3:REL32:const.1 | xorps xmm4, xmmword ptr [rip + const.1 + 8]
+0F 57 2D F8 FF FF FF | 3:REL32:const.1 | xorps xmm5, xmmword ptr [rip + const.1 - 8]
+44 0F 54 08 | | andps xmm9, xmmword ptr [rax]
+44 0F 54 53 08 | | andps xmm10, xmmword ptr [rbx + 8]
+45 0F 54 99 80 00 00 00 | | andps xmm11, xmmword ptr [r9 + 128]
+44 0F 54 65 00 | | andps xmm12, xmmword ptr [rbp]
+44 0F 54 6D F8 | | andps xmm13, xmmword ptr [rbp - 8]
+45 0F 54 75 00 | | andps xmm14, xmmword ptr [r13]
+44 0F 54 3C 24 | | andps xmm15, xmmword ptr [rsp]
+41 0F 54 04 24 | | andps xmm0, xmmword ptr [r12]
+0F 54 4C 24 20 | | andps xmm1, xmmword ptr [rsp + 32]
+0F 54 14 8A | | andps xmm2, xmmword ptr [rdx + rcx*4]
+43 0F 54 5C C8 10 | | andps xmm3, xmmword ptr [r8 + r9*8 + 16]
+42 0F 54 24 38 | | andps xmm4, xmmword ptr [rax + r15]
+41 0F 54 AC 7E 7F FF FF FF | | andps xmm5, xmmword ptr [r14 + rdi*2 - 129]
+0F 54 34 8D 00 00 00 00 | | andps xmm6, xmmword ptr [rcx*4]
+0F 54 3C 25 10 00 00 00 | | andps xmm7, xmmword ptr [16]
+44 0F 54 05 00 00 00 00 | 4:REL32:const.1 | andps xmm8, xmmword ptr [rip + const.1]
+44 0F 54 0D 08 00 00 00 | 4:REL32:const.1 | andps xmm9, xmmword ptr [rip + const.1 + 8]
+44 0F 54 15 F8 FF FF FF | 4:REL32:const.1 | andps xmm10, xmmword ptr [rip + const.1 - 8]
+44 0F 55 30 | | andnps xmm14, xmmword ptr [rax]
+44 0F 55 7B 08 | | andnps xmm15, xmmword ptr [rbx + 8]
+41 0F 55 81 80 00 00 00 | | andnps xmm0, xmmword ptr [r9 + 128]
+0F 55 4D 00 | | andnps xmm1, xmmword ptr [rbp]
+0F 55 55 F8 | | andnps xmm2, xmmword ptr [rbp - 8]
+41 0F 55 5D 00 | | andnps xmm3, xmmword ptr [r13]
+0F 55 24 24 | | andnps xmm4, xmmword ptr [rsp]
+41 0F 55 2C 24 | | andnps xmm5, xmmword ptr [r12]
+0F 55 74 24 20 | | andnps xmm6, xmmword ptr [rsp + 32]
+0F 55 3C 8A | | andnps xmm7, xmmword ptr [rdx + rcx*4]
+47 0F 55 44 C8 10 | | andnps xmm8, xmmword ptr [r8 + r9*8 + 16]
+46 0F 55 0C 38 | | andnps xmm9, xmmword ptr [rax + r15]
+45 0F 55 94 7E 7F FF FF FF | | andnps xmm10, xmmword ptr [r14 + rdi*2 - 129]
+44 0F 55 1C 8D 00 00 00 00 | | andnps xmm11, xmmword ptr [rcx*4]
+44 0F 55 24 25 10 00 00 00 | | andnps xmm12, xmmword ptr [16]
+44 0F 55 2D 00 00 00 00 | 4:REL32:const.1 | andnps xmm13, xmmword ptr [rip + const.1]
+44 0F 55 35 08 00 00 00 | 4:REL32:const.1 | andnps xmm14, xmmword ptr [rip + const.1 + 8]
+44 0F 55 3D F8 FF FF FF | 4:REL32:const.1 | andnps xmm15, xmmword ptr [rip + const.1 - 8]
+0F 56 18 | | orps xmm3, xmmword ptr [rax]
+0F 56 63 08 | | orps xmm4, xmmword ptr [rbx + 8]
+41 0F 56 A9 80 00 00 00 | | orps xmm5, xmmword ptr [r9 + 128]
+0F 56 75 00 | | orps xmm6, xmmword ptr [rbp]
+0F 56 7D F8 | | orps xmm7, xmmword ptr [rbp - 8]
+45 0F 56 45 00 | | orps xmm8, xmmword ptr [r13]
+44 0F 56 0C 24 | | orps xmm9, xmmword ptr [rsp]
+45 0F 56 14 24 | | orps xmm10, xmmword ptr [r12]
+44 0F 56 5C 24 20 | | orps xmm11, xmmword ptr [rsp + 32]
+44 0F 56 24 8A | | orps xmm12, xmmword ptr [rdx + rcx*4]
+47 0F 56 6C C8 10 | | orps xmm13, xmmword ptr [r8 + r9*8 + 16]
+46 0F 56 34 38 | | orps xmm14, xmmword ptr [rax + r15]
+45 0F 56 BC 7E 7F FF FF FF | | orps xmm15, xmmword ptr [r14 + rdi*2 - 129]
+0F 56 04 8D 00 00 00 00 | | orps xmm0, xmmword ptr [rcx*4]
+0F 56 0C 25 10 00 00 00 | | orps xmm1, xmmword ptr [16]
+0F 56 15 00 00 00 00 | 3:REL32:const.1 | orps xmm2, xmmword ptr [rip + const.1]
+0F 56 1D 08 00 00 00 | 3:REL32:const.1 | orps xmm3, xmmword ptr [rip + const.1 + 8]
+0F 56 25 F8 FF FF FF | 3:REL32:const.1 | orps xmm4, xmmword ptr [rip + const.1 - 8]
+
+# VEX, registers alone: for every form each of the eight registers in every place, and the edges of a number.
+C5 F4 58 C2 | | vaddps ymm0, ymm1, ymm2
+C5 DC 58 CF | | vaddps ymm1, ymm4, ymm7
+C5 C4 58 D4 | | vaddps ymm2, ymm7, ymm4
+C5 EC 58 D9 | | vaddps ymm3, ymm2, ymm1
+C5 D4 58 E6 | | vaddps ymm4, ymm5, ymm6
+C5 FC 58 EB | | vaddps ymm5, ymm0, ymm3
+C5 E4 58 F0 | | vaddps ymm6, ymm3, ymm0
+C5 CC 58 FD | | vaddps ymm7, ymm6, ymm5
+C5 F5 58 C2 | | vaddpd ymm0, ymm1, ymm2
+C5 DD 58 CF | | vaddpd ymm1, ymm4, ymm7
+C5 C5 58 D4 | | vaddpd ymm2, ymm7, ymm4
+C5 ED 58 D9 | | vaddpd ymm3, ymm2, ymm1
+C5 D5 58 E6 | | vaddpd ymm4, ymm5, ymm6
+C5 FD 58 EB | | vaddpd ymm5, ymm0, ymm3
+C5 E5 58 F0 | | vaddpd ymm6, ymm3, ymm0
+C5 CD 58 FD | | vaddpd ymm7, ymm6, ymm5
+C5 F4 5C C2 | | vsubps ymm0, ymm1, ymm2
+C5 DC 5C CF | | vsubps ymm1, ymm4, ymm7
+C5 C4 5C D4 | | vsubps ymm2, ymm7, ymm4
+C5 EC 5C D9 | | vsubps ymm3, ymm2, ymm1
+C5 D4 5C E6 | | vsubps ymm4, ymm5, ymm6
+C5 FC 5C EB | | vsubps ymm5, ymm0, ymm3
+C5 E4 5C F0 | | vsubps ymm6, ymm3, ymm0
+C5 CC 5C FD | | vsubps ymm7, ymm6, ymm5
+C5 F5 5C C2 | | vsubpd ymm0, ymm1, ymm2
+C5 DD 5C CF | | vsubpd ymm1, ymm4, ymm7
+C5 C5 5C D4 | | vsubpd ymm2, ymm7, ymm4
+C5 ED 5C D9 | | vsubpd ymm3, ymm2, ymm1
+C5 D5 5C E6 | | vsubpd ymm4, ymm5, ymm6
+C5 FD 5C EB | | vsubpd ymm5, ymm0, ymm3
+C5 E5 5C F0 | | vsubpd ymm6, ymm3, ymm0
+C5 CD 5C FD | | vsubpd ymm7, ymm6, ymm5
+C5 F4 59 C2 | | vmulps ymm0, ymm1, ymm2
+C5 DC 59 CF | | vmulps ymm1, ymm4, ymm7
+C5 C4 59 D4 | | vmulps ymm2, ymm7, ymm4
+C5 EC 59 D9 | | vmulps ymm3, ymm2, ymm1
+C5 D4 59 E6 | | vmulps ymm4, ymm5, ymm6
+C5 FC 59 EB | | vmulps ymm5, ymm0, ymm3
+C5 E4 59 F0 | | vmulps ymm6, ymm3, ymm0
+C5 CC 59 FD | | vmulps ymm7, ymm6, ymm5
+C5 F5 59 C2 | | vmulpd ymm0, ymm1, ymm2
+C5 DD 59 CF | | vmulpd ymm1, ymm4, ymm7
+C5 C5 59 D4 | | vmulpd ymm2, ymm7, ymm4
+C5 ED 59 D9 | | vmulpd ymm3, ymm2, ymm1
+C5 D5 59 E6 | | vmulpd ymm4, ymm5, ymm6
+C5 FD 59 EB | | vmulpd ymm5, ymm0, ymm3
+C5 E5 59 F0 | | vmulpd ymm6, ymm3, ymm0
+C5 CD 59 FD | | vmulpd ymm7, ymm6, ymm5
+C5 F4 5E C2 | | vdivps ymm0, ymm1, ymm2
+C5 DC 5E CF | | vdivps ymm1, ymm4, ymm7
+C5 C4 5E D4 | | vdivps ymm2, ymm7, ymm4
+C5 EC 5E D9 | | vdivps ymm3, ymm2, ymm1
+C5 D4 5E E6 | | vdivps ymm4, ymm5, ymm6
+C5 FC 5E EB | | vdivps ymm5, ymm0, ymm3
+C5 E4 5E F0 | | vdivps ymm6, ymm3, ymm0
+C5 CC 5E FD | | vdivps ymm7, ymm6, ymm5
+C5 F5 5E C2 | | vdivpd ymm0, ymm1, ymm2
+C5 DD 5E CF | | vdivpd ymm1, ymm4, ymm7
+C5 C5 5E D4 | | vdivpd ymm2, ymm7, ymm4
+C5 ED 5E D9 | | vdivpd ymm3, ymm2, ymm1
+C5 D5 5E E6 | | vdivpd ymm4, ymm5, ymm6
+C5 FD 5E EB | | vdivpd ymm5, ymm0, ymm3
+C5 E5 5E F0 | | vdivpd ymm6, ymm3, ymm0
+C5 CD 5E FD | | vdivpd ymm7, ymm6, ymm5
+C5 FC 51 C1 | | vsqrtps ymm0, ymm1
+C5 FC 51 CC | | vsqrtps ymm1, ymm4
+C5 FC 51 D7 | | vsqrtps ymm2, ymm7
+C5 FC 51 DA | | vsqrtps ymm3, ymm2
+C5 FC 51 E5 | | vsqrtps ymm4, ymm5
+C5 FC 51 E8 | | vsqrtps ymm5, ymm0
+C5 FC 51 F3 | | vsqrtps ymm6, ymm3
+C5 FC 51 FE | | vsqrtps ymm7, ymm6
+C5 FD 51 C1 | | vsqrtpd ymm0, ymm1
+C5 FD 51 CC | | vsqrtpd ymm1, ymm4
+C5 FD 51 D7 | | vsqrtpd ymm2, ymm7
+C5 FD 51 DA | | vsqrtpd ymm3, ymm2
+C5 FD 51 E5 | | vsqrtpd ymm4, ymm5
+C5 FD 51 E8 | | vsqrtpd ymm5, ymm0
+C5 FD 51 F3 | | vsqrtpd ymm6, ymm3
+C5 FD 51 FE | | vsqrtpd ymm7, ymm6
+C4 E3 7D 08 C1 00 | | vroundps ymm0, ymm1, 0
+C4 E3 7D 08 CC 01 | | vroundps ymm1, ymm4, 1
+C4 E3 7D 08 D7 03 | | vroundps ymm2, ymm7, 3
+C4 E3 7D 08 DA 08 | | vroundps ymm3, ymm2, 8
+C4 E3 7D 08 E5 09 | | vroundps ymm4, ymm5, 9
+C4 E3 7D 08 E8 0A | | vroundps ymm5, ymm0, 10
+C4 E3 7D 08 F3 7F | | vroundps ymm6, ymm3, 127
+C4 E3 7D 08 FE 80 | | vroundps ymm7, ymm6, 128
+C4 E3 7D 08 C1 FF | | vroundps ymm0, ymm1, 255
+C4 E3 7D 08 CC FF | | vroundps ymm1, ymm4, -1
+C4 E3 7D 08 D7 80 | | vroundps ymm2, ymm7, -128
+C4 E3 7D 08 DA 04 | | vroundps ymm3, ymm2, 4
+C4 E3 7D 09 C1 00 | | vroundpd ymm0, ymm1, 0
+C4 E3 7D 09 CC 01 | | vroundpd ymm1, ymm4, 1
+C4 E3 7D 09 D7 03 | | vroundpd ymm2, ymm7, 3
+C4 E3 7D 09 DA 08 | | vroundpd ymm3, ymm2, 8
+C4 E3 7D 09 E5 09 | | vroundpd ymm4, ymm5, 9
+C4 E3 7D 09 E8 0A | | vroundpd ymm5, ymm0, 10
+C4 E3 7D 09 F3 7F | | vroundpd ymm6, ymm3, 127
+C4 E3 7D 09 FE 80 | | vroundpd ymm7, ymm6, 128
+C4 E3 7D 09 C1 FF | | vroundpd ymm0, ymm1, 255
+C4 E3 7D 09 CC FF | | vroundpd ymm1, ymm4, -1
+C4 E3 7D 09 D7 80 | | vroundpd ymm2, ymm7, -128
+C4 E3 7D 09 DA 04 | | vroundpd ymm3, ymm2, 4
+C5 F4 5F C2 | | vmaxps ymm0, ymm1, ymm2
+C5 DC 5F CF | | vmaxps ymm1, ymm4, ymm7
+C5 C4 5F D4 | | vmaxps ymm2, ymm7, ymm4
+C5 EC 5F D9 | | vmaxps ymm3, ymm2, ymm1
+C5 D4 5F E6 | | vmaxps ymm4, ymm5, ymm6
+C5 FC 5F EB | | vmaxps ymm5, ymm0, ymm3
+C5 E4 5F F0 | | vmaxps ymm6, ymm3, ymm0
+C5 CC 5F FD | | vmaxps ymm7, ymm6, ymm5
+C5 F5 5F C2 | | vmaxpd ymm0, ymm1, ymm2
+C5 DD 5F CF | | vmaxpd ymm1, ymm4, ymm7
+C5 C5 5F D4 | | vmaxpd ymm2, ymm7, ymm4
+C5 ED 5F D9 | | vmaxpd ymm3, ymm2, ymm1
+C5 D5 5F E6 | | vmaxpd ymm4, ymm5, ymm6
+C5 FD 5F EB | | vmaxpd ymm5, ymm0, ymm3
+C5 E5 5F F0 | | vmaxpd ymm6, ymm3, ymm0
+C5 CD 5F FD | | vmaxpd ymm7, ymm6, ymm5
+C5 F4 5D C2 | | vminps ymm0, ymm1, ymm2
+C5 DC 5D CF | | vminps ymm1, ymm4, ymm7
+C5 C4 5D D4 | | vminps ymm2, ymm7, ymm4
+C5 EC 5D D9 | | vminps ymm3, ymm2, ymm1
+C5 D4 5D E6 | | vminps ymm4, ymm5, ymm6
+C5 FC 5D EB | | vminps ymm5, ymm0, ymm3
+C5 E4 5D F0 | | vminps ymm6, ymm3, ymm0
+C5 CC 5D FD | | vminps ymm7, ymm6, ymm5
+C5 F5 5D C2 | | vminpd ymm0, ymm1, ymm2
+C5 DD 5D CF | | vminpd ymm1, ymm4, ymm7
+C5 C5 5D D4 | | vminpd ymm2, ymm7, ymm4
+C5 ED 5D D9 | | vminpd ymm3, ymm2, ymm1
+C5 D5 5D E6 | | vminpd ymm4, ymm5, ymm6
+C5 FD 5D EB | | vminpd ymm5, ymm0, ymm3
+C5 E5 5D F0 | | vminpd ymm6, ymm3, ymm0
+C5 CD 5D FD | | vminpd ymm7, ymm6, ymm5
+C5 F4 C2 C2 00 | | vcmpps ymm0, ymm1, ymm2, 0
+C5 DC C2 CF 01 | | vcmpps ymm1, ymm4, ymm7, 1
+C5 C4 C2 D4 03 | | vcmpps ymm2, ymm7, ymm4, 3
+C5 EC C2 D9 08 | | vcmpps ymm3, ymm2, ymm1, 8
+C5 D4 C2 E6 09 | | vcmpps ymm4, ymm5, ymm6, 9
+C5 FC C2 EB 0A | | vcmpps ymm5, ymm0, ymm3, 10
+C5 E4 C2 F0 7F | | vcmpps ymm6, ymm3, ymm0, 127
+C5 CC C2 FD 80 | | vcmpps ymm7, ymm6, ymm5, 128
+C5 F4 C2 C2 FF | | vcmpps ymm0, ymm1, ymm2, 255
+C5 DC C2 CF FF | | vcmpps ymm1, ymm4, ymm7, -1
+C5 C4 C2 D4 80 | | vcmpps ymm2, ymm7, ymm4, -128
+C5 EC C2 D9 04 | | vcmpps ymm3, ymm2, ymm1, 4
+C5 F5 C2 C2 00 | | vcmppd ymm0, ymm1, ymm2, 0
+C5 DD C2 CF 01 | | vcmppd ymm1, ymm4, ymm7, 1
+C5 C5 C2 D4 03 | | vcmppd ymm2, ymm7, ymm4, 3
+C5 ED C2 D9 08 | | vcmppd ymm3, ymm2, ymm1, 8
+C5 D5 C2 E6 09 | | vcmppd ymm4, ymm5, ymm6, 9
+C5 FD C2 EB 0A | | vcmppd ymm5, ymm0, ymm3, 10
+C5 E5 C2 F0 7F | | vcmppd ymm6, ymm3, ymm0, 127
+C5 CD C2 FD 80 | | vcmppd ymm7, ymm6, ymm5, 128
+C5 F5 C2 C2 FF | | vcmppd ymm0, ymm1, ymm2, 255
+C5 DD C2 CF FF | | vcmppd ymm1, ymm4, ymm7, -1
+C5 C5 C2 D4 80 | | vcmppd ymm2, ymm7, ymm4, -128
+C5 ED C2 D9 04 | | vcmppd ymm3, ymm2, ymm1, 4
+C5 F4 54 C2 | | vandps ymm0, ymm1, ymm2
+C5 DC 54 CF | | vandps ymm1, ymm4, ymm7
+C5 C4 54 D4 | | vandps ymm2, ymm7, ymm4
+C5 EC 54 D9 | | vandps ymm3, ymm2, ymm1
+C5 D4 54 E6 | | vandps ymm4, ymm5, ymm6
+C5 FC 54 EB | | vandps ymm5, ymm0, ymm3
+C5 E4 54 F0 | | vandps ymm6, ymm3, ymm0
+C5 CC 54 FD | | vandps ymm7, ymm6, ymm5
+C5 F4 55 C2 | | vandnps ymm0, ymm1, ymm2
+C5 DC 55 CF | | vandnps ymm1, ymm4, ymm7
+C5 C4 55 D4 | | vandnps ymm2, ymm7, ymm4
+C5 EC 55 D9 | | vandnps ymm3, ymm2, ymm1
+C5 D4 55 E6 | | vandnps ymm4, ymm5, ymm6
+C5 FC 55 EB | | vandnps ymm5, ymm0, ymm3
+C5 E4 55 F0 | | vandnps ymm6, ymm3, ymm0
+C5 CC 55 FD | | vandnps ymm7, ymm6, ymm5
+C5 F4 56 C2 | | vorps ymm0, ymm1, ymm2
+C5 DC 56 CF | | vorps ymm1, ymm4, ymm7
+C5 C4 56 D4 | | vorps ymm2, ymm7, ymm4
+C5 EC 56 D9 | | vorps ymm3, ymm2, ymm1
+C5 D4 56 E6 | | vorps ymm4, ymm5, ymm6
+C5 FC 56 EB | | vorps ymm5, ymm0, ymm3
+C5 E4 56 F0 | | vorps ymm6, ymm3, ymm0
+C5 CC 56 FD | | vorps ymm7, ymm6, ymm5
+C5 F4 57 C2 | | vxorps ymm0, ymm1, ymm2
+C5 DC 57 CF | | vxorps ymm1, ymm4, ymm7
+C5 C4 57 D4 | | vxorps ymm2, ymm7, ymm4
+C5 EC 57 D9 | | vxorps ymm3, ymm2, ymm1
+C5 D4 57 E6 | | vxorps ymm4, ymm5, ymm6
+C5 FC 57 EB | | vxorps ymm5, ymm0, ymm3
+C5 E4 57 F0 | | vxorps ymm6, ymm3, ymm0
+C5 CC 57 FD | | vxorps ymm7, ymm6, ymm5
+C5 FD 72 F1 00 | | vpslld ymm0, ymm1, 0
+C5 F5 72 F4 01 | | vpslld ymm1, ymm4, 1
+C5 ED 72 F7 0F | | vpslld ymm2, ymm7, 15
+C5 E5 72 F2 10 | | vpslld ymm3, ymm2, 16
+C5 DD 72 F5 1F | | vpslld ymm4, ymm5, 31
+C5 D5 72 F0 02 | | vpslld ymm5, ymm0, 2
+C5 CD 72 F3 17 | | vpslld ymm6, ymm3, 23
+C5 C5 72 F6 1E | | vpslld ymm7, ymm6, 30
+C5 FD 72 D1 00 | | vpsrld ymm0, ymm1, 0
+C5 F5 72 D4 01 | | vpsrld ymm1, ymm4, 1
+C5 ED 72 D7 0F | | vpsrld ymm2, ymm7, 15
+C5 E5 72 D2 10 | | vpsrld ymm3, ymm2, 16
+C5 DD 72 D5 1F | | vpsrld ymm4, ymm5, 31
+C5 D5 72 D0 02 | | vpsrld ymm5, ymm0, 2
+C5 CD 72 D3 17 | | vpsrld ymm6, ymm3, 23
+C5 C5 72 D6 1E | | vpsrld ymm7, ymm6, 30
+C5 F5 FE C2 | | vpaddd ymm0, ymm1, ymm2
+C5 DD FE CF | | vpaddd ymm1, ymm4, ymm7
+C5 C5 FE D4 | | vpaddd ymm2, ymm7, ymm4
+C5 ED FE D9 | | vpaddd ymm3, ymm2, ymm1
+C5 D5 FE E6 | | vpaddd ymm4, ymm5, ymm6
+C5 FD FE EB | | vpaddd ymm5, ymm0, ymm3
+C5 E5 FE F0 | | vpaddd ymm6, ymm3, ymm0
+C5 CD FE FD | | vpaddd ymm7, ymm6, ymm5
+C4 E2 75 2B C2 | | vpackusdw ymm0, ymm1, ymm2
+C4 E2 5D 2B CF | | vpackusdw ymm1, ymm4, ymm7
+C4 E2 45 2B D4 | | vpackusdw ymm2, ymm7, ymm4
+C4 E2 6D 2B D9 | | vpackusdw ymm3, ymm2, ymm1
+C4 E2 55 2B E6 | | vpackusdw ymm4, ymm5, ymm6
+C4 E2 7D 2B EB | | vpackusdw ymm5, ymm0, ymm3
+C4 E2 65 2B F0 | | vpackusdw ymm6, ymm3, ymm0
+C4 E2 4D 2B FD | | vpackusdw ymm7, ymm6, ymm5
+C4 E3 FD 00 C1 00 | | vpermq ymm0, ymm1, 0
+C4 E3 FD 00 CC 01 | | vpermq ymm1, ymm4, 1
+C4 E3 FD 00 D7 03 | | vpermq ymm2, ymm7, 3
+C4 E3 FD 00 DA 08 | | vpermq ymm3, ymm2, 8
+C4 E3 FD 00 E5 09 | | vpermq ymm4, ymm5, 9
+C4 E3 FD 00 E8 0A | | vpermq ymm5, ymm0, 10
+C4 E3 FD 00 F3 7F | | vpermq ymm6, ymm3, 127
+C4 E3 FD 00 FE 80 | | vpermq ymm7, ymm6, 128
+C4 E3 FD 00 C1 FF | | vpermq ymm0, ymm1, 255
+C4 E3 FD 00 CC FF | | vpermq ymm1, ymm4, -1
+C4 E3 FD 00 D7 80 | | vpermq ymm2, ymm7, -128
+C4 E3 FD 00 DA 04 | | vpermq ymm3, ymm2, 4
+
+# VEX, an address: for every form each kind of address, and each of the eight registers.
+C5 FC 10 00 | | vmovups ymm0, ymmword ptr [rax]
+C5 FC 10 4B 7F | | vmovups ymm1, ymmword ptr [rbx + 127]
+C4 C1 7C 10 91 80 00 00 00 | | vmovups ymm2, ymmword ptr [r9 + 128]
+C5 FC 10 5D 00 | | vmovups ymm3, ymmword ptr [rbp]
+C5 FC 10 65 80 | | vmovups ymm4, ymmword ptr [rbp - 128]
+C4 C1 7C 10 28 | | vmovups ymm5, ymmword ptr [r8]
+C5 FC 10 34 24 | | vmovups ymm6, ymmword ptr [rsp]
+C4 C1 7C 10 7B 20 | | vmovups ymm7, ymmword ptr [r11 + 32]
+C5 FC 10 84 24 7F FF FF FF | | vmovups ymm0, ymmword ptr [rsp - 129]
+C5 FC 10 0C 8A | | vmovups ymm1, ymmword ptr [rdx + rcx*4]
+C4 81 7C 10 54 C8 10 | | vmovups ymm2, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 7C 10 1C 10 | | vmovups ymm3, ymmword ptr [rax + r10]
+C4 C1 7C 10 A4 7B 00 00 00 80 | | vmovups ymm4, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 FC 10 2C 8D 00 00 00 00 | | vmovups ymm5, ymmword ptr [rcx*4]
+C4 A1 7C 10 34 DD FF FF FF 7F | | vmovups ymm6, ymmword ptr [r11*8 + 2147483647]
+C5 FC 10 3C 25 10 00 00 00 | | vmovups ymm7, ymmword ptr [16]
+C5 FC 10 04 25 00 00 00 80 | | vmovups ymm0, ymmword ptr [-2147483648]
+C5 FC 10 0D 00 00 00 00 | 4:REL32:const.1 | vmovups ymm1, ymmword ptr [rip + const.1]
+C5 FC 10 15 08 00 00 00 | 4:REL32:const.1 | vmovups ymm2, ymmword ptr [rip + const.1 + 8]
+C5 FC 10 1D F8 FF FF FF | 4:REL32:const.1 | vmovups ymm3, ymmword ptr [rip + const.1 - 8]
+C5 FC 11 18 | | vmovups ymmword ptr [rax], ymm3
+C5 FC 11 63 7F | | vmovups ymmword ptr [rbx + 127], ymm4
+C4 C1 7C 11 A9 80 00 00 00 | | vmovups ymmword ptr [r9 + 128], ymm5
+C5 FC 11 75 00 | | vmovups ymmword ptr [rbp], ymm6
+C5 FC 11 7D 80 | | vmovups ymmword ptr [rbp - 128], ymm7
+C4 C1 7C 11 00 | | vmovups ymmword ptr [r8], ymm0
+C5 FC 11 0C 24 | | vmovups ymmword ptr [rsp], ymm1
+C4 C1 7C 11 53 20 | | vmovups ymmword ptr [r11 + 32], ymm2
+C5 FC 11 9C 24 7F FF FF FF | | vmovups ymmword ptr [rsp - 129], ymm3
+C5 FC 11 24 8A | | vmovups ymmword ptr [rdx + rcx*4], ymm4
+C4 81 7C 11 6C C8 10 | | vmovups ymmword ptr [r8 + r9*8 + 16], ymm5
+C4 A1 7C 11 34 10 | | vmovups ymmword ptr [rax + r10], ymm6
+C4 C1 7C 11 BC 7B 00 00 00 80 | | vmovups ymmword ptr [r11 + rdi*2 - 2147483648], ymm7
+C5 FC 11 04 8D 00 00 00 00 | | vmovups ymmword ptr [rcx*4], ymm0
+C4 A1 7C 11 0C DD FF FF FF 7F | | vmovups ymmword ptr [r11*8 + 2147483647], ymm1
+C5 FC 11 14 25 10 00 00 00 | | vmovups ymmword ptr [16], ymm2
+C5 FC 11 1C 25 00 00 00 80 | | vmovups ymmword ptr [-2147483648], ymm3
+C5 FC 11 25 00 00 00 00 | 4:REL32:const.1 | vmovups ymmword ptr [rip + const.1], ymm4
+C5 FC 11 2D 08 00 00 00 | 4:REL32:const.1 | vmovups ymmword ptr [rip + const.1 + 8], ymm5
+C5 FC 11 35 F8 FF FF FF | 4:REL32:const.1 | vmovups ymmword ptr [rip + const.1 - 8], ymm6
+C5 F8 11 30 | | vmovups xmmword ptr [rax], xmm6
+C5 F8 11 7B 7F | | vmovups xmmword ptr [rbx + 127], xmm7
+C4 C1 78 11 81 80 00 00 00 | | vmovups xmmword ptr [r9 + 128], xmm0
+C5 F8 11 4D 00 | | vmovups xmmword ptr [rbp], xmm1
+C5 F8 11 55 80 | | vmovups xmmword ptr [rbp - 128], xmm2
+C4 C1 78 11 18 | | vmovups xmmword ptr [r8], xmm3
+C5 F8 11 24 24 | | vmovups xmmword ptr [rsp], xmm4
+C4 C1 78 11 6B 20 | | vmovups xmmword ptr [r11 + 32], xmm5
+C5 F8 11 B4 24 7F FF FF FF | | vmovups xmmword ptr [rsp - 129], xmm6
+C5 F8 11 3C 8A | | vmovups xmmword ptr [rdx + rcx*4], xmm7
+C4 81 78 11 44 C8 10 | | vmovups xmmword ptr [r8 + r9*8 + 16], xmm0
+C4 A1 78 11 0C 10 | | vmovups xmmword ptr [rax + r10], xmm1
+C4 C1 78 11 94 7B 00 00 00 80 | | vmovups xmmword ptr [r11 + rdi*2 - 2147483648], xmm2
+C5 F8 11 1C 8D 00 00 00 00 | | vmovups xmmword ptr [rcx*4], xmm3
+C4 A1 78 11 24 DD FF FF FF 7F | | vmovups xmmword ptr [r11*8 + 2147483647], xmm4
+C5 F8 11 2C 25 10 00 00 00 | | vmovups xmmword ptr [16], xmm5
+C5 F8 11 34 25 00 00 00 80 | | vmovups xmmword ptr [-2147483648], xmm6
+C5 F8 11 3D 00 00 00 00 | 4:REL32:const.1 | vmovups xmmword ptr [rip + const.1], xmm7
+C5 F8 11 05 08 00 00 00 | 4:REL32:const.1 | vmovups xmmword ptr [rip + const.1 + 8], xmm0
+C5 F8 11 0D F8 FF FF FF | 4:REL32:const.1 | vmovups xmmword ptr [rip + const.1 - 8], xmm1
+C4 E2 7D 18 08 | | vbroadcastss ymm1, dword ptr [rax]
+C4 E2 7D 18 53 7F | | vbroadcastss ymm2, dword ptr [rbx + 127]
+C4 C2 7D 18 99 80 00 00 00 | | vbroadcastss ymm3, dword ptr [r9 + 128]
+C4 E2 7D 18 65 00 | | vbroadcastss ymm4, dword ptr [rbp]
+C4 E2 7D 18 6D 80 | | vbroadcastss ymm5, dword ptr [rbp - 128]
+C4 C2 7D 18 30 | | vbroadcastss ymm6, dword ptr [r8]
+C4 E2 7D 18 3C 24 | | vbroadcastss ymm7, dword ptr [rsp]
+C4 C2 7D 18 43 20 | | vbroadcastss ymm0, dword ptr [r11 + 32]
+C4 E2 7D 18 8C 24 7F FF FF FF | | vbroadcastss ymm1, dword ptr [rsp - 129]
+C4 E2 7D 18 14 8A | | vbroadcastss ymm2, dword ptr [rdx + rcx*4]
+C4 82 7D 18 5C C8 10 | | vbroadcastss ymm3, dword ptr [r8 + r9*8 + 16]
+C4 A2 7D 18 24 10 | | vbroadcastss ymm4, dword ptr [rax + r10]
+C4 C2 7D 18 AC 7B 00 00 00 80 | | vbroadcastss ymm5, dword ptr [r11 + rdi*2 - 2147483648]
+C4 E2 7D 18 34 8D 00 00 00 00 | | vbroadcastss ymm6, dword ptr [rcx*4]
+C4 A2 7D 18 3C DD FF FF FF 7F | | vbroadcastss ymm7, dword ptr [r11*8 + 2147483647]
+C4 E2 7D 18 04 25 10 00 00 00 | | vbroadcastss ymm0, dword ptr [16]
+C4 E2 7D 18 0C 25 00 00 00 80 | | vbroadcastss ymm1, dword ptr [-2147483648]
+C4 E2 7D 18 15 00 00 00 00 | 5:REL32:const.1 | vbroadcastss ymm2, dword ptr [rip + const.1]
+C4 E2 7D 18 1D 08 00 00 00 | 5:REL32:const.1 | vbroadcastss ymm3, dword ptr [rip + const.1 + 8]
+C4 E2 7D 18 25 F8 FF FF FF | 5:REL32:const.1 | vbroadcastss ymm4, dword ptr [rip + const.1 - 8]
+C4 E2 7D 19 20 | | vbroadcastsd ymm4, qword ptr [rax]
+C4 E2 7D 19 6B 7F | | vbroadcastsd ymm5, qword ptr [rbx + 127]
+C4 C2 7D 19 B1 80 00 00 00 | | vbroadcastsd ymm6, qword ptr [r9 + 128]
+C4 E2 7D 19 7D 00 | | vbroadcastsd ymm7, qword ptr [rbp]
+C4 E2 7D 19 45 80 | | vbroadcastsd ymm0, qword ptr [rbp - 128]
+C4 C2 7D 19 08 | | vbroadcastsd ymm1, qword ptr [r8]
+C4 E2 7D 19 14 24 | | vbroadcastsd ymm2, qword ptr [rsp]
+C4 C2 7D 19 5B 20 | | vbroadcastsd ymm3, qword ptr [r11 + 32]
+C4 E2 7D 19 A4 24 7F FF FF FF | | vbroadcastsd ymm4, qword ptr [rsp - 129]
+C4 E2 7D 19 2C 8A | | vbroadcastsd ymm5, qword ptr [rdx + rcx*4]
+C4 82 7D 19 74 C8 10 | | vbroadcastsd ymm6, qword ptr [r8 + r9*8 + 16]
+C4 A2 7D 19 3C 10 | | vbroadcastsd ymm7, qword ptr [rax + r10]
+C4 C2 7D 19 84 7B 00 00 00 80 | | vbroadcastsd ymm0, qword ptr [r11 + rdi*2 - 2147483648]
+C4 E2 7D 19 0C 8D 00 00 00 00 | | vbroadcastsd ymm1, qword ptr [rcx*4]
+C4 A2 7D 19 14 DD FF FF FF 7F | | vbroadcastsd ymm2, qword ptr [r11*8 + 2147483647]
+C4 E2 7D 19 1C 25 10 00 00 00 | | vbroadcastsd ymm3, qword ptr [16]
+C4 E2 7D 19 24 25 00 00 00 80 | | vbroadcastsd ymm4, qword ptr [-2147483648]
+C4 E2 7D 19 2D 00 00 00 00 | 5:REL32:const.1 | vbroadcastsd ymm5, qword ptr [rip + const.1]
+C4 E2 7D 19 35 08 00 00 00 | 5:REL32:const.1 | vbroadcastsd ymm6, qword ptr [rip + const.1 + 8]
+C4 E2 7D 19 3D F8 FF FF FF | 5:REL32:const.1 | vbroadcastsd ymm7, qword ptr [rip + const.1 - 8]
+C5 CC 58 38 | | vaddps ymm7, ymm6, ymmword ptr [rax]
+C5 F4 58 43 7F | | vaddps ymm0, ymm1, ymmword ptr [rbx + 127]
+C4 C1 5C 58 89 80 00 00 00 | | vaddps ymm1, ymm4, ymmword ptr [r9 + 128]
+C5 C4 58 55 00 | | vaddps ymm2, ymm7, ymmword ptr [rbp]
+C5 EC 58 5D 80 | | vaddps ymm3, ymm2, ymmword ptr [rbp - 128]
+C4 C1 54 58 20 | | vaddps ymm4, ymm5, ymmword ptr [r8]
+C5 FC 58 2C 24 | | vaddps ymm5, ymm0, ymmword ptr [rsp]
+C4 C1 64 58 73 20 | | vaddps ymm6, ymm3, ymmword ptr [r11 + 32]
+C5 CC 58 BC 24 7F FF FF FF | | vaddps ymm7, ymm6, ymmword ptr [rsp - 129]
+C5 F4 58 04 8A | | vaddps ymm0, ymm1, ymmword ptr [rdx + rcx*4]
+C4 81 5C 58 4C C8 10 | | vaddps ymm1, ymm4, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 44 58 14 10 | | vaddps ymm2, ymm7, ymmword ptr [rax + r10]
+C4 C1 6C 58 9C 7B 00 00 00 80 | | vaddps ymm3, ymm2, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 D4 58 24 8D 00 00 00 00 | | vaddps ymm4, ymm5, ymmword ptr [rcx*4]
+C4 A1 7C 58 2C DD FF FF FF 7F | | vaddps ymm5, ymm0, ymmword ptr [r11*8 + 2147483647]
+C5 E4 58 34 25 10 00 00 00 | | vaddps ymm6, ymm3, ymmword ptr [16]
+C5 CC 58 3C 25 00 00 00 80 | | vaddps ymm7, ymm6, ymmword ptr [-2147483648]
+C5 F4 58 05 00 00 00 00 | 4:REL32:const.1 | vaddps ymm0, ymm1, ymmword ptr [rip + const.1]
+C5 DC 58 0D 08 00 00 00 | 4:REL32:const.1 | vaddps ymm1, ymm4, ymmword ptr [rip + const.1 + 8]
+C5 C4 58 15 F8 FF FF FF | 4:REL32:const.1 | vaddps ymm2, ymm7, ymmword ptr [rip + const.1 - 8]
+C5 C5 58 10 | | vaddpd ymm2, ymm7, ymmword ptr [rax]
+C5 ED 58 5B 7F | | vaddpd ymm3, ymm2, ymmword ptr [rbx + 127]
+C4 C1 55 58 A1 80 00 00 00 | | vaddpd ymm4, ymm5, ymmword ptr [r9 + 128]
+C5 FD 58 6D 00 | | vaddpd ymm5, ymm0, ymmword ptr [rbp]
+C5 E5 58 75 80 | | vaddpd ymm6, ymm3, ymmword ptr [rbp - 128]
+C4 C1 4D 58 38 | | vaddpd ymm7, ymm6, ymmword ptr [r8]
+C5 F5 58 04 24 | | vaddpd ymm0, ymm1, ymmword ptr [rsp]
+C4 C1 5D 58 4B 20 | | vaddpd ymm1, ymm4, ymmword ptr [r11 + 32]
+C5 C5 58 94 24 7F FF FF FF | | vaddpd ymm2, ymm7, ymmword ptr [rsp - 129]
+C5 ED 58 1C 8A | | vaddpd ymm3, ymm2, ymmword ptr [rdx + rcx*4]
+C4 81 55 58 64 C8 10 | | vaddpd ymm4, ymm5, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 7D 58 2C 10 | | vaddpd ymm5, ymm0, ymmword ptr [rax + r10]
+C4 C1 65 58 B4 7B 00 00 00 80 | | vaddpd ymm6, ymm3, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 CD 58 3C 8D 00 00 00 00 | | vaddpd ymm7, ymm6, ymmword ptr [rcx*4]
+C4 A1 75 58 04 DD FF FF FF 7F | | vaddpd ymm0, ymm1, ymmword ptr [r11*8 + 2147483647]
+C5 DD 58 0C 25 10 00 00 00 | | vaddpd ymm1, ymm4, ymmword ptr [16]
+C5 C5 58 14 25 00 00 00 80 | | vaddpd ymm2, ymm7, ymmword ptr [-2147483648]
+C5 ED 58 1D 00 00 00 00 | 4:REL32:const.1 | vaddpd ymm3, ymm2, ymmword ptr [rip + const.1]
+C5 D5 58 25 08 00 00 00 | 4:REL32:const.1 | vaddpd ymm4, ymm5, ymmword ptr [rip + const.1 + 8]
+C5 FD 58 2D F8 FF FF FF | 4:REL32:const.1 | vaddpd ymm5, ymm0, ymmword ptr [rip + const.1 - 8]
+C5 FC 5C 28 | | vsubps ymm5, ymm0, ymmword ptr [rax]
+C5 E4 5C 73 7F | | vsubps ymm6, ymm3, ymmword ptr [rbx + 127]
+C4 C1 4C 5C B9 80 00 00 00 | | vsubps ymm7, ymm6, ymmword ptr [r9 + 128]
+C5 F4 5C 45 00 | | vsubps ymm0, ymm1, ymmword ptr [rbp]
+C5 DC 5C 4D 80 | | vsubps ymm1, ymm4, ymmword ptr [rbp - 128]
+C4 C1 44 5C 10 | | vsubps ymm2, ymm7, ymmword ptr [r8]
+C5 EC 5C 1C 24 | | vsubps ymm3, ymm2, ymmword ptr [rsp]
+C4 C1 54 5C 63 20 | | vsubps ymm4, ymm5, ymmword ptr [r11 + 32]
+C5 FC 5C AC 24 7F FF FF FF | | vsubps ymm5, ymm0, ymmword ptr [rsp - 129]
+C5 E4 5C 34 8A | | vsubps ymm6, ymm3, ymmword ptr [rdx + rcx*4]
+C4 81 4C 5C 7C C8 10 | | vsubps ymm7, ymm6, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 74 5C 04 10 | | vsubps ymm0, ymm1, ymmword ptr [rax + r10]
+C4 C1 5C 5C 8C 7B 00 00 00 80 | | vsubps ymm1, ymm4, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 C4 5C 14 8D 00 00 00 00 | | vsubps ymm2, ymm7, ymmword ptr [rcx*4]
+C4 A1 6C 5C 1C DD FF FF FF 7F | | vsubps ymm3, ymm2, ymmword ptr [r11*8 + 2147483647]
+C5 D4 5C 24 25 10 00 00 00 | | vsubps ymm4, ymm5, ymmword ptr [16]
+C5 FC 5C 2C 25 00 00 00 80 | | vsubps ymm5, ymm0, ymmword ptr [-2147483648]
+C5 E4 5C 35 00 00 00 00 | 4:REL32:const.1 | vsubps ymm6, ymm3, ymmword ptr [rip + const.1]
+C5 CC 5C 3D 08 00 00 00 | 4:REL32:const.1 | vsubps ymm7, ymm6, ymmword ptr [rip + const.1 + 8]
+C5 F4 5C 05 F8 FF FF FF | 4:REL32:const.1 | vsubps ymm0, ymm1, ymmword ptr [rip + const.1 - 8]
+C5 F5 5C 00 | | vsubpd ymm0, ymm1, ymmword ptr [rax]
+C5 DD 5C 4B 7F | | vsubpd ymm1, ymm4, ymmword ptr [rbx + 127]
+C4 C1 45 5C 91 80 00 00 00 | | vsubpd ymm2, ymm7, ymmword ptr [r9 + 128]
+C5 ED 5C 5D 00 | | vsubpd ymm3, ymm2, ymmword ptr [rbp]
+C5 D5 5C 65 80 | | vsubpd ymm4, ymm5, ymmword ptr [rbp - 128]
+C4 C1 7D 5C 28 | | vsubpd ymm5, ymm0, ymmword ptr [r8]
+C5 E5 5C 34 24 | | vsubpd ymm6, ymm3, ymmword ptr [rsp]
+C4 C1 4D 5C 7B 20 | | vsubpd ymm7, ymm6, ymmword ptr [r11 + 32]
+C5 F5 5C 84 24 7F FF FF FF | | vsubpd ymm0, ymm1, ymmword ptr [rsp - 129]
+C5 DD 5C 0C 8A | | vsubpd ymm1, ymm4, ymmword ptr [rdx + rcx*4]
+C4 81 45 5C 54 C8 10 | | vsubpd ymm2, ymm7, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 6D 5C 1C 10 | | vsubpd ymm3, ymm2, ymmword ptr [rax + r10]
+C4 C1 55 5C A4 7B 00 00 00 80 | | vsubpd ymm4, ymm5, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 FD 5C 2C 8D 00 00 00 00 | | vsubpd ymm5, ymm0, ymmword ptr [rcx*4]
+C4 A1 65 5C 34 DD FF FF FF 7F | | vsubpd ymm6, ymm3, ymmword ptr [r11*8 + 2147483647]
+C5 CD 5C 3C 25 10 00 00 00 | | vsubpd ymm7, ymm6, ymmword ptr [16]
+C5 F5 5C 04 25 00 00 00 80 | | vsubpd ymm0, ymm1, ymmword ptr [-2147483648]
+C5 DD 5C 0D 00 00 00 00 | 4:REL32:const.1 | vsubpd ymm1, ymm4, ymmword ptr [rip + const.1]
+C5 C5 5C 15 08 00 00 00 | 4:REL32:const.1 | vsubpd ymm2, ymm7, ymmword ptr [rip + const.1 + 8]
+C5 ED 5C 1D F8 FF FF FF | 4:REL32:const.1 | vsubpd ymm3, ymm2, ymmword ptr [rip + const.1 - 8]
+C5 EC 59 18 | | vmulps ymm3, ymm2, ymmword ptr [rax]
+C5 D4 59 63 7F | | vmulps ymm4, ymm5, ymmword ptr [rbx + 127]
+C4 C1 7C 59 A9 80 00 00 00 | | vmulps ymm5, ymm0, ymmword ptr [r9 + 128]
+C5 E4 59 75 00 | | vmulps ymm6, ymm3, ymmword ptr [rbp]
+C5 CC 59 7D 80 | | vmulps ymm7, ymm6, ymmword ptr [rbp - 128]
+C4 C1 74 59 00 | | vmulps ymm0, ymm1, ymmword ptr [r8]
+C5 DC 59 0C 24 | | vmulps ymm1, ymm4, ymmword ptr [rsp]
+C4 C1 44 59 53 20 | | vmulps ymm2, ymm7, ymmword ptr [r11 + 32]
+C5 EC 59 9C 24 7F FF FF FF | | vmulps ymm3, ymm2, ymmword ptr [rsp - 129]
+C5 D4 59 24 8A | | vmulps ymm4, ymm5, ymmword ptr [rdx + rcx*4]
+C4 81 7C 59 6C C8 10 | | vmulps ymm5, ymm0, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 64 59 34 10 | | vmulps ymm6, ymm3, ymmword ptr [rax + r10]
+C4 C1 4C 59 BC 7B 00 00 00 80 | | vmulps ymm7, ymm6, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 F4 59 04 8D 00 00 00 00 | | vmulps ymm0, ymm1, ymmword ptr [rcx*4]
+C4 A1 5C 59 0C DD FF FF FF 7F | | vmulps ymm1, ymm4, ymmword ptr [r11*8 + 2147483647]
+C5 C4 59 14 25 10 00 00 00 | | vmulps ymm2, ymm7, ymmword ptr [16]
+C5 EC 59 1C 25 00 00 00 80 | | vmulps ymm3, ymm2, ymmword ptr [-2147483648]
+C5 D4 59 25 00 00 00 00 | 4:REL32:const.1 | vmulps ymm4, ymm5, ymmword ptr [rip + const.1]
+C5 FC 59 2D 08 00 00 00 | 4:REL32:const.1 | vmulps ymm5, ymm0, ymmword ptr [rip + const.1 + 8]
+C5 E4 59 35 F8 FF FF FF | 4:REL32:const.1 | vmulps ymm6, ymm3, ymmword ptr [rip + const.1 - 8]
+C5 E5 59 30 | | vmulpd ymm6, ymm3, ymmword ptr [rax]
+C5 CD 59 7B 7F | | vmulpd ymm7, ymm6, ymmword ptr [rbx + 127]
+C4 C1 75 59 81 80 00 00 00 | | vmulpd ymm0, ymm1, ymmword ptr [r9 + 128]
+C5 DD 59 4D 00 | | vmulpd ymm1, ymm4, ymmword ptr [rbp]
+C5 C5 59 55 80 | | vmulpd ymm2, ymm7, ymmword ptr [rbp - 128]
+C4 C1 6D 59 18 | | vmulpd ymm3, ymm2, ymmword ptr [r8]
+C5 D5 59 24 24 | | vmulpd ymm4, ymm5, ymmword ptr [rsp]
+C4 C1 7D 59 6B 20 | | vmulpd ymm5, ymm0, ymmword ptr [r11 + 32]
+C5 E5 59 B4 24 7F FF FF FF | | vmulpd ymm6, ymm3, ymmword ptr [rsp - 129]
+C5 CD 59 3C 8A | | vmulpd ymm7, ymm6, ymmword ptr [rdx + rcx*4]
+C4 81 75 59 44 C8 10 | | vmulpd ymm0, ymm1, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 5D 59 0C 10 | | vmulpd ymm1, ymm4, ymmword ptr [rax + r10]
+C4 C1 45 59 94 7B 00 00 00 80 | | vmulpd ymm2, ymm7, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 ED 59 1C 8D 00 00 00 00 | | vmulpd ymm3, ymm2, ymmword ptr [rcx*4]
+C4 A1 55 59 24 DD FF FF FF 7F | | vmulpd ymm4, ymm5, ymmword ptr [r11*8 + 2147483647]
+C5 FD 59 2C 25 10 00 00 00 | | vmulpd ymm5, ymm0, ymmword ptr [16]
+C5 E5 59 34 25 00 00 00 80 | | vmulpd ymm6, ymm3, ymmword ptr [-2147483648]
+C5 CD 59 3D 00 00 00 00 | 4:REL32:const.1 | vmulpd ymm7, ymm6, ymmword ptr [rip + const.1]
+C5 F5 59 05 08 00 00 00 | 4:REL32:const.1 | vmulpd ymm0, ymm1, ymmword ptr [rip + const.1 + 8]
+C5 DD 59 0D F8 FF FF FF | 4:REL32:const.1 | vmulpd ymm1, ymm4, ymmword ptr [rip + const.1 - 8]
+C5 DC 5E 08 | | vdivps ymm1, ymm4, ymmword ptr [rax]
+C5 C4 5E 53 7F | | vdivps ymm2, ymm7, ymmword ptr [rbx + 127]
+C4 C1 6C 5E 99 80 00 00 00 | | vdivps ymm3, ymm2, ymmword ptr [r9 + 128]
+C5 D4 5E 65 00 | | vdivps ymm4, ymm5, ymmword ptr [rbp]
+C5 FC 5E 6D 80 | | vdivps ymm5, ymm0, ymmword ptr [rbp - 128]
+C4 C1 64 5E 30 | | vdivps ymm6, ymm3, ymmword ptr [r8]
+C5 CC 5E 3C 24 | | vdivps ymm7, ymm6, ymmword ptr [rsp]
+C4 C1 74 5E 43 20 | | vdivps ymm0, ymm1, ymmword ptr [r11 + 32]
+C5 DC 5E 8C 24 7F FF FF FF | | vdivps ymm1, ymm4, ymmword ptr [rsp - 129]
+C5 C4 5E 14 8A | | vdivps ymm2, ymm7, ymmword ptr [rdx + rcx*4]
+C4 81 6C 5E 5C C8 10 | | vdivps ymm3, ymm2, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 54 5E 24 10 | | vdivps ymm4, ymm5, ymmword ptr [rax + r10]
+C4 C1 7C 5E AC 7B 00 00 00 80 | | vdivps ymm5, ymm0, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 E4 5E 34 8D 00 00 00 00 | | vdivps ymm6, ymm3, ymmword ptr [rcx*4]
+C4 A1 4C 5E 3C DD FF FF FF 7F | | vdivps ymm7, ymm6, ymmword ptr [r11*8 + 2147483647]
+C5 F4 5E 04 25 10 00 00 00 | | vdivps ymm0, ymm1, ymmword ptr [16]
+C5 DC 5E 0C 25 00 00 00 80 | | vdivps ymm1, ymm4, ymmword ptr [-2147483648]
+C5 C4 5E 15 00 00 00 00 | 4:REL32:const.1 | vdivps ymm2, ymm7, ymmword ptr [rip + const.1]
+C5 EC 5E 1D 08 00 00 00 | 4:REL32:const.1 | vdivps ymm3, ymm2, ymmword ptr [rip + const.1 + 8]
+C5 D4 5E 25 F8 FF FF FF | 4:REL32:const.1 | vdivps ymm4, ymm5, ymmword ptr [rip + const.1 - 8]
+C5 D5 5E 20 | | vdivpd ymm4, ymm5, ymmword ptr [rax]
+C5 FD 5E 6B 7F | | vdivpd ymm5, ymm0, ymmword ptr [rbx + 127]
+C4 C1 65 5E B1 80 00 00 00 | | vdivpd ymm6, ymm3, ymmword ptr [r9 + 128]
+C5 CD 5E 7D 00 | | vdivpd ymm7, ymm6, ymmword ptr [rbp]
+C5 F5 5E 45 80 | | vdivpd ymm0, ymm1, ymmword ptr [rbp - 128]
+C4 C1 5D 5E 08 | | vdivpd ymm1, ymm4, ymmword ptr [r8]
+C5 C5 5E 14 24 | | vdivpd ymm2, ymm7, ymmword ptr [rsp]
+C4 C1 6D 5E 5B 20 | | vdivpd ymm3, ymm2, ymmword ptr [r11 + 32]
+C5 D5 5E A4 24 7F FF FF FF | | vdivpd ymm4, ymm5, ymmword ptr [rsp - 129]
+C5 FD 5E 2C 8A | | vdivpd ymm5, ymm0, ymmword ptr [rdx + rcx*4]
+C4 81 65 5E 74 C8 10 | | vdivpd ymm6, ymm3, ymmword ptr [r8 + r9*8 + 16]
+C4 A1 4D 5E 3C 10 | | vdivpd ymm7, ymm6, ymmword ptr [rax + r10]
+C4 C1 75 5E 84 7B 00 00 00 80 | | vdivpd ymm0, ymm1, ymmword ptr [r11 + rdi*2 - 2147483648]
+C5 DD 5E 0C 8D 00 00 00 00 | | vdivpd ymm1, ymm4, ymmword ptr [rcx*4]
+C4 A1 45 5E 14 DD FF FF FF 7F | | vdivpd ymm2, ymm7, ymmword ptr [r11*8 + 2147483647]
+C5 ED 5E 1C 25 10 00 00 00 | | vdivpd ymm3, ymm2, ymmword ptr [16]
+C5 D5 5E 24 25 00 00 00 80 | | vdivpd ymm4, ymm5, ymmword ptr [-2147483648]
+C5 FD 5E 2D 00 00 00 00 | 4:REL32:const.1 | vdivpd ymm5, ymm0, ymmword ptr [rip + const.1]
+C5 E5 5E 35 08 00 00 00 | 4:REL32:const.1 | vdivpd ymm6, ymm3, ymmword ptr [rip + const.1 + 8]
+C5 CD 5E 3D F8 FF FF FF | 4:REL32:const.1 | vdivpd ymm7, ymm6, ymmword ptr [rip + const.1 - 8]
+C4 E2 7D 13 38 | | vcvtph2ps ymm7, xmmword ptr [rax]
+C4 E2 7D 13 43 7F | | vcvtph2ps ymm0, xmmword ptr [rbx + 127]
+C4 C2 7D 13 89 80 00 00 00 | | vcvtph2ps ymm1, xmmword ptr [r9 + 128]
+C4 E2 7D 13 55 00 | | vcvtph2ps ymm2, xmmword ptr [rbp]
+C4 E2 7D 13 5D 80 | | vcvtph2ps ymm3, xmmword ptr [rbp - 128]
+C4 C2 7D 13 20 | | vcvtph2ps ymm4, xmmword ptr [r8]
+C4 E2 7D 13 2C 24 | | vcvtph2ps ymm5, xmmword ptr [rsp]
+C4 C2 7D 13 73 20 | | vcvtph2ps ymm6, xmmword ptr [r11 + 32]
+C4 E2 7D 13 BC 24 7F FF FF FF | | vcvtph2ps ymm7, xmmword ptr [rsp - 129]
+C4 E2 7D 13 04 8A | | vcvtph2ps ymm0, xmmword ptr [rdx + rcx*4]
+C4 82 7D 13 4C C8 10 | | vcvtph2ps ymm1, xmmword ptr [r8 + r9*8 + 16]
+C4 A2 7D 13 14 10 | | vcvtph2ps ymm2, xmmword ptr [rax + r10]
+C4 C2 7D 13 9C 7B 00 00 00 80 | | vcvtph2ps ymm3, xmmword ptr [r11 + rdi*2 - 2147483648]
+C4 E2 7D 13 24 8D 00 00 00 00 | | vcvtph2ps ymm4, xmmword ptr [rcx*4]
+C4 A2 7D 13 2C DD FF FF FF 7F | | vcvtph2ps ymm5, xmmword ptr [r11*8 + 2147483647]
+C4 E2 7D 13 34 25 10 00 00 00 | | vcvtph2ps ymm6, xmmword ptr [16]
+C4 E2 7D 13 3C 25 00 00 00 80 | | vcvtph2ps ymm7, xmmword ptr [-2147483648]
+C4 E2 7D 13 05 00 00 00 00 | 5:REL32:const.1 | vcvtph2ps ymm0, xmmword ptr [rip + const.1]
+C4 E2 7D 13 0D 08 00 00 00 | 5:REL32:const.1 | vcvtph2ps ymm1, xmmword ptr [rip + const.1 + 8]
+C4 E2 7D 13 15 F8 FF FF FF | 5:REL32:const.1 | vcvtph2ps ymm2, xmmword ptr [rip + const.1 - 8]
+C4 E3 7D 1D 10 00 | | vcvtps2ph xmmword ptr [rax], ymm2, 0
+C4 E3 7D 1D 5B 7F 01 | | vcvtps2ph xmmword ptr [rbx + 127], ymm3, 1
+C4 C3 7D 1D A1 80 00 00 00 03 | | vcvtps2ph xmmword ptr [r9 + 128], ymm4, 3
+C4 E3 7D 1D 6D 00 08 | | vcvtps2ph xmmword ptr [rbp], ymm5, 8
+C4 E3 7D 1D 75 80 09 | | vcvtps2ph xmmword ptr [rbp - 128], ymm6, 9
+C4 C3 7D 1D 38 0A | | vcvtps2ph xmmword ptr [r8], ymm7, 10
+C4 E3 7D 1D 04 24 7F | | vcvtps2ph xmmword ptr [rsp], ymm0, 127
+C4 C3 7D 1D 4B 20 80 | | vcvtps2ph xmmword ptr [r11 + 32], ymm1, 128
+C4 E3 7D 1D 94 24 7F FF FF FF FF | | vcvtps2ph xmmword ptr [rsp - 129], ymm2, 255
+C4 E3 7D 1D 1C 8A FF | | vcvtps2ph xmmword ptr [rdx + rcx*4], ymm3, -1
+C4 83 7D 1D 64 C8 10 80 | | vcvtps2ph xmmword ptr [r8 + r9*8 + 16], ymm4, -128
+C4 A3 7D 1D 2C 10 04 | | vcvtps2ph xmmword ptr [rax + r10], ymm5, 4
+C4 C3 7D 1D B4 7B 00 00 00 80 00 | | vcvtps2ph xmmword ptr [r11 + rdi*2 - 2147483648], ymm6, 0
+C4 E3 7D 1D 3C 8D 00 00 00 00 01 | | vcvtps2ph xmmword ptr [rcx*4], ymm7, 1
+C4 A3 7D 1D 04 DD FF FF FF 7F 03 | | vcvtps2ph xmmword ptr [r11*8 + 2147483647], ymm0, 3
+C4 E3 7D 1D 0C 25 10 00 00 00 08 | | vcvtps2ph xmmword ptr [16], ymm1, 8
+C4 E3 7D 1D 14 25 00 00 00 80 09 | | vcvtps2ph xmmword ptr [-2147483648], ymm2, 9
+C4 E3 7D 1D 1D FF FF FF FF 0A | 5:REL32:const.1 | vcvtps2ph xmmword ptr [rip + const.1], ymm3, 10
+C4 E3 7D 1D 25 07 00 00 00 7F | 5:REL32:const.1 | vcvtps2ph xmmword ptr [rip + const.1 + 8], ymm4, 127
+C4 E3 7D 1D 2D F7 FF FF FF 80 | 5:REL32:const.1 | vcvtps2ph xmmword ptr [rip + const.1 - 8], ymm5, 128
+C4 E2 7D 33 28 | | vpmovzxwd ymm5, xmmword ptr [rax]
+C4 E2 7D 33 73 7F | | vpmovzxwd ymm6, xmmword ptr [rbx + 127]
+C4 C2 7D 33 B9 80 00 00 00 | | vpmovzxwd ymm7, xmmword ptr [r9 + 128]
+C4 E2 7D 33 45 00 | | vpmovzxwd ymm0, xmmword ptr [rbp]
+C4 E2 7D 33 4D 80 | | vpmovzxwd ymm1, xmmword ptr [rbp - 128]
+C4 C2 7D 33 10 | | vpmovzxwd ymm2, xmmword ptr [r8]
+C4 E2 7D 33 1C 24 | | vpmovzxwd ymm3, xmmword ptr [rsp]
+C4 C2 7D 33 63 20 | | vpmovzxwd ymm4, xmmword ptr [r11 + 32]
+C4 E2 7D 33 AC 24 7F FF FF FF | | vpmovzxwd ymm5, xmmword ptr [rsp - 129]
+C4 E2 7D 33 34 8A | | vpmovzxwd ymm6, xmmword ptr [rdx + rcx*4]
+C4 82 7D 33 7C C8 10 | | vpmovzxwd ymm7, xmmword ptr [r8 + r9*8 + 16]
+C4 A2 7D 33 04 10 | | vpmovzxwd ymm0, xmmword ptr [rax + r10]
+C4 C2 7D 33 8C 7B 00 00 00 80 | | vpmovzxwd ymm1, xmmword ptr [r11 + rdi*2 - 2147483648]
+C4 E2 7D 33 14 8D 00 00 00 00 | | vpmovzxwd ymm2, xmmword ptr [rcx*4]
+C4 A2 7D 33 1C DD FF FF FF 7F | | vpmovzxwd ymm3, xmmword ptr [r11*8 + 2147483647]
+C4 E2 7D 33 24 25 10 00 00 00 | | vpmovzxwd ymm4, xmmword ptr [16]
+C4 E2 7D 33 2C 25 00 00 00 80 | | vpmovzxwd ymm5, xmmword ptr [-2147483648]
+C4 E2 7D 33 35 00 00 00 00 | 5:REL32:const.1 | vpmovzxwd ymm6, xmmword ptr [rip + const.1]
+C4 E2 7D 33 3D 08 00 00 00 | 5:REL32:const.1 | vpmovzxwd ymm7, xmmword ptr [rip + const.1 + 8]
+C4 E2 7D 33 05 F8 FF FF FF | 5:REL32:const.1 | vpmovzxwd ymm0, xmmword ptr [rip + const.1 - 8]
+
+# VEX, every base and every index that it takes, with two bytes of VEX or three.
+C5 FC 10 08 | | vmovups ymm1, ymmword ptr [rax]
+C4 E3 7D 1D 70 80 00 | | vcvtps2ph xmmword ptr [rax - 128], ymm6, 0
+C5 D5 58 98 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rax - 129]
+C5 FC 10 09 | | vmovups ymm1, ymmword ptr [rcx]
+C4 E3 7D 1D 71 80 00 | | vcvtps2ph xmmword ptr [rcx - 128], ymm6, 0
+C5 D5 58 99 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rcx - 129]
+C5 FC 10 0A | | vmovups ymm1, ymmword ptr [rdx]
+C4 E3 7D 1D 72 80 00 | | vcvtps2ph xmmword ptr [rdx - 128], ymm6, 0
+C5 D5 58 9A 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rdx - 129]
+C5 FC 10 0B | | vmovups ymm1, ymmword ptr [rbx]
+C4 E3 7D 1D 73 80 00 | | vcvtps2ph xmmword ptr [rbx - 128], ymm6, 0
+C5 D5 58 9B 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rbx - 129]
+C5 FC 10 0C 24 | | vmovups ymm1, ymmword ptr [rsp]
+C4 E3 7D 1D 74 24 80 00 | | vcvtps2ph xmmword ptr [rsp - 128], ymm6, 0
+C5 D5 58 9C 24 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rsp - 129]
+C5 FC 10 4D 00 | | vmovups ymm1, ymmword ptr [rbp]
+C4 E3 7D 1D 75 80 00 | | vcvtps2ph xmmword ptr [rbp - 128], ymm6, 0
+C5 D5 58 9D 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rbp - 129]
+C5 FC 10 0E | | vmovups ymm1, ymmword ptr [rsi]
+C4 E3 7D 1D 76 80 00 | | vcvtps2ph xmmword ptr [rsi - 128], ymm6, 0
+C5 D5 58 9E 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rsi - 129]
+C5 FC 10 0F | | vmovups ymm1, ymmword ptr [rdi]
+C4 E3 7D 1D 77 80 00 | | vcvtps2ph xmmword ptr [rdi - 128], ymm6, 0
+C5 D5 58 9F 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [rdi - 129]
+C4 C1 7C 10 08 | | vmovups ymm1, ymmword ptr [r8]
+C4 C3 7D 1D 70 80 00 | | vcvtps2ph xmmword ptr [r8 - 128], ymm6, 0
+C4 C1 55 58 98 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [r8 - 129]
+C4 C1 7C 10 09 | | vmovups ymm1, ymmword ptr [r9]
+C4 C3 7D 1D 71 80 00 | | vcvtps2ph xmmword ptr [r9 - 128], ymm6, 0
+C4 C1 55 58 99 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [r9 - 129]
+C4 C1 7C 10 0A | | vmovups ymm1, ymmword ptr [r10]
+C4 C3 7D 1D 72 80 00 | | vcvtps2ph xmmword ptr [r10 - 128], ymm6, 0
+C4 C1 55 58 9A 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [r10 - 129]
+C4 C1 7C 10 0B | | vmovups ymm1, ymmword ptr [r11]
+C4 C3 7D 1D 73 80 00 | | vcvtps2ph xmmword ptr [r11 - 128], ymm6, 0
+C4 C1 55 58 9B 7F FF FF FF | | vaddpd ymm3, ymm5, ymmword ptr [r11 - 129]
+C5 FC 11 3C 03 | | vmovups ymmword ptr [rbx + rax], ymm7
+C4 C2 7D 19 54 43 08 | | vbroadcastsd ymm2, qword ptr [r11 + rax*2 + 8]
+C5 DC 59 34 C5 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [rax*8 + 16]
+C5 FC 11 3C 0B | | vmovups ymmword ptr [rbx + rcx], ymm7
+C4 C2 7D 19 54 4B 08 | | vbroadcastsd ymm2, qword ptr [r11 + rcx*2 + 8]
+C5 DC 59 34 CD 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [rcx*8 + 16]
+C5 FC 11 3C 13 | | vmovups ymmword ptr [rbx + rdx], ymm7
+C4 C2 7D 19 54 53 08 | | vbroadcastsd ymm2, qword ptr [r11 + rdx*2 + 8]
+C5 DC 59 34 D5 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [rdx*8 + 16]
+C5 FC 11 3C 1B | | vmovups ymmword ptr [rbx + rbx], ymm7
+C4 C2 7D 19 54 5B 08 | | vbroadcastsd ymm2, qword ptr [r11 + rbx*2 + 8]
+C5 DC 59 34 DD 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [rbx*8 + 16]
+C5 FC 11 3C 2B | | vmovups ymmword ptr [rbx + rbp], ymm7
+C4 C2 7D 19 54 6B 08 | | vbroadcastsd ymm2, qword ptr [r11 + rbp*2 + 8]
+C5 DC 59 34 ED 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [rbp*8 + 16]
+C5 FC 11 3C 33 | | vmovups ymmword ptr [rbx + rsi], ymm7
+C4 C2 7D 19 54 73 08 | | vbroadcastsd ymm2, qword ptr [r11 + rsi*2 + 8]
+C5 DC 59 34 F5 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [rsi*8 + 16]
+C5 FC 11 3C 3B | | vmovups ymmword ptr [rbx + rdi], ymm7
+C4 C2 7D 19 54 7B 08 | | vbroadcastsd ymm2, qword ptr [r11 + rdi*2 + 8]
+C5 DC 59 34 FD 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [rdi*8 + 16]
+C4 A1 7C 11 3C 03 | | vmovups ymmword ptr [rbx + r8], ymm7
+C4 82 7D 19 54 43 08 | | vbroadcastsd ymm2, qword ptr [r11 + r8*2 + 8]
+C4 A1 5C 59 34 C5 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [r8*8 + 16]
+C4 A1 7C 11 3C 0B | | vmovups ymmword ptr [rbx + r9], ymm7
+C4 82 7D 19 54 4B 08 | | vbroadcastsd ymm2, qword ptr [r11 + r9*2 + 8]
+C4 A1 5C 59 34 CD 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [r9*8 + 16]
+C4 A1 7C 11 3C 13 | | vmovups ymmword ptr [rbx + r10], ymm7
+C4 82 7D 19 54 53 08 | | vbroadcastsd ymm2, qword ptr [r11 + r10*2 + 8]
+C4 A1 5C 59 34 D5 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [r10*8 + 16]
+C4 A1 7C 11 3C 1B | | vmovups ymmword ptr [rbx + r11], ymm7
+C4 82 7D 19 54 5B 08 | | vbroadcastsd ymm2, qword ptr [r11 + r11*2 + 8]
+C4 A1 5C 59 34 DD 10 00 00 00 | | vmulps ymm6, ymm4, ymmword ptr [r11*8 + 16]
+
+# The cases that were compared with `llvm-mc` before these instructions were built: three of SSE, and every
+# example of the table in section 12 of `backend.md`.
+0F 28 C1 | | movaps xmm0, xmm1
+0F 10 C1 | | movups xmm0, xmm1
+0F 57 C0 | | xorps xmm0, xmm0
+C5 FC 10 0C 81 | | vmovups ymm1, ymmword ptr [rcx + rax*4]
+C4 C1 7C 11 09 | | vmovups ymmword ptr [r9], ymm1
+C5 F8 11 09 | | vmovups xmmword ptr [rcx], xmm1
+C4 E2 7D 18 01 | | vbroadcastss ymm0, dword ptr [rcx]
+C4 E2 7D 19 01 | | vbroadcastsd ymm0, qword ptr [rcx]
+C4 E2 7D 18 2D 00 00 00 00 | 5:REL32:const.1 | vbroadcastss ymm5, dword ptr [rip + const.1]\n.section .rdata,"dr"\nconst.1:\n.quad 0
+C4 E2 7D 19 2D 00 00 00 00 | 5:REL32:const.2 | vbroadcastsd ymm5, qword ptr [rip + const.2]\n.section .rdata,"dr"\nconst.2:\n.quad 0
+C5 F4 58 CB | | vaddps ymm1, ymm1, ymm3
+C5 F5 58 CB | | vaddpd ymm1, ymm1, ymm3
+C5 F4 58 0C 82 | | vaddps ymm1, ymm1, ymmword ptr [rdx + rax*4]
+C5 F5 58 0C C2 | | vaddpd ymm1, ymm1, ymmword ptr [rdx + rax*8]
+C5 F4 5C CB | | vsubps ymm1, ymm1, ymm3
+C5 F5 5C CB | | vsubpd ymm1, ymm1, ymm3
+C5 F4 5C 0C 82 | | vsubps ymm1, ymm1, ymmword ptr [rdx + rax*4]
+C5 F5 5C 0C C2 | | vsubpd ymm1, ymm1, ymmword ptr [rdx + rax*8]
+C5 F4 59 C9 | | vmulps ymm1, ymm1, ymm1
+C5 F5 59 C9 | | vmulpd ymm1, ymm1, ymm1
+C5 FC 59 5A 20 | | vmulps ymm3, ymm0, ymmword ptr [rdx + 32]
+C5 FD 59 5A 20 | | vmulpd ymm3, ymm0, ymmword ptr [rdx + 32]
+C5 F4 5E CB | | vdivps ymm1, ymm1, ymm3
+C5 F5 5E CB | | vdivpd ymm1, ymm1, ymm3
+C5 F4 5E 0C 82 | | vdivps ymm1, ymm1, ymmword ptr [rdx + rax*4]
+C5 F5 5E 0C C2 | | vdivpd ymm1, ymm1, ymmword ptr [rdx + rax*8]
+C5 FC 51 C9 | | vsqrtps ymm1, ymm1
+C5 FD 51 C9 | | vsqrtpd ymm1, ymm1
+C4 E3 7D 08 C9 08 | | vroundps ymm1, ymm1, 8
+C4 E3 7D 09 C9 09 | | vroundpd ymm1, ymm1, 9
+C5 EC 5F C9 | | vmaxps ymm1, ymm2, ymm1
+C5 ED 5F C9 | | vmaxpd ymm1, ymm2, ymm1
+C5 EC 5D C9 | | vminps ymm1, ymm2, ymm1
+C5 ED 5D C9 | | vminpd ymm1, ymm2, ymm1
+C5 F4 C2 E2 03 | | vcmpps ymm4, ymm1, ymm2, 3
+C5 F5 C2 E2 01 | | vcmppd ymm4, ymm1, ymm2, 1
+C5 F4 54 CD | | vandps ymm1, ymm1, ymm5
+C5 DC 55 C9 | | vandnps ymm1, ymm4, ymm1
+C5 F4 56 CC | | vorps ymm1, ymm1, ymm4
+C5 F4 57 C9 | | vxorps ymm1, ymm1, ymm1
+C4 E2 7D 13 0C 41 | | vcvtph2ps ymm1, xmmword ptr [rcx + rax*2]
+C4 C3 7D 1D 0C 41 00 | | vcvtps2ph xmmword ptr [r9 + rax*2], ymm1, 0
+C4 E2 7D 33 0C 41 | | vpmovzxwd ymm1, xmmword ptr [rcx + rax*2]
+C5 F5 72 F1 10 | | vpslld ymm1, ymm1, 16
+C5 ED 72 D1 10 | | vpsrld ymm2, ymm1, 16
+C5 ED FE D1 | | vpaddd ymm2, ymm2, ymm1
+C4 E2 6D 2B D2 | | vpackusdw ymm2, ymm2, ymm2
+C4 E3 FD 00 D2 08 | | vpermq ymm2, ymm2, 8
+C5 F8 77 | | vzeroupper
