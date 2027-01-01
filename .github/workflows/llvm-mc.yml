@@ -10,8 +10,8 @@ on:
     # Also the branches that quick.yml checks, since the work on the assembler needs the answer early.
     branches: [main, 'lane/**', 'wave/**']
 
-permissions:
-  contents: read
+# No right for the whole file. Each job names the ones it needs, and why.
+permissions: {}
 
 # A new push cancels the older run of the same pull request or branch.
 # A run on main has a group of its own, so nothing ever cancels it.
@@ -34,9 +34,13 @@ jobs:
     # Its package llvm-22 is LLVM 22.1.2. The test has the pinned version and fails
     # for any other, so an update of the package shows up as that.
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read # to check out the repository
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install LLVM
         run: |
           sudo apt-get update

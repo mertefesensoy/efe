@@ -56,9 +56,10 @@ and [text training](../implementations/2026-12-17-stage-4-text.md).
 The [G3c measurements](https://github.com/mertefesensoy/efe/blob/d7dea5f/docs/implementations/2026-12-19-g3c-maps.md)
 show why to repeat full runs in both orders.
 
-Use exact output on the same platform for representation-only changes.
+Use exact output for representation-only changes. It is the same on every system.
 Compare exact integers, shapes, error positions and deterministic random
-draws where defined. Platform math functions can vary in their last bits.
+draws where defined. `exp`, `log`, `sin`, `cos`, `tanh` and `**` give the same bits on every system.
+The two results above are from before 2027-01-01, with the system's math functions, and their last digits may be others now.
 For changed reduction order, hardware or precision, agree absolute and
 relative tolerances before the run, check non-finite values explicitly,
 then compare loss curves and evaluation over several seeds. Keep compiler

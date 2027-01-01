@@ -178,7 +178,7 @@ to use: *(CI)* for every row without another mark.
 | `[rip + name]` | No relocation if the name is in the same section, as for `call` *(source)*. `.quad` and `.rva` always give one. |
 | `jmp`, `jcc` | One byte if it fits, else four. Every jump starts short, and grows until all fit. |
 | `call name` | Always four bytes. No relocation if the target is in the same section *(source; it holds because the dialect has no `.def`, which would mark the name as a function)*. |
-| VEX | Two bytes where possible. To get there, LLVM swaps the sources of a commutative operation if only the second one is `xmm8` or higher, and uses the reversed opcode for some moves *(source)*. The table for this comes with AVX. |
+| VEX | Two bytes where possible. To get there, LLVM swaps the sources of a commutative operation if only the second one is `xmm8` or higher, and uses the reversed opcode for some moves *(source)*. Neither can happen here: a VEX instruction names only `ymm0` to `ymm7` and `xmm0` to `xmm7`, and no form moves between two of them. Only addresses may use `r8` and up. |
 
 ## 6. Instructions
 
@@ -256,13 +256,8 @@ or writes one `f32`, `qword` for one `f64`, and `xmmword` for 128 bits.
 
 Conditions are spelled `o no b ae e ne be a s ns p np l ge le g`, and in no other way.
 
-**Not written yet.** `compiler/asm/` doesn't have these forms, and each is an error with its line and column until it
-does:
-
-- **6 SSE instructions, 14 forms:** `movaps` `movups` `xorps` `andps` `andnps` `orps`. The two tables above say when the
-  backend needs them.
-- **The AVX2 and F16C table** in `backend.md`, but for its rows of `cpuid`, `xgetbv`, `adc` and `imul`: 46 examples. The
-  backend needs them from increment 8 on.
+**All of it is written.** `compiler/asm/` has every form of the two tables above and of the AVX2 and F16C table in `backend.md`.
+CI compares each with `llvm-mc`.
 
 ## 7. Example
 

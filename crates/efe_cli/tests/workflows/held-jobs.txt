@@ -1,0 +1,260 @@
+  check:
+    name: tag, version and text
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The changelog has a text for this version
+        run: bash release/notes.sh "$(bash release/version.sh)"
+      - name: The tag fits the version, and its commit is on main
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(bash release/version.sh)
+          if [ "$TAG" != "v$version" ]; then
+            echo "error: the tag is $TAG, but Cargo.toml has version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "error: the commit of $TAG isn't on main"
+            exit 1
+          fi
+  unreleased:
+    name: no release yet
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: The tag has no release and no draft
+        run: |
+          found=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [ -n "$found" ]; then
+            echo "error: $TAG has a release or a draft already, and it stays as it is: $found"
+            exit 1
+          fi
+  zip:
+    name: ${{ matrix.name }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            rustflags: -C target-feature=+crt-static
+            program: efe.exe
+          - name: macos-apple
+            os: macos-26
+            target: aarch64-apple-darwin
+            program: efe
+          - name: macos-intel
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            program: efe
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            program: efe
+            inside: bash release/old-linux.sh
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      INSIDE: ${{ matrix.inside }}
+      TARGET: ${{ matrix.target }}
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustc --version --verbose
+      - name: Build
+        run: $INSIDE cargo build --release --locked -p efe_cli --target "$TARGET"
+      - name: Every test
+        run: |
+          $INSIDE cargo test --release --locked --workspace --no-fail-fast --target "$TARGET"
+          # What a normal run leaves out, but for the comparison with llvm-mc.
+          $INSIDE cargo test --release --locked -p efe_cli --no-fail-fast --target "$TARGET" \
+            --test 'backend_run*' --test 'backend_text*' --test docs -- --ignored
+      - name: Make the zip
+        run: bash release/package.sh "$NAME" "target/$TARGET/release/${{ matrix.program }}"
+      - name: Unpack the zip and use it
+        run: bash release/test-zip.sh "$NAME" | tee result.txt
+      - name: Use it on other Linux systems
+        if: matrix.name == 'linux-x86_64'
+        run: bash release/test-linux.sh "$(tail -1 result.txt)"
+      - uses: actions/upload-artifact
+        with:
+          name: zip-${{ matrix.name }}
+          path: |
+            dist/efe-*.zip
+            dist/primes-*.sha256
+          if-no-files-found: error
+          retention-days: 7
+  ubuntu-22-04:
+    name: linux-x86_64 on Ubuntu 22.04
+    needs: zip
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact
+        with:
+          name: zip-linux-x86_64
+          path: dist
+      - name: Unpack the zip and use it
+        run: |
+          expected=$(cat dist/primes-linux-x86_64.sha256)
+          bash release/test-zip.sh linux-x86_64
+          [ "$(cat dist/primes-linux-x86_64.sha256)" = "$expected" ]
+  together:
+    name: checksums
+    needs: zip
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact
+        with:
+          pattern: zip-*
+          path: dist
+          merge-multiple: true
+      - run: bash release/together.sh
+      - uses: actions/upload-artifact
+        with:
+          name: release
+          path: |
+            release-files
+            notes.md
+          if-no-files-found: error
+          retention-days: 7
+  attest:
+    name: proof of origin
+    needs: [check, unreleased, zip, ubuntu-22-04, together]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact
+        with:
+          name: release
+      - uses: actions/attest
+        with:
+          subject-path: release-files/*
+  draft:
+    name: draft release
+    needs: [check, unreleased, zip, ubuntu-22-04, together, attest]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact
+        with:
+          name: release
+      - name: Each file has its proof
+        run: |
+          cd release-files
+          for file in ./*; do
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+      - name: Make the draft
+        id: make
+        run: |
+          # Drafts count too, and only a job that may write can see them.
+          found=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [ -n "$found" ]; then
+            echo "error: a release or a draft for $TAG exists already, and stays as it is: $found"
+            exit 1
+          fi
+          cd release-files
+          sha256sum --check SHA256SUMS.txt
+          # From here on, a draft of this tag can only be the one that this run makes.
+          echo "started=yes" >> "$GITHUB_OUTPUT"
+          gh release create "$TAG" --draft --verify-tag --title "Efe ${TAG#v}, a preview" \
+            --notes-file ../notes.md ./*.zip SHA256SUMS.txt
+      - name: The draft has exactly the five files
+        run: |
+          cd release-files
+          stat --format '%n %s uploaded' -- * | sort > ../built.txt
+          if [ "$(grep -c '' ../built.txt)" != 5 ]; then
+            echo "error: a release has five files, and here are others:"
+            cat ../built.txt
+            exit 1
+          fi
+          # GitHub may need a moment to show them, and a call that fails only means "not yet".
+          for wait in 0 5 10 20 40; do
+            sleep "$wait"
+            if gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft)
+              | .assets[] | "\(.name) \(.size) \(.state)"' > ../answer.txt; then
+              sort ../answer.txt > ../there.txt
+              if diff ../built.txt ../there.txt; then exit 0; fi
+            fi
+          done
+          echo "error: GitHub didn't show exactly the files that were built, or didn't answer"
+          exit 1
+      - name: Delete an incomplete draft
+        if: (failure() || cancelled()) && steps.make.outputs.started == 'yes'
+        run: |
+          echo "If this step fails too, delete the draft of $TAG by hand, before anybody publishes it."
+          for wait in 0 5 10 20 40; do
+            sleep "$wait"
+            # A call that fails says nothing about drafts, even if it has printed some.
+            if gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft
+              and .author.login == "github-actions[bot]") | .id' > drafts.txt; then
+              answer=yes
+              if [ -s drafts.txt ]; then break; fi
+            else
+              answer=no
+            fi
+          done
+          if [ "$answer" = no ]; then
+            echo "error: GitHub didn't answer, so a draft of $TAG can still be there. Look at the page of releases."
+            exit 1
+          fi
+          if [ ! -s drafts.txt ]; then
+            echo "error: GitHub shows no draft of $TAG. Look at the page of releases whether there is one."
+            exit 1
+          fi
+          while read -r id; do
+            gh api --method DELETE "repos/$GH_REPO/releases/$id"
+            echo "deleted the draft $id"
+          done < drafts.txt

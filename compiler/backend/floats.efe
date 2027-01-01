@@ -54,8 +54,8 @@ pub fn as_f32(digits: str) -> str {
     f"{bits}"
 }
 
-/// Whether the constant with these bits, one without a type, can become an `f32`. One beyond the largest would
-/// be an infinity. The checker refuses that, but somebody may write such an IR, and then the run reports it.
+/// Whether the constant with these bits, one without a type, is a finite `f32`. Any other one is converted while
+/// the program runs: `f32(…)` gives an infinity for one that is too large, and without it that is an error.
 pub fn fits_f32(digits: str) -> bool {
     let x = f32(f64_from_bits(parse_u64(digits)));
     x - x == 0.0

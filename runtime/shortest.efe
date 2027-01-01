@@ -116,7 +116,7 @@ fn show(negative: bool, exponent: u64, fraction: u64, hidden: u64, most: u64, bi
 /// the number down to there, or that plus 1, lies between the ends.
 fn find(m: u64, above: u64, below: u64, dense: bool) {
     let even = m % 2 == 0;
-    // Nothing below reaches 2^(above + below + 62): ten units are at most 400 * m * 2^above, or 40 * 2^below
+    // Nothing below reaches 2^(above + below + 62): ten units are at most 400 * m * 2^above, or 400 * 2^below
     // for a number below 1, and the rest stays under that. So this is at most 36.
     let n = (above + below + 62) / 32 + 1;
     // All four are 4 times as large, so that half of a half step is a whole number.
