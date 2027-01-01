@@ -3144,8 +3144,8 @@ The project depends only on `std`, so `ci.yml` installs nothing but Rust,
 through the `rustup` already on GitHub's runners. All actions in
 the workflows are GitHub's own, and each is named by its full commit hash. Each job names its own rights.
 [The workflows and their rights](security/workflows.md) says which and why, and how to raise an action.
-`crates/efe_cli/tests/workflows.rs` fails for everything in a workflow that isn't on its lists, and holds the jobs that sign and offer a
-release word for word. Every step runs in bash, Git Bash on Windows,
+`crates/efe_cli/tests/workflows.rs` fails for everything in a workflow that isn't on its lists, and holds every job of
+`release.yml` word for word. Every step runs in bash, Git Bash on Windows,
 so each command means the same on all three systems. `.gitattributes` keeps every text file LF on
 checkout, so the byte-exact samples and snapshots match on Windows too.
 

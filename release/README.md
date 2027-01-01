@@ -70,5 +70,5 @@ On the page of the run, "Re-run failed jobs" runs what failed and everything tha
 | `version.sh`, `notes.sh` | Read the version from `Cargo.toml`, and its text from `CHANGELOG.md` |
 
 In a pull request that changes any of this, everything runs but `no release yet`, `proof of origin` and `draft release`. A pull request
-never makes a proof, a draft or a release. Whoever changes one of the jobs `check`, `unreleased`, `attest` or `draft` changes
+never makes a proof, a draft or a release. Whoever changes a job of `release.yml` changes
 `crates/efe_cli/tests/workflows/held-jobs.txt` too, or a test fails.
