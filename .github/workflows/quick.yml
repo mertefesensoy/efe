@@ -36,14 +36,11 @@ jobs:
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-      - name: The tests of the patch, with the repairs
-        run: cargo test --release --locked -p efe_lexer -p efe_parser -p efe_cli --no-fail-fast --test positions --test strings --test fuzz --test exprs --test recovery --test fuzz_folder 2>&1 | grep -a 'test result\|FAILED\|panicked\|Running\|error'
-      - name: workflows.rs with the changed fuzz.yml
+      - name: The finding as a normal test, with the fault and without it
         run: |
-          git checkout -q 7353136 -- .github/workflows/quick.yml
-          cargo test --release --locked -p efe_cli --test workflows 2>&1 | grep -a 'test result\|FAILED\|panicked\|error\|yml:'
-      - name: The placeholder one character too early
-        run: |
-          sed -i 's/sub.from = base + start;/sub.from = base + start - 1;/' crates/efe_parser/src/parser/exprs.rs
-          git diff --stat -- crates
-          cargo test --release --locked -p efe_parser --test exprs 2>&1 | grep -a 'test result\|FAILED\|panicked' || true
+          git apply g2check/pattern.patch
+          for turn in with without; do
+            echo "== $turn the fault"
+            cargo test --release --locked -p efe_parser --no-fail-fast --test fuzz --test recovery 2>&1 | grep -a 'test result\|FAILED\|planted' || true
+            [ $turn = without ] || git apply -R g2check/pattern.patch
+          done

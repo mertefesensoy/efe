@@ -398,3 +398,9 @@ fn struct_literals_are_a_v2_todo() {
             .is_empty()
     );
 }
+
+#[test]
+fn what_the_page_says_to_write() {
+    let out = common::parsed("/fn i( b {\n match e { 6 | m.I | _ \n }");
+    assert!(out.has_errors());
+}

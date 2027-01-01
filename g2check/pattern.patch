@@ -1,0 +1,12 @@
+diff --git a/crates/efe_parser/src/parser/exprs.rs b/crates/efe_parser/src/parser/exprs.rs
+index 66fa45f..5ff17a1 100644
+--- a/crates/efe_parser/src/parser/exprs.rs
++++ b/crates/efe_parser/src/parser/exprs.rs
+@@ -1474,6 +1474,7 @@ impl<'a> Parser<'a, '_> {
+         while self.eat(TokenKind::Pipe).is_some() {
+             alts.push(self.parse_alternative()?);
+         }
++        assert!(alts.len() < 3 || !matches!(alts[alts.len() - 1].kind, PatternKind::Wild), "planted: pattern");
+         Some(Pattern {
+             kind: PatternKind::Or(alts),
+             span: self.span_from(start),
