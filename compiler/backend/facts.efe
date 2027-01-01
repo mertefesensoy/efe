@@ -79,10 +79,11 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         m.Kind.Neg(a) => [b.values[a.n]],
         m.Kind.Not(a) => [b.values[a.n]],
         m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
+        m.Kind.Index(base, ..) => [b.values[base.n]],
         m.Kind.Convert(a) => [b.values[a.n], op.ty],
         m.Kind.Adapt(a) => [b.values[a.n], op.ty],
         m.Kind.Builtin(name, args, ..) => match name {
-            m.Builtin.Abs | m.Builtin.ToBits | m.Builtin.Sqrt | m.Builtin.Round | m.Builtin.Floor | m.Builtin.Ceil => [b.values[args[0].n]],
+            m.Builtin.Abs | m.Builtin.ToBits | m.Builtin.Sqrt | m.Builtin.Round | m.Builtin.Floor | m.Builtin.Ceil | m.Builtin.Len => [b.values[args[0].n]],
             m.Builtin.FromBits => [b.values[args[0].n], op.ty],
             m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => [b.values[args[0].n], b.values[args[1].n]],
             _ => [],
@@ -200,6 +201,10 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 if len(out) == before && computes_one(op) && !is_alike(types[on[0].n], types[op.ty.n]) {
                     out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` as `{types[op.ty.n]}`"));
                 }
+                let wrong = not_of_a_text(op, f.body, types);
+                if len(out) == before && wrong != "" {
+                    out = push(out, cannot(f.label, op.loc, wrong));
+                }
                 if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
                     out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
                 }
@@ -266,6 +271,30 @@ fn is_too_wide(op: m.Op, types: list[str]) -> bool {
     }
 }
 
+/// What is wrong with an op on a text that the checker never makes, but somebody may write, or "". Its result would be
+/// taken for something that it isn't, and a number for the address of a text.
+fn not_of_a_text(op: m.Op, b: m.Body, types: list[str]) -> str {
+    let to = types[op.ty.n];
+    match op.kind {
+        m.Kind.Builtin(name, ..) => if name == m.Builtin.Len && to != "i64" && to != covered.UNTYPED { f"`len` as `{to}`" } else { "" },
+        m.Kind.Index(at, ..) => {
+            let by = if len(at) == 1 { types[b.values[at[0].n].n] } else { "" };
+            if by == "range" && to == "str" || is_offset(by) && to == "u8" { "" } else { f"`index` with `{by}` as `{to}`" }
+        }
+        _ => "",
+    }
+}
+
+/// Whether a byte offset may have the type `t`.
+fn is_offset(t: str) -> bool {
+    for x in [covered.UNTYPED, "i4", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] {
+        if x == t {
+            return true;
+        }
+    }
+    false
+}
+
 /// The type of the variable of the loop `op`.
 fn item(op: m.Op, b: m.Body) -> m.TypeId {
     match op.kind {
@@ -277,7 +306,7 @@ fn item(op: m.Op, b: m.Body) -> m.TypeId {
 /// For each value of `b`, whether it is a range that needs no object: it comes from a `range`, and
 /// only a `for`, a `print`, a `match` or a slice reads it. (The arms of that `match` are all `_`.) Its
 /// bounds are two values of the same function, which never change, so the reader takes them from
-/// where they are. A slice itself isn't covered yet, and it is refused as an `index`.
+/// where they are.
 pub fn in_the_frame(module: m.Module, b: m.Body) -> list[bool] {
     let mut out: list[bool] = [];
     for t in b.values {
