@@ -30,6 +30,28 @@ pub fn printed(s0: state.State, what: str, args: list[m.ValueId]) -> state.State
         s.code = s.code + f"  cmp dword ptr [rax], {number(s.out, 1)}   # count\n  sete al\n  movzx eax, al\n";
         return s;
     }
+    if what == "linked" {
+        s.code = s.code + "  mov rax, qword ptr [rax]   # count\n";
+        return s;
+    }
+    // The link of a dead object: the next one's address, divided by 16, above the 20 bits of its own tag.
+    let link = "  mov edx, dword ptr [rax + 4]\n  shl rcx, 16\n  or rcx, rdx\n  mov qword ptr [rax], rcx   # count\n";
+    if what == "link" {
+        s.code = s.code + state.load("rcx", s.values[args[1].n]) + link;
+        return s;
+    }
+    if what == "drop_later" {
+        // `rcx` is the first object of the chain, and then this one if nobody holds it any more.
+        s = sound(s);
+        let after = f".L{s.out.label}";
+        s.out.label = s.out.label + 1;
+        let one = number(s.out, 1) - number(s.out, 0);
+        let at_zero = if s.out.other_counts { "  cmp dword ptr [rax], 1   # count\n" } else { "" };
+        s.code = s.code + state.load("rcx", s.values[args[1].n])
+            + f"  cmp dword ptr [rax], 0   # count\n  jle {after}\n  sub dword ptr [rax], {one}   # count\n" + at_zero + f"  jne {after}\n"
+            + link + f"  mov rcx, rax\n{after}:\n  mov rax, rcx\n";
+        return s;
+    }
     if what == "keep" { keep(s) } else { drop(s) }
 }
 
@@ -55,23 +77,23 @@ fn drop(s0: state.State) -> state.State {
     s.out.label = s.out.label + 1;
     let one = number(s.out, 1) - number(s.out, 0);
     let at_zero = if s.out.other_counts { "  cmp dword ptr [rax], 1   # count\n" } else { "" };
-    let less = if s.out.other_counts { "  sub dword ptr [rip + rt.raw.alive], 1\n" } else { "" };
     s.code = s.code + f"  cmp dword ptr [rax], 0   # count\n  jle {after}\n  sub dword ptr [rax], {one}   # count\n" + at_zero
-        + f"  jne {after}\n" + less + f"  mov qword ptr [rsp], rax\n  call rt.free.object   # count\n{after}:\n";
+        + f"  jne {after}\n  mov qword ptr [rsp], rax\n  call rt.free.object   # count\n{after}:\n";
     s
 }
 
 /// The function of the runtime that gives a block back: its first argument is the address, and its second one the size.
 pub let GIVES_BACK = "memory.release";
 
-/// In the other encoding, this is the first thing that `GIVES_BACK` does: it writes over the whole block. Nobody reads
+/// In the other encoding, this is the first thing that `GIVES_BACK` does: it counts one object less, also for one whose
+/// parts have moved to a larger block, and writes over the whole block. Nobody reads
 /// the object any more then, whatever kind it is. So a wrong read later finds other bytes, and a count that is none.
 pub fn spoiled(s0: state.State) -> state.State {
     let mut s = s0;
     let again = f".L{s.out.label}";
     let after = f".L{s.out.label + 1}";
     s.out.label = s.out.label + 2;
-    s.code = s.code + "  mov rax, qword ptr [rbp + 16]\n  mov rcx, qword ptr [rbp + 24]\n  mov rdx, 238\n"
+    s.code = s.code + "  sub dword ptr [rip + rt.raw.alive], 1\n  mov rax, qword ptr [rbp + 16]\n  mov rcx, qword ptr [rbp + 24]\n  mov rdx, 238\n"
         + f"{again}:\n  sub rcx, 1\n  js {after}\n  mov byte ptr [rax + rcx], dl\n  jmp {again}\n{after}:\n";
     s
 }

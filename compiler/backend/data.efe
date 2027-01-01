@@ -215,7 +215,7 @@ pub fn tables(d: Data, constant: i64) -> str {
         out = out + f".p2align 4\nstr.{i}:\n  .long {constant}, 0\n  .quad type.str\n  .quad {n}, {n}\n" + ascii(d.texts[i]);
     }
     // The type node of `str` (section 4): an object of kind 3 that says nothing more.
-    out = out + f".p2align 4\ntype.str:\n  .long {constant}, 3\n  .quad 0, 0, 0\n";
+    out = out + nodes(constant);
     let mut places: list[str] = [];
     for p in d.places {
         places = push(places, f"  .long {p.line}, {p.col}, {p.carets}\n");
@@ -233,6 +233,46 @@ pub fn tables(d: Data, constant: i64) -> str {
     out = out + table(3, "files.0", files, "  .quad 0\n");
     let text = ascii(d.kept);
     out + "text.0:\n" + (if text == "" { "  .zero 1\n" } else { text })
+}
+
+/// The type nodes without parts, and behind them a list of each (`runtime/types.efe`): 48 bytes for each node. Then
+/// an empty list of each, with 32 bytes.
+fn nodes(constant: i64) -> str {
+    let mut out = ".p2align 4\n";
+    for k in 0..24 {
+        out = out + label(k) + f":\n  .long {constant}, {kind(k)}\n  .quad type.0\n  .long {flags(k) + 8}, 0\n"
+            + f"  .quad {if k < 20 { k } else { 0 }}, 0, 0\n";
+    }
+    for k in 0..24 {
+        out = out + label(k + 24) + f":\n  .long {constant}, 6\n  .quad type.0\n  .long {flags(k) + 8}, 1\n  .quad 0\n  .quad " + label(k)
+            + "\n  .quad 0\n";
+    }
+    for k in 0..24 {
+        let tag = if k == 21 { 255 } else if k == 18 || k == 19 { 17 } else if k > 20 { 0 } else { k };
+        let room = if k == 20 { 9223372036854775807 } else { 0 };
+        out = out + f"empty.{k}:\n  .long {constant}, {tag}\n  .quad " + label(k + 24) + f"\n  .quad 0, {room}\n";
+    }
+    out
+}
+
+fn label(k: i64) -> str {
+    if k == 22 { "type.str" } else { f"type.{k}" }
+}
+
+/// The kind of a node: 0 a type node, 2 a number, 4 `()`, 1 nothing known, 3 `str` and 5 a range.
+fn kind(k: i64) -> i64 {
+    if k == 0 { 0 } else if k < 20 { 2 } else if k == 20 { 4 } else if k == 21 { 1 } else if k == 22 { 3 } else { 5 }
+}
+
+/// What is inside: 1 a float, 2 what `==` can't compare, 4 something that isn't known, 16 a number without a type and 32
+/// one that has one.
+fn flags(k: i64) -> i64 {
+    if k == 0 || k == 22 { return 0; }
+    if k < 11 { return 32; }
+    if k < 17 { return 33; }
+    if k == 19 { return 17; }
+    if k < 19 { return 16; }
+    if k == 21 { 4 } else { 2 }
 }
 
 fn table(log2: i64, name: str, entries: list[str], none: str) -> str {

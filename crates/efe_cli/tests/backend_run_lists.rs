@@ -20,13 +20,9 @@ use backend_common::{Program, program, well_formed};
 /// For each program its assembly text, with the runtime that runs scripts.
 fn compiled(programs: &[Program]) -> Vec<String> {
     static RUNTIME: OnceLock<String> = OnceLock::new();
-    let programs: Vec<Program> = programs
-        .iter()
-        .map(|p| p.clone().with_other_counts())
-        .collect();
     compile_with(
         RUNTIME.get_or_init(|| runtime(true, &|_, text| text)),
-        &programs,
+        programs,
     )
 }
 

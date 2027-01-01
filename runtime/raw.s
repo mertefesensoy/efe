@@ -27,6 +27,32 @@ rt.raw.copy:
   pop rbp
   ret
 
+# The same for bytes that move up over themselves: eight at a time from the end, and then the rest.
+rt.raw.copy_up:
+  push rbp
+  mov rbp, rsp
+  mov rdi, qword ptr [rbp + 16]        # to
+  mov rsi, qword ptr [rbp + 24]        # from
+  mov rcx, qword ptr [rbp + 32]        # how many
+.L14:
+  cmp rcx, 8
+  jb .L15
+  sub rcx, 8
+  mov rax, qword ptr [rsi + rcx]
+  mov qword ptr [rdi + rcx], rax
+  jmp .L14
+.L15:
+  test rcx, rcx
+  je .L16
+  sub rcx, 1
+  movzx eax, byte ptr [rsi + rcx]
+  mov byte ptr [rdi + rcx], al
+  jmp .L15
+.L16:
+  lea rsp, [rbp]
+  pop rbp
+  ret
+
 # A stub gives Windows its first four arguments in rcx, rdx, r8 and r9, the others from
 # [rsp + 32] on, and leaves it the 32 bytes below them. Windows may write there. So its N is
 # at least 48: with less, these bytes would hold the function's place, at [rbp - 4], the
