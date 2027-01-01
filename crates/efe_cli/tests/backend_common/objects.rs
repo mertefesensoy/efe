@@ -15,6 +15,26 @@ use super::{Program, file, ir, lower, repository, results, scan, text};
 type Change = (&'static str, &'static str, &'static str);
 
 const COMPILER: &[Change] = &[
+    // What generated code will call.
+    (
+        "backend/calls.efe",
+        "    Row(name: \"fail.internal\", args: [\"u64\"], result: \"()\"),\n",
+        "    Row(name: \"parse.boolean\", args: [\"u64\"], result: \"bool\"),
+    Row(name: \"parse.whole\", args: [\"u64\", \"u64\"], result: \"u64\"),
+    Row(name: \"parse.float\", args: [\"u64\", \"u64\"], result: \"u64\"),
+    Row(name: \"format.whole\", args: [\"u64\", \"u64\", \"u64\"], result: \"()\"),
+    Row(name: \"format.float\", args: [\"u64\", \"u64\", \"u64\"], result: \"()\"),
+    Row(name: \"strings.equal\", args: [\"u64\", \"u64\"], result: \"bool\"),
+    Row(name: \"strings.less\", args: [\"u64\", \"u64\"], result: \"bool\"),
+    Row(name: \"offsets.byte\", args: [\"u64\", \"u64\", \"u64\"], result: \"u64\"),
+    Row(name: \"texts.join\", args: [\"u64\", \"u64\"], result: \"u64\"),
+    Row(name: \"texts.slice\", args: [\"u64\", \"u64\", \"u64\", \"u64\", \"u64\"], result: \"u64\"),
+    Row(name: \"texts.begin\", args: [], result: \"()\"),
+    Row(name: \"texts.end\", args: [], result: \"u64\"),
+    Row(name: \"texts.padded\", args: [\"u64\", \"u64\", \"bool\"], result: \"u64\"),
+    Row(name: \"fail.internal\", args: [\"u64\"], result: \"()\"),
+",
+    ),
     (
         "backend/calls.efe",
         "    /// A call of the function with this name in `raw.s`, with the arguments on the stack.\n    Call(name: str),\n",

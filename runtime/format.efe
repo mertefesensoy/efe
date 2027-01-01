@@ -128,7 +128,8 @@ fn width_of(code: u64) -> u64 {
 }
 
 /// Adds the float with this code and payload, with as many decimal places as the spec `s` asks for. Without a
-/// precision it is the text that `print` shows, which the narrow types don't have here yet.
+/// precision it is the text that `print` shows. **The narrow types don't have one yet,** so that stops with an
+/// internal error.
 pub fn float(code: u64, payload: u64, s: u64) {
     let precision = places(read(s));
     // One without a type is the `f32` that it would be alone, if that is finite.
@@ -142,12 +143,13 @@ pub fn float(code: u64, payload: u64, s: u64) {
         }
         return;
     }
-    if precision > 0 {
-        fixed(code, payload, precision - 1);
-    } else if code == 13 {
+    if precision == 0 && code == 13 {
         shortest.single(payload);
-    } else {
+    } else if precision == 0 && code == 14 {
         shortest.double(payload);
+    } else {
+        // A narrow type without a precision fails the check of this `-`.
+        fixed(code, payload, precision - 1);
     }
 }
 

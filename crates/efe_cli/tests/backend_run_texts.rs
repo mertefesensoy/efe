@@ -440,9 +440,10 @@ fn parse_of_every_type() {
     };
     let got = compiled(&[source(WHICH)]).remove(0);
     let native = Cases::of("parse_errors", &got, &source);
-    // The messages for one text differ only in the type, so a quarter of them is enough.
-    for (k, (_, text, (message, hint))) in errors.iter().enumerate() {
-        if k % 4 != 0 {
+    // The messages for one text differ only in the type, so a fifth of them is enough. There are 16 types, so that
+    // is another one each time. One type has no infinity, and a message of its own for that.
+    for (k, (code, text, (message, hint))) in errors.iter().enumerate() {
+        if k % 5 != 0 && !(*code == 15 && text.ends_with("inf")) {
             continue;
         }
         let ran = output(&mut native.native(k));
