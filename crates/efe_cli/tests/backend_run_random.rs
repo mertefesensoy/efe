@@ -2,7 +2,8 @@
 //! the interpreter: stdout, stderr and the status. Only Windows can start them.
 //!
 //! If one differs, the message has the seed, both outputs, and a small program that still differs in
-//! the same way (`random/shrink.rs`).
+//! the same way (`random/shrink.rs`). **But if Windows had to end a program, GitHub's log only gets the
+//! seed, the case and the status.** That may be a fault in the security of Efe, and the log is public.
 
 #![cfg(windows)]
 
@@ -34,12 +35,16 @@ fn wide_programs() {
         let numbers: Vec<u64> = (0..few.len() as u64).collect();
         each(&numbers, |n| {
             let (sample, text) = (&samples[n as usize], &texts[n as usize]);
-            sample.guard(|| compare(sample, text));
+            let crash = sample.guard(|| compare(sample, text));
+            if let Some(why) = crash {
+                panic!("seed {}, {why}", sample.seed);
+            }
         });
     }
 }
 
-fn compare(sample: &Sample, text: &str) {
+/// Fails at the first case that differs. Gives what may be said of a program that Windows ended.
+fn compare(sample: &Sample, text: &str) -> Option<String> {
     sample.frame(text);
     let source = |which: &str| sample.files(which);
     let cases = Cases::of(&format!("wide{}", sample.seed), text, &source);
@@ -49,6 +54,12 @@ fn compare(sample: &Sample, text: &str) {
         let Some(kind) = differs(&native, &want) else {
             continue;
         };
+        let status = kind.status[0].unwrap_or(0);
+        if status < 0 && std::env::var_os("GITHUB_ACTIONS").is_some() {
+            return Some(format!(
+                "case {case}: Windows ended the native program with {status:#010x}"
+            ));
+        }
         let both = |native: &Ended, want: &Ended| {
             format!("native {}\nthe interpreter {}", said(native), said(want))
         };
@@ -63,16 +74,20 @@ fn compare(sample: &Sample, text: &str) {
                 let files: Vec<String> = small
                     .files
                     .iter()
-                    .map(|(label, text)| format!("----- {label}.efe, smaller -----\n{text}"))
+                    .map(|(label, text)| {
+                        let name = if label.is_empty() { "main" } else { label };
+                        format!("----- {name}.efe, smaller -----\n{text}")
+                    })
                     .collect();
                 format!("{}\n{}", files.join("\n"), both(&native, &want))
             }
         };
         panic!(
-            "case {case}, {what:?}, differs: {}\n{small}",
+            "case {case}, {what:?}, differs.\n{small}\n----- The whole program -----\n{}",
             both(&native, &want)
         );
     }
+    None
 }
 
 /// How a program ended, or that it ran too long.

@@ -171,15 +171,18 @@ fn deals() -> Vec<Deal> {
 /// An error. Where a type isn't named, or an op, chance decides.
 #[derive(Clone, Copy, Debug)]
 enum Fault {
-    Overflow(Option<Ty>, &'static str),
-    /// `/` or `%`, in a type with a sign or without one.
-    Zero(&'static str, bool),
+    Overflow(Ty, &'static str),
+    /// `/` or `%`, in this type.
+    Zero(&'static str, Ty),
     NegativePower,
     /// Past 128 bits.
     LargePower(bool),
     NegativeCount(&'static str),
-    LargeCount(&'static str),
-    Convert(Ty),
+    /// The count has a sign, or none, or no type.
+    LargeCount(&'static str, Count),
+    /// To this type, from one with a sign or from one without.
+    Convert(Ty, bool),
+    ConvertUntyped,
     CutOff(Ty),
     NaN,
     /// The one float just past the largest number that has no point in its error.
@@ -198,6 +201,28 @@ enum Fault {
     FirstNumber(Ty),
     LastNumber(Ty),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Count {
+    Signed,
+    Unsigned,
+    Untyped,
+}
+
+/// The ops whose result doesn't fit, by type. `i64`, `u64` and the product of two `u32` have checks
+/// and reports of their own, and the other types share theirs. "far" is `*` of the two largest numbers:
+/// of two `u32` it is above 2^63, and of two `u64` above 2^127.
+const OVERFLOWS: [(Ty, &[&str]); 9] = [
+    (I4, &["+", "neg", "**"]),
+    (I8, &["-", "*", "/"]),
+    (I16, &["*", "abs", "neg"]),
+    (I32, &["+", "-", "**"]),
+    (I64, &["+", "-", "*", "neg", "/", "abs", "**"]),
+    (U8, &["+", "neg"]),
+    (U16, &["-", "*"]),
+    (U32, &["+", "*", "far", "**"]),
+    (U64, &["+", "-", "*", "far", "neg", "**"]),
+];
 
 /// The ops on numbers without a type that fail, and how their errors start. `W` is any number.
 const UNTYPED: [(&str, &str); 15] = [
@@ -237,28 +262,28 @@ const UNTYPED: [(&str, &str); 15] = [
 ];
 
 fn faults() -> Vec<Fault> {
-    let mut out: Vec<Fault> = WHOLE
-        .iter()
-        .flat_map(|&ty| {
-            [
-                Fault::Overflow(Some(ty), ""),
-                Fault::Convert(ty),
-                Fault::CutOff(ty),
-                Fault::Adapt(ty),
-            ]
-        })
-        .collect();
-    out.extend(["+", "-", "*", "neg", "/", "abs", "**"].map(|op| Fault::Overflow(None, op)));
+    let mut out = Vec::new();
+    for (ty, ops) in OVERFLOWS {
+        out.extend(ops.iter().map(|op| Fault::Overflow(ty, op)));
+    }
+    for &ty in WHOLE {
+        out.extend([Fault::CutOff(ty), Fault::Adapt(ty)]);
+        for signed in [true, false] {
+            // `i64` has every number of a type with a sign, and `u64` those of one without.
+            if ty != if signed { I64 } else { U64 } {
+                out.push(Fault::Convert(ty, signed));
+            }
+        }
+    }
+    for op in ["/", "%"] {
+        out.extend([I64, I16, U64].map(|ty| Fault::Zero(op, ty)));
+    }
     for signed in [true, false] {
-        out.extend([
-            Fault::Zero("/", signed),
-            Fault::Zero("%", signed),
-            Fault::LargePower(signed),
-            Fault::Global(signed),
-        ]);
+        out.extend([Fault::LargePower(signed), Fault::Global(signed)]);
     }
     for op in ["<<", ">>"] {
-        out.extend([Fault::NegativeCount(op), Fault::LargeCount(op)]);
+        out.push(Fault::NegativeCount(op));
+        out.extend([Count::Signed, Count::Unsigned].map(|of| Fault::LargeCount(op, of)));
     }
     for global in [true, false] {
         out.extend([F32, F64, Real].map(|ty| Fault::Divided(ty, global)));
@@ -268,6 +293,8 @@ fn faults() -> Vec<Fault> {
         out.extend([Fault::FirstNumber(ty), Fault::LastNumber(ty)]);
     }
     out.extend([
+        Fault::LargeCount("<<", Count::Untyped),
+        Fault::ConvertUntyped,
         Fault::NegativePower,
         Fault::NaN,
         Fault::Edge(I64),
@@ -1101,15 +1128,19 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
         self.one(&some)
     }
 
-    /// A number of the type `of` that is just outside of the type `to`.
+    /// A number of the type `of` that is outside of the type `to`: just outside, or at the other end of
+    /// `of`. The low bits of 2^64 - 1 are those of a -1, so the second kind shows a check of too few bits.
     fn outside(&mut self, to: Ty, of: Ty) -> String {
         let (t, f, suffix) = (to.limits(), of.limits(), of.suffix());
         let (zero, by) = (self.zero(of), self.tiny(of));
         let above = f.high >= t.high + 4;
-        if above && (f.low > t.low - 4 || self.dice.percent(50)) {
-            format!("{}{suffix} + {zero} + {by}", t.high)
-        } else {
-            format!("{}{suffix} + {zero} - {by}", t.low)
+        let above = above && (f.low > t.low - 4 || self.dice.percent(50));
+        let far = self.dice.percent(50);
+        match (above, far) {
+            (true, true) => format!("{}{suffix} - {zero} - {by}", f.high - 1),
+            (true, false) => format!("{}{suffix} + {zero} + {by}", t.high),
+            (false, true) => format!("{}{suffix} + {zero} + {by}", f.low),
+            (false, false) => format!("{}{suffix} + {zero} - {by}", t.low),
         }
     }
 
@@ -1129,13 +1160,22 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
             "-" => format!("{most} - ({zero} - {by})"),
             "*" if below => format!("{least} * ({by} + 1{suffix})"),
             "*" => format!("{most} * ({by} + 1{suffix})"),
+            "far" => format!("{most} * ({most} - {by})"),
             "neg" if ty.is_signed() => format!("-{least}"),
             "neg" => format!("-({zero} + {by})"),
             "/" => format!("{least} / ({zero} - 1{suffix})"),
             "abs" => format!("abs{least}"),
             _ => format!("(2{suffix} + {zero}) ** {}{suffix}", width(ty)),
         };
-        let op = if op == "neg" { "-" } else { op };
+        if (ty, op) == (U64, "far") {
+            let start = format!("`{high} * ");
+            return Planted::value(ty, text, start, "` overflows `u64`, which holds");
+        }
+        let op = match op {
+            "neg" => "-",
+            "far" => "*",
+            _ => op,
+        };
         Planted::value(
             ty,
             text,
@@ -1147,22 +1187,8 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
     fn planted(&mut self, fault: Fault) -> Planted {
         let to = |ty: Ty| format!(" to `{}`", ty.name());
         match fault {
-            Fault::Overflow(Some(ty), _) => {
-                let ops: &[&str] = if ty.is_signed() {
-                    &["+", "-", "*", "neg", "/", "abs", "**"]
-                } else {
-                    &["+", "-", "*", "neg", "**"]
-                };
-                let op = self.dice.pick(ops);
-                self.overflow(ty, op)
-            }
-            Fault::Overflow(None, op) => {
-                let signed = op == "/" || op == "abs" || self.dice.percent(50);
-                let ty = self.whole_type(signed);
-                self.overflow(ty, op)
-            }
-            Fault::Zero(op, signed) => {
-                let ty = self.whole_type(signed);
+            Fault::Overflow(ty, op) => self.overflow(ty, op),
+            Fault::Zero(op, ty) => {
                 let a = self.value(ty, 1).inner();
                 let what = if op == "/" { "division" } else { "remainder" };
                 let text = format!("{a} {op} {}", self.zero(ty));
@@ -1201,12 +1227,16 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                     "",
                 )
             }
-            Fault::LargeCount(op) => {
+            Fault::LargeCount(op, kind) => {
                 let ty = self.one(WHOLE);
                 let width = width(ty);
                 let all: Vec<Ty> = [WHOLE, &[Whole]]
                     .concat()
                     .into_iter()
+                    .filter(|&t| match kind {
+                        Count::Untyped => t == Whole,
+                        _ => t != Whole && t.is_signed() == (kind == Count::Signed),
+                    })
                     .filter(|t| t.limits().high >= i128::from(width) + 2)
                     .collect();
                 let of = self.one(&all);
@@ -1219,16 +1249,21 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                     format!(" is out of range for `{}`, which has {width} ", ty.name()),
                 )
             }
-            Fault::Convert(ty) => {
+            Fault::Convert(ty, signed) => {
                 let t = ty.limits();
-                let all: Vec<Ty> = [WHOLE, &[Whole]]
-                    .concat()
-                    .into_iter()
+                let all: Vec<Ty> = WHOLE
+                    .iter()
+                    .copied()
+                    .filter(|f| f.is_signed() == signed)
                     .filter(|f| f.limits().high >= t.high + 4 || f.limits().low <= t.low - 4)
                     .collect();
                 let of = self.one(&all);
-                let text = self.outside(ty, of);
-                let text = format!("{}({text})", ty.name());
+                let text = format!("{}({})", ty.name(), self.outside(ty, of));
+                Planted::value(ty, text, "can't convert ", to(ty))
+            }
+            Fault::ConvertUntyped => {
+                let ty = self.one(WHOLE);
+                let text = format!("{}({})", ty.name(), self.outside(ty, Whole));
                 Planted::value(ty, text, "can't convert ", to(ty))
             }
             Fault::CutOff(ty) => {
