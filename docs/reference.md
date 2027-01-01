@@ -147,8 +147,8 @@ bad.efe: 1 error
 
 - **What version 0.1.0 covers** is whole numbers of every type, `bool`, functions, `if`, `while` loops and printing, also of constant
   text. It refuses a program that could have more than 5,000 blocks open at once.
-- **What `main` covers** so far is whole numbers of every type, `f32`, `f64`, `bool`, constants outside functions, functions, `if`, `match`,
-  `while` loops, `for` loops over a range and printing, also of constant text. A constant outside functions can be a whole
+- **What `main` covers** so far is whole numbers of every type, `f32`, `f64`, `bool`, `str`, f-strings, constants outside functions, functions,
+  `if`, `match`, `while` loops, `for` loops over a range and printing. A constant outside functions can be a whole
   number, a decimal number, a `bool`, a text or `()`. A range works in a `for` loop or a `print`, directly or from a `let`
   without `mut`. A program that could have more than 5,000 blocks open at once is built too, and stops with the same error as under
   `efe run` if that happens.

@@ -1,7 +1,7 @@
 # Native code: memory and text
 
 - **Date:** 2027-01-01
-- **Status:** steps 1 to 3 of 5 are implemented, steps 4 and 5 are planned
+- **Status:** steps 1 to 4 of 5 are implemented, step 5 is planned
 - **Scope:** `compiler/backend/`, `runtime/`, `crates/efe_cli/src/toolchain.rs`, the tests of the backend
 
 ## 1. Problem / Motivation
@@ -26,6 +26,9 @@ steps for increment 3:
 | `compiler/backend/body.efe`, `state.efe` | A function of the program gets its steps. From step 3 on it prints them: a count before the op, and the drops behind it, on the way into a region, and on the way out of a loop. |
 | `compiler/backend/count.efe` | Step 3: it prints every step that changes a count. For a test it has another encoding of counts, and the end of a program that looks for objects that are left. |
 | `compiler/backend/texts.efe` | New, step 3. The code of `+`, comparisons, `len`, `index`, slices and patterns on a `str`. |
+| `compiler/backend/formats.efe` | New, step 4. The code of `str(x)`, of each part of an f-string, and of `parse_…`. |
+| `compiler/backend/specs.efe` | New, step 4. It reads a format spec. |
+| `compiler/backend/number.efe`, `convert.efe` | Step 4: the codes and the widths of the four narrow floats, for `parse` and `to_bits`. |
 | `compiler/backend/data.efe` | Step 3: +8 of a constant text has the address of its type node. |
 | `compiler/backend/facts.efe`, `covered.efe`, `globals.efe`, `program.efe` | Step 3: the ops on texts are covered, and a few lines that only somebody who writes IR by hand can make are refused. |
 | `compiler/backend/facts.efe` | It takes the operands of an op from `operands.efe`, and has no list of its own. |
@@ -33,6 +36,7 @@ steps for increment 3:
 | `crates/efe_cli/tests/backend_common/steps.rs` | New. The checker of the steps. |
 | `crates/efe_cli/tests/backend_text_holds.rs`, `backend_files/holds.*`, `tools/steps.efe` | New. The tests of the steps. |
 | `crates/efe_cli/tests/backend_run_held.rs`, `backend_common/held.rs`, `backend_files/texts.*` | New, step 3. Programs with texts, by hand and at random. |
+| `crates/efe_cli/tests/backend_run_formats.rs`, `backend_files/formats.*` | New, step 4. Each spec on each type, `parse` at its limits, and random ones in each run. |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `native.rs`, `tools/compile.efe` | Step 3: a program, or with `EFE_COUNTS=other` every program, gets the other encoding of counts. |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | Step 3: a call of `rt.free.object` belongs behind a count that has become 0, and nowhere else. |
 | `crates/efe_cli/tests/backend_run_check.rs` | Step 3: the test of the allocator drops the texts of its table and the table itself at the end, so that the check at exit finds none. All that it checked before is still there. |
@@ -65,6 +69,18 @@ knows what is held after it, and from that follow the steps.
 operand with `Copy`, the code of the op with the store of its result, and behind all of its regions the drops of `after`. A
 `local.get` and a `global.get` read first and count then, since only then the address is in a register. The drops of `enter`
 stand before a region's first op, and those of `leave` behind the label where a loop ends.
+
+**Making text** (step 4). `str(x)` and a part of an f-string without a spec are what `print` shows. So the code calls `texts.begin`,
+then the same functions as `print`, and then `texts.end`, which gives the text. With a base or a precision `rt.format.whole` or
+`rt.format.float` writes the value in place of them, and with a width `rt.texts.padded` makes the wide text from that one. The
+width of a `str` needs no `begin`: the text itself goes to `padded`, which takes it, so it gets one more count first. `str(s)` of a text
+is the same object with one more count.
+
+**`begin` and `end` never nest.** Every part of an f-string is an op of its own in the IR, and all its operands are computed
+before it. So between the two calls stand only calls that write one value.
+
+**The specs are read twice.** The checker has refused every wrong one, but an IR file that somebody wrote may have one, and the
+runtime looks for no mistake. So `facts.efe` reads each spec too. It also refuses one that isn't a constant.
 
 **The other encoding of counts** is the first net of [`backend.md`](../self-hosting/backend.md), section 6. A count of n is the
 number 4n + 1 there, and that of a constant -3. Only `count.efe` knows that, so an instruction anywhere else that adds 1 leaves
@@ -153,3 +169,7 @@ body one after the other.
 | `match.s` | `fn.nothing`: the drop of the parameter in the arm, and no load of a value that no pattern looks at. `fn.main`: a drop behind a `print` | As above |
 | `texts.s` | New | |
 | `primes.exe` | The same size, another hash | +8 of each constant text has the address of its type node |
+
+### Step 4: making and reading text
+
+`cargo test --release -p efe_cli --test backend_run_formats -- --include-ignored`

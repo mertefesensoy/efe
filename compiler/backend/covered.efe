@@ -46,6 +46,8 @@ let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
 /// Those with bits of their own: every whole type but `i4`.
 let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
 let FLOATS = ["f32", "f64"];
+/// Only the bits of these are covered so far, and their texts with a precision.
+let NARROW_FLOATS = ["f16", "bf16", "f8e4m3", "f8e5m2"];
 
 /// The same lists with what later increments add.
 pub let PROGRAM_TYPES = joined([FIRST_TYPES, NARROW, FLOATS]);
@@ -58,8 +60,15 @@ pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, ADAPT_
 /// them with real counts, on the way through the region and on the way past it.
 let FLOW_OPS = ["match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"];
 
-/// Texts. An `index` gives a byte, or a text for a range.
-let TEXT_OPS = each(["add", "len", "index", "eq", "ne", "lt", "gt", "le", "ge", "match"], ["str"]);
+/// Texts. An `index` gives a byte, or a text for a range. `str(x)` is a `convert`, and takes every type that is converted or
+/// printed.
+let TEXT_OPS = joined([
+    each(["add", "len", "index", "eq", "ne", "lt", "gt", "le", "ge", "match", "convert"], ["str"]),
+    ["convert ()"],
+    each(["format"], joined([["()", "str", "bool", UNTYPED, UNTYPED_FLOAT, "i4"], WITH_BITS, FLOATS, NARROW_FLOATS])),
+    each(["parse"], joined([["bool", "i4"], WITH_BITS, FLOATS, NARROW_FLOATS])),
+    each(["to_bits"], NARROW_FLOATS),
+]);
 
 /// Whole numbers of every width.
 let WHOLE_OPS = joined([

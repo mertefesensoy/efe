@@ -72,6 +72,71 @@ fn the_text_of_texts() {
     text_with_globals("texts");
 }
 
+/// `str(x)`, f-strings and `parse`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn the_text_of_formats() {
+    let got = compile(&[program(&text(&file("formats.efe")))]).remove(0);
+    well_formed(&got);
+    assert_eq!(assemble(&got, None), "");
+    golden("formats.s", &program_part(&got));
+}
+
+/// The checker has read each spec, but somebody may write another one into the IR.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn refuses_wrong_specs() {
+    const NOT: &str = "the native backend can't compile";
+    let src = |ty: &str| {
+        let value = match ty {
+            "f64" => "1.5",
+            "str" => "\"a\"",
+            "bool" => "true",
+            _ => "1",
+        };
+        format!("fn f(v: {ty}) -> str {{ f\"{{v:>7}}\" }}\nfn main() {{ print(f({value})); }}\n")
+    };
+    let old = "const \">7\" : str";
+    for (ty, specs) in [
+        (
+            "i64",
+            &[
+                "7.",
+                ".2",
+                "65536",
+                "99999999999999999999",
+                "x7",
+                "7xx",
+                "<<<",
+                "é7",
+                "+7",
+                " 7",
+            ][..],
+        ),
+        ("f64", &[".65536", "7x", "b", "..2"][..]),
+        ("str", &["07", "x", ".1", "0"][..]),
+        ("bool", &["07", "o", "5.1"][..]),
+    ] {
+        assert!(!compile(&[program(&src(ty))])[0].starts_with("error"));
+        for spec in specs {
+            let mut other = program(&src(ty));
+            assert_eq!(other.ir.matches(old).count(), 1, "{}", other.ir);
+            other.ir = other.ir.replace(old, &format!("const \"{spec}\" : str"));
+            let got = compile(&[other]).remove(0);
+            let want = format!(": {NOT} `format` on `{ty}` with this spec yet");
+            assert!(got.ends_with(&want), "{spec}: {got}");
+        }
+    }
+    // One that isn't a constant.
+    let mut other = program(&src("str"));
+    let (from, to) = ("format %v, %0", "format %v, %v");
+    assert_eq!(other.ir.matches(from).count(), 1, "{}", other.ir);
+    other.ir = other.ir.replace(from, to);
+    let got = compile(&[other]).remove(0);
+    let want = format!("{NOT} `format` with a spec that is no constant yet");
+    assert!(got.ends_with(&want), "{got}");
+}
+
 /// A program that counts its calls: at the start of each function, and before each way out.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
@@ -1156,7 +1221,23 @@ fn refuses_ops_that_are_not_covered() {
             "let x = match f() { 1 => 0.5_f16, _ => 1.5_f16 };",
             &format!("21: {NOT} `match` on `f16`"),
         ),
-        ("print(str(f()));", &format!("19: {NOT} `convert` on `str`")),
+        // A narrow float has no text yet, but for one with a precision.
+        (
+            "print(str(parse_f16(\"1\")));",
+            &format!("19: {NOT} `convert` on `f16`"),
+        ),
+        (
+            "print(parse_bf16(\"1\"));",
+            &format!("13: {NOT} `print` on `bf16`"),
+        ),
+        (
+            "let x = parse_f8e4m3(\"1\"); print(f\"{x:>9}\");",
+            &format!("51: {NOT} `format` on `f8e4m3` without a precision"),
+        ),
+        (
+            "let x = parse_f8e5m2(\"1\"); print(f\"{x}\");",
+            &format!("49: {NOT} `format` on `f8e5m2` without a precision"),
+        ),
         ("print(1.5_f16);", &format!("19: {NOT} `const` on `f16`")),
         (
             "print(bf16(f()));",
