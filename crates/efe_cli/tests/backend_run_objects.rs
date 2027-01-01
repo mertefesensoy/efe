@@ -426,7 +426,7 @@ fn letters_for_a_console() {
     }
     source += "    print(1 / zero()); // ä€🦀\n}\n";
     let program = program(&source);
-    let got = objects::compile_with(&runtime, &raw, &[program.clone()]).remove(0);
+    let got = objects::compile_with(&runtime, &raw, std::slice::from_ref(&program)).remove(0);
     let folder = folder("letters_for_a_console");
     write(&folder, &program);
     let ran = output(&mut Command::new(build(&folder, &got)));
@@ -471,7 +471,8 @@ fn a_file_beside_a_console() {
     let runtime = objects::runtime(&|_, text| text);
     let source = "fn zero() -> i64 { 0 }\nfn main() {\n    print(\"ä é € 🦀\");\n    print(1 / zero()); // ä é € 🦀\n}\n";
     let program = program(source);
-    let got = objects::compile_with(&runtime, &objects::raw(), &[program.clone()]).remove(0);
+    let got =
+        objects::compile_with(&runtime, &objects::raw(), std::slice::from_ref(&program)).remove(0);
     let folder = folder("a_file_beside_a_console");
     write(&folder, &program);
     let exe = build(&folder, &got);
