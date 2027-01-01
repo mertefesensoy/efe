@@ -1,0 +1,84 @@
+// Each function needs one rule of who holds what (`backend.md`, section 6).
+
+enum Shape { Named(name: str, n: i64), Empty }
+
+fn two(a: str, b: str) -> str { a + b }
+
+/// Nothing reads `a`.
+fn unread(a: str, n: i64) -> i64 { n }
+
+/// One count more, and then the last one moves.
+fn twice(a: str) -> str { two(a, a) }
+
+/// `add` takes its left side and borrows its right one, so the left one can't move.
+fn doubled(a: str) -> str { a + a }
+
+/// Nobody reads the result.
+fn no_result(a: str, b: str) { let c = two(a, b); }
+
+/// The first call can't have `a`.
+fn read_ahead(a: str) -> str {
+    let b = two(a, "x");
+    two(b, a)
+}
+
+/// Each side drops what only the other one reads.
+fn one_side(a: str, b: str, c: bool) -> str { if c { a } else { two(b, b) } }
+
+/// What is in `s` first is never read, and neither is what is in it last.
+fn overwritten(a: str, b: str) -> str {
+    let mut s = a;
+    s = b;
+    let t = two(s, "t");
+    s = two(t, "u");
+    t
+}
+
+/// The binding has its count before the value is dropped.
+fn name_of(s: Shape) -> str {
+    match s {
+        Shape.Named(name, ..) => name,
+        Shape.Empty => "none",
+    }
+}
+
+/// The loop holds the list, and a way out of it drops that.
+fn long(xs: list[str], most: i64) -> str {
+    for x in xs {
+        if len(x) > most {
+            return x;
+        }
+    }
+    "none"
+}
+
+fn joined(xs: list[str]) -> str {
+    let mut out = "";
+    for x in xs {
+        out = out + x;
+    }
+    out
+}
+
+/// Only the body reads `b`, and only the test reads `c`.
+fn grown(a: str, b: str, c: str) -> str {
+    let mut s = a;
+    while len(s) < len(c) {
+        s = s + b;
+    }
+    s
+}
+
+/// The loop copies the bounds, so the variable may change.
+fn ranges() {
+    let mut r = 0..3;
+    for i in r {
+        r = 5..9;
+        print(i);
+    }
+}
+
+/// The way past the region drops what only the region reads.
+fn both(a, b) -> _ { a && b }
+
+fn main() { }

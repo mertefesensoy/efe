@@ -20,9 +20,13 @@ use backend_common::{Program, program, well_formed};
 /// For each program its assembly text, with the runtime that runs scripts.
 fn compiled(programs: &[Program]) -> Vec<String> {
     static RUNTIME: OnceLock<String> = OnceLock::new();
+    let programs: Vec<Program> = programs
+        .iter()
+        .map(|p| p.clone().with_other_counts())
+        .collect();
     compile_with(
         RUNTIME.get_or_init(|| runtime(true, &|_, text| text)),
-        programs,
+        &programs,
     )
 }
 
@@ -708,9 +712,10 @@ fn full_blocks() {
         assert!((70..=74).contains(&neighbours), "{out}");
         assert_eq!(rest, "0\n\n", "{out}");
     }
-    // A list that grows goes to blocks of 64 bytes, 128, and so on. The last one holds 1,000,000 items, and has 2^23.
+    // A list that grows goes to blocks of 64 bytes, 128, and so on. The last one holds 1,000,000 items, and has 2^23. The
+    // second list starts as a constant, so its first block is a copy with room for one item.
     let out = scripts("full_blocks", &["h0 g0 1000 q", "e0 6 g0 1000000 q"]);
-    assert_eq!(out, "8\n0\n\n18\n0\n\n");
+    assert_eq!(out, "8\n0\n\n19\n0\n\n");
 }
 
 /// Windows gives no more blocks from some point on. Then each function stops with a message, and the program has
