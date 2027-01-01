@@ -663,7 +663,15 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                 self.binary(a, op, b)
             }
             Form::Shift(op) => {
-                let (a, b) = (self.value(ty, depth), self.count(ty, depth, sure));
+                // Zeros come in at the top of a number below 0, and few numbers without a type are below 0.
+                let a = if ty == Whole && op == ">>" && self.dice.percent(40) {
+                    let name = self.dice.pick(&["LOW", "ONE"]);
+                    let sign = if name == "ONE" { "-" } else { "" };
+                    whole(format!("({sign}{})", self.of_part(name)))
+                } else {
+                    self.value(ty, depth)
+                };
+                let b = self.count(ty, depth, sure);
                 self.binary(a, op, b)
             }
             Form::Power => self.power(ty, depth, sure),
