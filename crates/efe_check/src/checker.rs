@@ -3226,12 +3226,13 @@ pub(crate) fn value_overflows(v: f64, d: efe_parser::Dtype) -> bool {
 /// the tie goes to the even one and that is the next one up. `f8e4m3`'s 448
 /// is itself even.
 fn narrow_overflows(v: f64, d: efe_parser::Dtype) -> bool {
+    use crate::math::two;
     use efe_parser::Dtype as D;
     let (halfway, tie_overflows) = match d {
         // 65504 + 32 / 2; its last mantissa bit is odd.
         D::F16 => (65_520.0, true),
         // (2 - 2^-7) * 2^127 + 2^119 = (2 - 2^-8) * 2^127; odd.
-        D::Bf16 => ((2.0 - 2f64.powi(-8)) * 2f64.powi(127), true),
+        D::Bf16 => ((2.0 - two(-8)) * two(127), true),
         // 57344 + 8192 / 2; odd.
         D::F8E5M2 => (61_440.0, true),
         // 448 + 32 / 2; 448's mantissa (110) is even.

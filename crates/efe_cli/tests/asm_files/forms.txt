@@ -1,8 +1,8 @@
 # Every form that section 6 of the assembly contract names (draft 8), row by row and in its order:
 #   instructions | forms | bits
 # In a form, `r` is a register and `m` an address, of each size under "bits" or with a size of its own. `i` is a
-# number, `x` an xmm register, `[]` an address without a size, `name` a function and `.L` a local label. `-` is no
-# operand. Written from the contract's text, and not from `table.efe`, which `asm_forms.rs` compares with it.
+# number, `x` an xmm register, `y` a ymm register, `[]` an address without a size, `name` a function and `.L` a local
+# label. `-` is no operand. Written from the contract's text, and not from `table.efe`, which `asm_forms.rs` compares with it.
 
 # By the increment of the backend that needs them.
 mov | r,r r,m m,r r,i m,i | 64 32
@@ -63,3 +63,21 @@ jmp | r64 m64 |
 ud2, cdq | - |
 movaps, movups | x,x x,m128 m128,x |
 xorps, andps, andnps, orps | x,x x,m128 |
+
+# The table of AVX2 and F16C in section 12 of `backend.md`. Here `x` and `y` are only the registers 0 to 7.
+vmovups | y,m256 m256,y m128,x |
+vbroadcastss | y,m32 |
+vbroadcastsd | y,m64 |
+vaddps, vaddpd, vsubps, vsubpd, vmulps, vmulpd, vdivps, vdivpd | y,y,y y,y,m256 |
+vsqrtps, vsqrtpd | y,y |
+vroundps, vroundpd | y,y,i |
+vmaxps, vmaxpd, vminps, vminpd | y,y,y |
+vcmpps, vcmppd | y,y,y,i |
+vandps, vandnps, vorps, vxorps | y,y,y |
+vcvtph2ps | y,m128 |
+vcvtps2ph | m128,y,i |
+vpmovzxwd | y,m128 |
+vpslld, vpsrld | y,y,i |
+vpaddd, vpackusdw | y,y,y |
+vpermq | y,y,i |
+vzeroupper | - |

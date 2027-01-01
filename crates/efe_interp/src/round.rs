@@ -30,6 +30,8 @@
 //! `f8e4m3`, which has no infinity and saturates to ±448. Infinity becomes
 //! ±inf, or ±448 in `f8e4m3`; NaN stays NaN (a quiet NaN, sign kept).
 
+use efe_check::math::two;
+
 /// A narrow float format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fmt {
@@ -215,10 +217,10 @@ pub fn decode(code: u16, fmt: Fmt) -> f64 {
         f64::NAN
     } else if e == 0 {
         // Exact: `m` has few bits, and the power is in range.
-        m as f64 * 2f64.powi(1 - fmt.bias - i32::try_from(fmt.mbits).unwrap_or(0))
+        m as f64 * two(1 - fmt.bias - i32::try_from(fmt.mbits).unwrap_or(0))
     } else {
-        let frac = 1.0 + m as f64 / 2f64.powi(i32::try_from(fmt.mbits).unwrap_or(0));
-        frac * 2f64.powi(i32::try_from(e).unwrap_or(0) - fmt.bias)
+        let frac = 1.0 + m as f64 / two(i32::try_from(fmt.mbits).unwrap_or(0));
+        frac * two(i32::try_from(e).unwrap_or(0) - fmt.bias)
     };
     if negative { -magnitude } else { magnitude }
 }

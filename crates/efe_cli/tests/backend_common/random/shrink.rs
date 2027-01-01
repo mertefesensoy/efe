@@ -470,6 +470,16 @@ fn shorter(line: &str) -> Vec<String> {
             put(start..end, part);
         }
     }
+    // An argument may have another type than the `let` names, so that type goes too.
+    let code = line.trim_start();
+    let name = code.strip_prefix("let mut ").or(code.strip_prefix("let "));
+    if let Some(name) = name.map(word) {
+        for (start, end) in groups(line) {
+            for part in pieces(&line[start..end]) {
+                put(begin..line.len(), &format!("let {name} = {part};"));
+            }
+        }
+    }
     out.sort_by_key(String::len);
     out.dedup();
     out
@@ -564,5 +574,6 @@ pub fn check_lines() {
         let want = format!("    let v: i64 = {want};");
         assert!(short.contains(&want), "{want} is not in {short:#?}");
     }
+    assert!(shorter("  let v: i64 = f(b, c ^ d);").contains(&"  let v = c ^ d;".to_owned()));
     assert!(shorter("print(a, f(b, c));").contains(&"print( f(b, c));".to_owned()));
 }

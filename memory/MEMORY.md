@@ -17,18 +17,18 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the rest of the native backend, in waves (decision 373). Wave 1 is being worked on: step 5 of increment 2, the
-text of floats (row 13), then step 6, random programs (row 14); row 16, the interpreter's switch to the math functions; the
+**Next action:** the rest of the native backend, in waves (decision 373). Wave 1 is being worked on: step 6 of
+increment 2, random programs (row 14); the
 assembler's last forms; the runtime for increment 3; the memory rules checked again; and release trust, item 7 of the roadmap.
 Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of its order in
 `docs/self-hosting/compiler.md` is the website, for which the owner brings the design. A problem that makes a downloaded
 file fail, print something wrong or endanger a user is still fixed. The next release follows `release/README.md`.
-**The independent toolchain:** rows 1 to 12 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
-executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's 22 SSE
-instructions, steps 1 to 4 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
-a type; `f32` and `f64`), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 9 of the 37 programs of the READMEs'
+**The independent toolchain:** rows 1 to 13, 15 and 16 are done: the documents, the fix of F19, packed `list[u8]`, the
+executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's other
+instructions with AVX2 and F16C, steps 1 to 5 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
+a type; `f32` and `f64`; their text), and the math functions in `runtime/math`, which the interpreter uses too, in a Rust port. `efe build` can build 9 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each wave is one draft PR into `main` (decision 373). The next free decision
-number is 377. 344 to 346 are reserved for the toolchain's next PRs.
+number is 381. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -992,7 +992,8 @@ runs (2026-12-17):
      0's run with the final settings (bf16): training 1.9564474, held-out
      2.104634 (Windows, this machine). The run is deterministic on one
      platform (another system's `exp` and `tanh` may differ in the last
-     bit), so any change that moves them here must be explained in its pull
+     bit; since 2027-01-01 it is the same on every system, and these numbers
+     are from before), so any change that moves them here must be explained in its pull
      request, as with MNIST's 94.95%.
 104. **All 22 Stage 4 building choices are accepted** (2026-12-17; record
      section 5), among them: `randint` is half-open with `i64` values;
@@ -2581,7 +2582,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 363. **Decision 362 is lifted for two pieces of work only,** the owner, 2026-12-28: step 2 of the backend's increment 2
      (row 10: `match`, `for` and the block counter), and the math functions (row 15). Each is a pull request of its own,
      and they are made side by side. Everything else of 362 still holds, and step 3 waits for the owner. The interpreter
-     doesn't switch to the math functions yet: that is row 16.
+     didn't switch to the math functions then: that is row 16, done on 2027-01-01.
 364. **Where main can do more than the version to download, a text says both, and the download comes first,** the owner,
      2026-12-28. The four READMEs name how many of their programs 0.1.0 can build, and then how many main can. The same
      holds for every other place on main that says what `efe build` covers, such as the guide and `docs/reference.md`: a
@@ -2604,11 +2605,11 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 368. **The hint "this number has no type yet" of `efe build` goes, unless step 4 needs it,** the owner, 2026-12-29, after merging
      step 3 (#74). It does: step 4 still refuses an untyped `1.5` that becomes an `f32` while the program runs, and there a type
      helps. So it stays until step 5, and step 4 has to teach it floats. The message for `let F = 1.5;` says that decimal numbers aren't
-     covered. Record: `2026-12-29-decimal-numbers-message.md`.
+     covered. Record: `2026-12-29-decimal-numbers-message.md`. **With step 5 it is gone** (2027-01-01).
 369. **Step 4 of the backend's increment 2 may start,** the owner, 2026-12-29, after merging #75: `f32` and `f64` (row 12). The
      rest of 362 still holds. Steps 5 and 6 and row 16 wait for the owner.
 370. **A plain constant without a type becomes an `f32` while compiling,** the owner, 2026-12-29: it is rounded to `f64` first and then to
-     `f32`, as `efe run` does, and its digits are never parsed as an `f32`. Step 5 brings what step 4 still refuses: a computed value, and a
+     `f32`, as `efe run` does, and its digits are never parsed as an `f32`. Step 5 brought what step 4 still refused: a computed value, and a
      constant outside functions.
 371. **The hint for an untyped float that step 4 refuses says `f32(F)`,** the owner, 2026-12-29. A type at the declaration can change
      results, and fails where `F` is also an `f64`. The code that looked for a whole type goes, with its tests.
@@ -2624,6 +2625,20 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 376. **The error for a whole number made by `/` that becomes a float without a type is put into plain words,** the owner, 2027-01-01:
      ``an integer computed with `/` can't become a float: integer division rounds toward zero``, with the hint ``write the division with
      floats, as in `7.0 / 2.0`, or convert it explicitly with `f64(…)` ``. The interpreter and the native runtime change together.
+377. **Efe's parser is fuzzed with `cargo-fuzz`, for one hour each night on `main`,** the owner, 2027-01-01. It lives in `fuzz/`, outside the
+     product, with a lock file of its own that pins its three packages (`libfuzzer-sys`, `arbitrary`, `cc`). The workflow may only read. Its results are
+     public, which is fine for the parser. Before anything that handles memory or a stranger's files is fuzzed, the owner decides how a serious
+     finding stays private. The seven packages of Efe still have no dependency.
+378. **Errors show hidden characters in a visible form,** such as `\u{1b}`, the owner, 2027-01-01: control characters, and the invisible ones that change
+     the direction of text, such as U+202E and U+2066 to U+2069. It holds wherever an error shows something from outside: the source line, names,
+     texts and file names. The interpreter and native programs change together. What a program prints itself stays as it is.
+379. **The text of floats stays exact and slow for now,** the owner, 2027-01-01. A faster way for ordinary numbers comes after increment 6, unless a test gets
+     too slow before, and this version is its reference.
+380. **The assembler's contract says why LLVM's two special cases for VEX never come up,** in the owner's words, 2027-01-01. Section 5 of `assembly.md` has the
+     sentence. Addresses may use `r8` to `r11`, as `backend.md` says.
+- **TODO:** print ordinary floats faster in native programs, after increment 6 (decision 379). `runtime/shortest.efe` computes each one with long whole numbers. The
+  outside review measured 200,000 lines in a loader of its own on Linux: `f64` 2.4 s against 0.4 to 0.5 in `efe run`, `f32` 1.1 against 0.4, and `f64` near 1e-300 21 against
+  1.1. Today's version is exact, so a faster one is compared with it.
 - **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
   IR written by hand can have one: `ir_check.efe` and the backend accept it (run). A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
   owner left it for later on 2026-12-29.
@@ -2814,8 +2829,8 @@ constants as patterns, unreachable arms, and the example.
   markers, and keep anything the test must change inside them.
 - **The expected Tiny Shakespeare result** is seed 0's training 1.9564474
   and held-out 2.104634 (decision 103), on Windows. The run is
-  deterministic on one platform: a change that moves them there must be
-  explained in its pull request.
+  deterministic on every system since 2027-01-01, and these numbers are from
+  before: a change that moves them must be explained in its pull request.
 - **CI text test headroom** is remeasured with
   `EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`
   (a line per seed, about 4.5 minutes). Its phrase has ten distinct bytes on
@@ -2830,8 +2845,8 @@ constants as patterns, unreachable arms, and the example.
   overcommitting OS may grant terabytes lazily.
 - **Interpreter tests** assert exact printed output only where the value is
   exact everywhere (`exp(0)`, `sqrt(4)`, uniform draws); transcendental
-  results are compared with a tolerance, since the platform's math library
-  may differ in the last bit.
+  results were compared with a tolerance, since the platform's math library
+  could differ in the last bit. Since 2027-01-01 they have the same bits everywhere, so a new test may compare them exactly.
 - **Readable sizes.** The checker's `readable_in` and the IR's `source_in`
   must agree: a size is readable as a whole dimension of a tensor, or of a
   struct whose dimension its fields carry. Change both together; the

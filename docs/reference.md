@@ -152,14 +152,12 @@ bad.efe: 1 error
   number, a decimal number, a `bool`, a text or `()`. A range works in a `for` loop or a `print`, directly or from a `let`
   without `mut`. A program that could have more than 5,000 blocks open at once is built too, and stops with the same error as under
   `efe run` if that happens.
-- **Decimal numbers** on `main` can be computed, compared and converted from whole numbers, but not printed yet. `to_bits(x)` can be printed.
-  A decimal number that becomes a whole number, `**` on decimal numbers, `exp` and its like, and the four narrow types aren't covered yet either.
+- **Decimal numbers** on `main` can be computed, compared, printed, and converted from and to whole numbers. `**` on decimal
+  numbers, `exp` and its like, and the four narrow types aren't covered yet.
 - **In both,** only functions that `main()` reaches count. On `main`, those that a constant outside functions reaches count too, and so
   does each such constant, also one that nothing uses: it is computed before `main()` starts. [The design](self-hosting/backend.md) says what comes next.
 - **Types of numbers.** In 0.1.0 a literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
-  number in a conversion, as in `i32(300)`, and the count of a shift need none. On `main` no whole number needs a type.
-  A decimal number without one needs `f32(…)` where it becomes an `f32` while the program runs, and the message says so. A plain
-  constant such as `let n = 1.5;` inside a function doesn't.
+  number in a conversion, as in `i32(300)`, and the count of a shift need none. On `main` no number needs a type.
 - **On Linux and macOS** it writes the same file, byte for byte, and the last line says that it is a program for Windows.
 - **Files.** Without `-o`, the program goes into the current folder, with the name of the source file. `-o <out.exe>` gives
   another place, whose folder has to exist. An older file there is replaced, but only after everything else has worked. A source file of
@@ -1559,9 +1557,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   unbiased and uses integers only, so its draws are the same on every
   system. `sample(logits, temperature: t)` draws each row's index with
   probability `softmax(logits / t)`, from one 53-bit uniform per row. One
-  seed gives the same numbers on one platform every time; `normal` and
-  `sample` use the platform's `ln`, `exp`, `cos` and `sin`, which can differ
-  in the last bit between systems.
+  seed gives the same numbers on every system: `normal` and `sample` use
+  Efe's own `log`, `exp`, `cos` and `sin`.
 - **`sample`'s errors.** A NaN or `+inf` logit, a row with no finite logit,
   and a temperature that isn't finite and above 0 are errors (for the most
   likely index, use `argmax`). A `-inf` logit is an index that can't be
@@ -1771,10 +1768,11 @@ those 300 steps took 35 seconds, and the MNIST example took 6.4 seconds and not 
 
 The milestone is a training loss at most 2.309 nats (1.0 below the
 entropy) and a held-out loss at most 2.409 (0.9 below). The expected result
-is seed 0's, 1.9564474 and 2.104634, on this machine: the run is
-deterministic on one platform, so a change that moves them is a change to
-explain. Another system's `exp` and `tanh` may differ in the last bit, which
-can move the last digits and change the sampled passage. Seed 0 writes:
+is seed 0's, 1.9564474 and 2.104634. The run is deterministic on every system,
+so a change that moves them is a change to explain. **All numbers of this part
+were measured before 2027-01-01,** on Windows, when Efe still used the system's
+`exp` and `tanh`. Efe's own functions can differ from those in the last bit, so the last
+digits and the sampled passage may be others now. Seed 0 wrote:
 
 ```text
 e:
@@ -2961,8 +2959,8 @@ The following are deliberately left out of v1:
   a runtime error with exit status 3.
 - **The documents' test** in `crates/efe_cli/tests/docs.rs` checks and runs
   every complete program of the README and the guide, and every example that
-  needs no data, and compares the output with what the page shows. Only the
-  last digits of a computed float may differ. An `efe` block without
+  needs no data, and compares the output with what the page shows. It
+  has to be exactly the same. An `efe` block without
   `fn main()` has to start with its file name, as in `// rooms.efe`: later
   programs of the page import it. It also compares the README's translations
   with it: their headings, blocks and examples, but not their sentences.
@@ -3135,12 +3133,19 @@ no Rust 1.85.
 22.1.2, on Linux only. It runs the tests of `asm_llvm.rs`, which a normal `cargo test` leaves out.
 LLVM is a reference for the bytes, and no part of the toolchain.
 
-In all three files, a new push cancels the older run of the same pull request or branch, so that no
+`.github/workflows/release.yml` makes a release when the owner pushes the tag of a version. After the four zips are built and tested, the job
+`attest` signs which workflow, commit and tag made each file. `draft` checks these proofs, makes the draft and looks whether it is complete.
+`unreleased` stops a second run for a version that is out. In a pull request none of these three runs.
+
+In the first three files, a new push cancels the older run of the same pull request or branch, so that no
 machine checks an outdated commit. A run on `main` is never cancelled.
 
 The project depends only on `std`, so `ci.yml` installs nothing but Rust,
-through the `rustup` already on GitHub's runners. The only action it uses is
-GitHub's own `actions/checkout`, and `quick.yml` also uses `actions/upload-artifact`. Every step runs in bash, Git Bash on Windows,
+through the `rustup` already on GitHub's runners. All actions in
+the workflows are GitHub's own, and each is named by its full commit hash. Each job names its own rights.
+[The workflows and their rights](security/workflows.md) says which and why, and how to raise an action.
+`crates/efe_cli/tests/workflows.rs` fails for everything in a workflow that isn't on its lists, and holds every job of
+`release.yml` word for word. Every step runs in bash, Git Bash on Windows,
 so each command means the same on all three systems. `.gitattributes` keeps every text file LF on
 checkout, so the byte-exact samples and snapshots match on Windows too.
 
@@ -3151,6 +3156,7 @@ Cargo.toml                 workspace (resolver 3, edition 2024)
 .github/workflows/ci.yml   CI: fmt, clippy, test, doc on Linux, Windows, macOS; a Rust 1.85 build
 .github/workflows/llvm-mc.yml  CI: the assembler's bytes against LLVM's
 .github/workflows/quick.yml  a quick check of each push to lane/** and wave/**
+.github/workflows/release.yml  the files of a release, their proof of origin, and the draft
 .github/native-tests.sh   which tests start a real .exe, in parts
 .github/ISSUE_TEMPLATE/    the forms for a bug and an idea; pull_request_template.md is beside it
 LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
@@ -3289,6 +3295,7 @@ docs/guide/                the guide for beginners, one page per topic
 docs/examples.md           what each example shows, how long it takes and what it prints
 docs/reference.md          this file
 docs/ir/                   the IR text format, one specification per version
+docs/security/             the threat model, the rights of the workflows, how to check a download
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

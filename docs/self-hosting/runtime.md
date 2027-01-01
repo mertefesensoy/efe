@@ -146,7 +146,7 @@ and wall time, report medians and spread, and repeat inconclusive pairs.
 | 1,000,000 items in `list[i64]` | At most 16 MB. Record raw bytes to make the MB convention explicit. |
 | Small structs, generic list, million-entry map | Report bytes per item, capacity and load. Include removals, tombstones and compaction for maps. No additional numeric limits agreed. |
 | 1,000,000 typed `Option.Some` pushes and a typed generic list | Recover the pre-G3b2 cost within measurement noise. Decision 199 reports Linux medians of 0.787 s vs 0.696 s for pushes and a 3% cost for the generic list. |
-| MNIST, quick and full Tiny Shakespeare | Seed 0 MNIST 94.95%, byte-identical text runs against the same-platform baseline and no quick-mode slowdown. See [training checks](training.md#reference-runs). |
+| MNIST, quick and full Tiny Shakespeare | Seed 0 MNIST 94.95%, byte-identical text runs against the baseline and no quick-mode slowdown. See [training checks](training.md#reference-runs). |
 
 For the memory gates, use the dedicated test from decision 208. Take the
 live allocation delta from just before construction until the completed

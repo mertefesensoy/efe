@@ -6,7 +6,7 @@ mod asm_common;
 use std::collections::BTreeSet;
 
 use asm_common::{
-    NOT_BUILT, assemble, cases, compile, forms, golden, mnemonic, on_stack, run, text,
+    assemble, backend, cases, compile, forms, golden, is_vex, kernel, on_stack, run, text,
 };
 
 /// Prints `mnemonic | form` for all that the table takes, with the forms as in
@@ -89,8 +89,7 @@ fn main() {
 "##;
 
 /// The contract's list and the table, in both directions, over all kinds, sizes and
-/// numbers of operands. The only difference is what `NOT_BUILT` has, and all of that is
-/// still one.
+/// numbers of operands.
 #[test]
 fn the_forms_of_the_contract() {
     let named = forms(&text(&golden("forms.txt")));
@@ -100,14 +99,7 @@ fn the_forms_of_the_contract() {
     let extra: Vec<&String> = taken.difference(&named).collect();
     assert!(extra.is_empty(), "accepted, but not named: {extra:?}");
     let missing: Vec<&String> = named.difference(&taken).collect();
-    let later: Vec<&String> = named
-        .iter()
-        .filter(|f| NOT_BUILT.contains(&mnemonic(f)))
-        .collect();
-    assert_eq!(missing, later, "named, but refused");
-    for name in NOT_BUILT {
-        assert!(later.iter().any(|f| mnemonic(f) == name), "{name}");
-    }
+    assert!(missing.is_empty(), "named, but refused: {missing:?}");
 }
 
 /// An instruction of the form `form`, as text.
@@ -122,11 +114,13 @@ fn line(form: &str) -> String {
             "r32" => "ebx",
             "r64" => "rbx",
             "x" => "xmm3",
+            "y" => "ymm3",
             "m8" => "byte ptr [rdx]",
             "m16" => "word ptr [rdx]",
             "m32" => "dword ptr [rdx]",
             "m64" => "qword ptr [rdx]",
             "m128" => "xmmword ptr [rdx]",
+            "m256" => "ymmword ptr [rdx]",
             "[]" => "[rdx]",
             "i" => "5",
             "cl" => "cl",
@@ -144,24 +138,19 @@ fn a_line_of_each_form() {
     let mut source = ".intel_syntax noprefix\n.text\nfn.a:\n.L1:\n".to_owned();
     let mut count = 0;
     for form in forms(&text(&golden("forms.txt"))) {
-        if NOT_BUILT.contains(&mnemonic(&form)) {
-            continue;
-        }
         source.push_str(&line(&form));
         source.push('\n');
         count += 1;
     }
     let got = &assemble(&[&source])[0];
     assert!(got.starts_with("object 1\n"), "{got}\n{source}");
-    assert!(count > 556, "{count}");
+    assert_eq!(count, 621);
 }
 
 /// The examples in the table of AVX2 and F16C forms in `backend.md`, which is a part of the
 /// contract: all of its rows but those of the integer instructions.
 fn avx_examples() -> Vec<String> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/self-hosting/backend.md");
-    let document = text(&path);
+    let document = backend();
     let (_, table) = document
         .split_once("\n### AVX2 and F16C, increment 8\n")
         .expect("the heading");
@@ -183,40 +172,122 @@ fn avx_examples() -> Vec<String> {
         .collect()
 }
 
-/// What the contract names and the assembler doesn't have yet: `assembly.md` lists it at the
-/// end of its section 6. Each form is an error with its place, and never other bytes. An
-/// example that gets built moves to a test that it is accepted, so none is ever in neither.
-#[test]
-fn what_is_not_built_yet_is_refused() {
-    let named = forms(&text(&golden("forms.txt")));
-    let sse: Vec<String> = named
-        .iter()
-        .filter(|f| NOT_BUILT.contains(&mnemonic(f)))
-        .map(|f| line(f))
+/// The form of an example: `vmovups | y,m256` of `vmovups ymm1, ymmword ptr [rcx]`.
+fn form_of(example: &str) -> String {
+    let Some((name, operands)) = example.split_once(' ') else {
+        return format!("{example} | -");
+    };
+    let kinds: Vec<&str> = operands
+        .split(", ")
+        .map(|o| match o.split_once(" ptr ") {
+            Some(("dword", _)) => "m32",
+            Some(("qword", _)) => "m64",
+            Some(("xmmword", _)) => "m128",
+            Some(("ymmword", _)) => "m256",
+            Some(_) => panic!("the size of {o}"),
+            None if o.starts_with("xmm") => "x",
+            None if o.starts_with("ymm") => "y",
+            None => {
+                assert!(o.parse::<u8>().is_ok(), "{o} in {example}");
+                "i"
+            }
+        })
         .collect();
-    let avx = avx_examples();
-    // The counts in `assembly.md`.
-    assert_eq!((sse.len(), avx.len()), (14, 46));
-    // Each example has its bytes in the file of cases that `asm_llvm.rs` compares with
-    // LLVM's, and that file has only what isn't built.
-    let cases: Vec<String> = cases(&golden("not_built.txt"))
+    format!("{name} | {}", kinds.join(","))
+}
+
+/// The table of AVX2 and F16C in `backend.md` and the forms in `forms.txt`, in both
+/// directions. Each example is accepted, and stands in the file of cases, whose bytes
+/// `asm_llvm.rs` compares with LLVM's. The kernel below the table is accepted too.
+#[test]
+fn the_table_of_avx() {
+    let examples = avx_examples();
+    assert_eq!(examples.len(), 46);
+    let named: BTreeSet<String> = forms(&text(&golden("forms.txt")))
+        .into_iter()
+        .filter(|f| is_vex(f))
+        .collect();
+    let shown: BTreeSet<String> = examples.iter().map(|e| form_of(e)).collect();
+    // Two of the examples show an address with a name, and no form of their own.
+    assert_eq!(named.len(), 44);
+    assert_eq!(shown, named);
+    let cases: BTreeSet<String> = cases(&golden("vectors.txt"))
         .into_iter()
         .map(|c| c.2.split("\\n").next().expect("a line").to_owned())
         .collect();
-    let without: Vec<&String> = avx.iter().filter(|e| !cases.contains(e)).collect();
+    let without: Vec<&String> = examples.iter().filter(|e| !cases.contains(*e)).collect();
     assert!(without.is_empty(), "no case for {without:?}");
-    let lines: Vec<String> = sse.into_iter().chain(avx).chain(cases).collect();
-    let sources: Vec<String> = lines
-        .iter()
-        .map(|l| format!(".intel_syntax noprefix\n.text\nfn.a:\nret\n  {l}\npush eax\n"))
-        .collect();
-    for (line, got) in lines.iter().zip(assemble(&sources)) {
-        let word = line.split(' ').next().expect("a word");
-        assert_eq!(
-            got,
-            format!("5:3: expected an instruction, but found `{word}`"),
-            "{line}"
-        );
+    let source = format!(
+        ".intel_syntax noprefix\n.text\nfn.a:\n{}\n.data\nconst.1:\n.long 0\nconst.2:\n.quad 0\n",
+        examples.join("\n")
+    );
+    for source in [source, kernel()] {
+        let got = &assemble(&[&source])[0];
+        assert!(got.starts_with("object 1\n"), "{got}\n{source}");
+    }
+}
+
+/// In every AVX2 and F16C form, each vector register from 8 up and each address with one of
+/// `r12` to `r15` is an error at its operand. LLVM takes them, and would swap the sources of
+/// some. The same registers are fine in an SSE instruction.
+#[test]
+fn the_registers_of_avx() {
+    const FAR: [(&str, u32); 5] = [
+        ("[r12]", 12),
+        ("[r13]", 13),
+        ("[rax + r13*4]", 13),
+        ("[r14 + rcx + 8]", 14),
+        ("[r15*8]", 15),
+    ];
+    let source = |line: &str| format!(".intel_syntax noprefix\n.text\nfn.a:\nret\n  {line}\n");
+    let (mut sources, mut ends) = (Vec::new(), Vec::new());
+    let (mut vectors, mut addresses) = (0, 0);
+    for form in forms(&text(&golden("forms.txt"))) {
+        let good = line(&form);
+        if !is_vex(&form) {
+            if ["movaps", "movups", "xorps"]
+                .iter()
+                .any(|n| form.starts_with(n))
+            {
+                sources.push(source(&good.replace("xmm3", "xmm15").replace("rdx", "r12")));
+                ends.push(None);
+            }
+            continue;
+        }
+        for (at, _) in good.match_indices("mm3") {
+            vectors += 1;
+            let kind = &good[at - 1..at];
+            for n in 8..16 {
+                let bad = format!("{}{n}{}", &good[..at + 2], &good[at + 3..]);
+                sources.push(source(&bad));
+                // The line begins at column 3, and `at` is one behind the register's start.
+                let found = format!("but found `{kind}mm{n}`");
+                ends.push(Some((format!("5:{}: expected ", at + 2), found)));
+            }
+        }
+        if let Some(at) = good.find("[rdx]") {
+            addresses += 1;
+            let size = good[..at].strip_suffix(" ptr ").expect("a size");
+            let start = size.rfind(' ').expect("the instruction") + 1;
+            for (address, n) in FAR {
+                sources.push(source(&good.replace("[rdx]", address)));
+                let found = format!(
+                    "but found an address with `r{n}`, and it can't have `r12` to `r15` here"
+                );
+                ends.push(Some((format!("5:{}: expected ", start + 3), found)));
+            }
+        }
+    }
+    // Of the 44 forms, one has no operand and 16 have an address.
+    assert_eq!((vectors, addresses), (98, 16));
+    for ((source, want), got) in sources.iter().zip(&ends).zip(assemble(&sources)) {
+        match want {
+            None => assert!(got.starts_with("object 1\n"), "{got}\n{source}"),
+            Some((start, end)) => assert!(
+                got.starts_with(start) && got.ends_with(end),
+                "{got}\n{source}"
+            ),
+        }
     }
 }
 
@@ -226,7 +297,7 @@ fn what_is_not_built_yet_is_refused() {
 /// `cvttsd2si` cuts off.
 #[test]
 fn what_is_not_named_is_refused() {
-    const UNKNOWN: [&str; 14] = [
+    const UNKNOWN: [&str; 27] = [
         "comisd xmm0, xmm1",
         "cvtsd2si eax, xmm0",
         "maxsd xmm0, xmm1",
@@ -240,9 +311,22 @@ fn what_is_not_named_is_refused() {
         "xrstor [rsp]",
         "vfmadd231ps ymm0, ymm1, ymm2",
         "vfmadd231ss xmm0, xmm1, xmm2",
+        "vfmadd132pd ymm0, ymm1, ymmword ptr [rax]",
+        "vfmsub213ps ymm0, ymm1, ymm2",
+        "vfnmadd231pd ymm0, ymm1, ymm2",
+        "vfnmsub132sd xmm0, xmm1, xmm2",
+        "vaddss xmm0, xmm1, xmm2",
+        "vaddsubps ymm0, ymm1, ymm2",
+        "vmovaps ymm0, ymmword ptr [rax]",
+        "vmovupd ymm0, ymmword ptr [rax]",
+        "vandpd ymm0, ymm1, ymm2",
+        "vcmpltps ymm0, ymm1, ymm2",
+        "vpaddq ymm0, ymm1, ymm2",
+        "vzeroall",
+        "andpd xmm0, xmm1",
         "movsb",
     ];
-    const FORMS: [(&str, &str); 5] = [
+    const FORMS: [(&str, &str); 11] = [
         (
             "rep std",
             "5:7: expected an instruction that `rep` repeats, but found `std`",
@@ -264,6 +348,30 @@ fn what_is_not_named_is_refused() {
             "lea eax, [rdx]",
             "5:7: expected a 64-bit register, but found a 32-bit register",
         ),
+        (
+            "vaddps xmm0, xmm1, xmm2",
+            "5:10: expected `ymm0` to `ymm7`, but found an `xmm` register",
+        ),
+        (
+            "vmovups ymm0, ymm1",
+            "5:17: expected `ymmword ptr […]`, but found a `ymm` register",
+        ),
+        (
+            "vbroadcastss ymm0, xmm1",
+            "5:22: expected `dword ptr […]`, but found an `xmm` register",
+        ),
+        (
+            "vsqrtps ymm0, ymmword ptr [rax]",
+            "5:17: expected `ymm0` to `ymm7`, but found `ymmword ptr […]`",
+        ),
+        (
+            "vpslld ymm0, ymm1, 32",
+            "5:22: expected a number from 0 to 31, but found 32",
+        ),
+        (
+            "vcmpps ymm0, ymm1, ymmword ptr [rax], 1",
+            "5:22: expected `ymm0` to `ymm7`, but found `ymmword ptr […]`",
+        ),
     ];
     let source =
         |line: &str| format!(".intel_syntax noprefix\n.text\nfn.a:\nret\n  {line}\npush eax\n");
@@ -281,7 +389,7 @@ fn what_is_not_named_is_refused() {
 }
 
 /// Encodes instructions of the table's names with no, one and two operands of every kind
-/// and size, and `imul` with three. Prints how many were taken and refused, and each that
+/// and size, and with three and four where a form has as many. Prints how many were taken and refused, and each that
 /// is refused without a reason and a place. Of the instructions that take the same shapes,
 /// such as `add` and `sub`, only the first is tried, and `mov`, which has an error of its own.
 const SWEEP: &str = r##"
@@ -315,13 +423,17 @@ fn main() {
     }
     // The shapes of each instruction, one after the other.
     let mut shapes: map[i64, str] = [:];
+    let mut most: map[i64, i64] = [:];
     for key in keys(table.TABLE.shapes) {
         let mut rest = key;
         let mut shape = "";
+        let mut count = 0;
         while rest & 4095 >= 512 {
             shape = f"{rest & 4095} {shape}";
             rest = rest >> 12;
+            count = count + 1;
         }
+        most[rest] = max([get_or(most, rest, 0), count]);
         shapes[rest] = get_or(shapes, rest, "") + shape + "|";
     }
     let mut seen: map[str, bool] = [:];
@@ -331,10 +443,15 @@ fn main() {
     for word in table.TABLE.names {
         n = n + 1;
         let mut lines = push(concat(ones, twos), []);
-        if word == "imul" {
+        if most[n] > 2 {
             for a in twos {
-                for k in [kinds[0], kinds[1], kinds[2], kinds[7], kinds[11], kinds[15]] {
+                for k in [kinds[0], kinds[1], kinds[2], kinds[7], kinds[10], kinds[11], kinds[15], kinds[17]] {
                     lines = push(lines, push(a, inst.Arg(col: 4, is: k)));
+                    if most[n] > 3 {
+                        for last in [kinds[1], kinds[10], kinds[17]] {
+                            lines = push(lines, [a[0], a[1], inst.Arg(col: 4, is: k), inst.Arg(col: 5, is: last)]);
+                        }
+                    }
                 }
             }
         }
@@ -346,7 +463,7 @@ fn main() {
             let c = encode.instruction(encode.start(), inst.OpId(n: n), args, 7, 1);
             if c.problem.why == "" {
                 taken = taken + 1;
-            } else if c.problem.line == 7 && c.problem.col >= 1 && c.problem.col <= 4 {
+            } else if c.problem.line == 7 && c.problem.col >= 1 && c.problem.col <= 5 {
                 refused = refused + 1;
             } else {
                 print(f"{word} with {len(args)} operands: {c.problem.line}:{c.problem.col}: {c.problem.why}");

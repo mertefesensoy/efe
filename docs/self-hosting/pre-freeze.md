@@ -40,17 +40,17 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** the owner decides. Next in [this order](compiler.md#the-order-of-the-pull-requests) is step 5 of the backend's
-increment 2, the text of floats, row 13 (decision 369). All other work still waits (decision 362). [Version 0.1.0](compiler.md#version-010) is public, and [the four READMEs begin with its
+**Next action:** the rest of the backend, in waves (decision 373). Next in [this order](compiler.md#the-order-of-the-pull-requests) is
+step 6 of the backend's increment 2, random programs, row 14. [Version 0.1.0](compiler.md#version-010) is public, and [the four READMEs begin with its
 downloads](../implementations/2026-12-26-get-started.md). What is left of its order is the website, for which the owner brings the design.
 The next release follows [Making a release](../../release/README.md).
-**The independent toolchain** goes on only with the owner's word. Step 5 is one of [six
+**The independent toolchain:** step 6 is the last of [six
 steps](backend.md#what-increment-2-needs), and what it needs stands in the records of [step
 1](../implementations/2026-12-26-backend-whole-numbers.md#7-what-steps-2-to-6-need),
 [step 2](../implementations/2026-12-28-backend-match-for-blocks.md#7-what-is-done-and-what-comes-next),
 [step 3](../implementations/2026-12-29-backend-globals-weak-integers.md#7-what-is-done-and-what-comes-next) and
 [step 4](../implementations/2026-12-29-backend-floats.md#7-what-is-left). The tracks of the
-toolchain come as pull requests of their own. Rows 1 to 12 and 15 are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
+toolchain come as pull requests of their own. Rows 1 to 13 and 15 are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
 a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-packed-byte-lists.md),
 [the executable writer](../implementations/2026-12-24-pe-writer.md),
 [the assembler](../implementations/2026-12-24-assembler.md),
@@ -59,7 +59,8 @@ a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-pack
 [the assembler's SSE instructions](../implementations/2026-12-26-sse-instructions.md),
 [whole numbers in the backend](../implementations/2026-12-26-backend-whole-numbers.md),
 [`match`, `for` and the block counter](../implementations/2026-12-28-backend-match-for-blocks.md),
-[globals and numbers without a type](../implementations/2026-12-29-backend-globals-weak-integers.md) and
+[globals and numbers without a type](../implementations/2026-12-29-backend-globals-weak-integers.md),
+[`f32` and `f64`](../implementations/2026-12-29-backend-floats.md), [their text](../implementations/2027-01-01-backend-float-text.md) and
 [the math functions](../implementations/2026-12-24-runtime-math.md).
 
 | PR | Merged as | Merge commit |

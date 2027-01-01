@@ -1,8 +1,8 @@
 //! Stage 4's built-ins when a program runs (decisions 90–93): `load_bytes`
 //! (bytes, the annotation check, file errors), `print_text` (lossy UTF-8),
-//! `randint` (exact draws, which are the same on every system) and `sample`
-//! (exact only where the distribution leaves no choice; frequencies
-//! otherwise, since `exp` may differ in the last bit between systems).
+//! `randint` (exact draws) and `sample` (exact only where the distribution
+//! leaves no choice; frequencies otherwise, which say more about a
+//! distribution than single draws do).
 //! Files are written by the test in the temporary directory and named by
 //! absolute paths with forward slashes.
 

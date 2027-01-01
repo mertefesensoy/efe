@@ -358,7 +358,7 @@ const MEETS: [&str; 5] = [
 ];
 
 /// Floats without a type and the whole types they become.
-const WHOLE: [(&str, Type); 15] = [
+const WHOLE: [(&str, Type); 21] = [
     ("2.5", TYPES[0]),
     ("-8.9", TYPES[0]),
     ("8.0", TYPES[0]),
@@ -366,6 +366,12 @@ const WHOLE: [(&str, Type); 15] = [
     ("-1.0", TYPES[7]),
     ("300.5", TYPES[7]),
     ("65535.9", TYPES[4]),
+    ("-128.9", TYPES[1]),
+    ("128.0", TYPES[1]),
+    ("32767.5", TYPES[2]),
+    ("-32769.0", TYPES[2]),
+    ("4294967295.9", TYPES[5]),
+    ("4294967296.0", TYPES[5]),
     ("1e300", TYPES[3]),
     ("9223372036854774784.0", TYPES[6]),
     ("9223372036854775808.0", TYPES[6]),
