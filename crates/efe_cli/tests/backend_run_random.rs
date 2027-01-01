@@ -58,7 +58,8 @@ fn compare(sample: &Sample, text: &str) {
         let small = match small {
             None => "It doesn't differ if `which` gives the number by itself.".to_owned(),
             Some(small) => {
-                let (native, want) = ends(&place, &small, &compile(&[small.clone()])[0]);
+                let (native, want) =
+                    ends(&place, &small, &compile(std::slice::from_ref(&small))[0]);
                 let files: Vec<String> = small
                     .files
                     .iter()
