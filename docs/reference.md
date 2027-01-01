@@ -3133,12 +3133,19 @@ no Rust 1.85.
 22.1.2, on Linux only. It runs the tests of `asm_llvm.rs`, which a normal `cargo test` leaves out.
 LLVM is a reference for the bytes, and no part of the toolchain.
 
-In all three files, a new push cancels the older run of the same pull request or branch, so that no
+`.github/workflows/release.yml` makes a release when the owner pushes the tag of a version. After the four zips are built and tested, the job
+`attest` signs which workflow, commit and tag made each file. `draft` checks these proofs, makes the draft and looks whether it is complete.
+`unreleased` stops a second run for a version that is out. In a pull request none of these three runs.
+
+In the first three files, a new push cancels the older run of the same pull request or branch, so that no
 machine checks an outdated commit. A run on `main` is never cancelled.
 
 The project depends only on `std`, so `ci.yml` installs nothing but Rust,
-through the `rustup` already on GitHub's runners. The only action it uses is
-GitHub's own `actions/checkout`, and `quick.yml` also uses `actions/upload-artifact`. Every step runs in bash, Git Bash on Windows,
+through the `rustup` already on GitHub's runners. All actions in
+the workflows are GitHub's own, and each is named by its full commit hash. Each job names its own rights.
+[The workflows and their rights](security/workflows.md) says which and why, and how to raise an action.
+`crates/efe_cli/tests/workflows.rs` fails for everything in a workflow that isn't on its lists, and holds the jobs that sign and offer a
+release word for word. Every step runs in bash, Git Bash on Windows,
 so each command means the same on all three systems. `.gitattributes` keeps every text file LF on
 checkout, so the byte-exact samples and snapshots match on Windows too.
 
@@ -3149,6 +3156,7 @@ Cargo.toml                 workspace (resolver 3, edition 2024)
 .github/workflows/ci.yml   CI: fmt, clippy, test, doc on Linux, Windows, macOS; a Rust 1.85 build
 .github/workflows/llvm-mc.yml  CI: the assembler's bytes against LLVM's
 .github/workflows/quick.yml  a quick check of each push to lane/** and wave/**
+.github/workflows/release.yml  the files of a release, their proof of origin, and the draft
 .github/native-tests.sh   which tests start a real .exe, in parts
 .github/ISSUE_TEMPLATE/    the forms for a bug and an idea; pull_request_template.md is beside it
 LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
@@ -3287,6 +3295,7 @@ docs/guide/                the guide for beginners, one page per topic
 docs/examples.md           what each example shows, how long it takes and what it prints
 docs/reference.md          this file
 docs/ir/                   the IR text format, one specification per version
+docs/security/             the threat model, the rights of the workflows, how to check a download
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```
