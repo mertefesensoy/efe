@@ -60,9 +60,10 @@ pub fn index(xs: u64, code: u64, i: u64) -> u64 {
     within(xs, code, i, raw.load64(xs + 16))
 }
 
-/// `i`, or an error if it isn't from 0 to below `end`.
+/// `i`, or an error if it isn't from 0 to below `end`. As a word, a number below 0 is 2^63 or more, and no list has so
+/// many items. So one comparison is enough.
 fn within(xs: u64, code: u64, i: u64, end: u64) -> u64 {
-    if i >= end || bounds.below(code, i) { bounds.outside(code, i, raw.load64(xs + 16)); }
+    if i >= end { bounds.outside(code, i, raw.load64(xs + 16)); }
     i
 }
 
@@ -268,9 +269,8 @@ pub fn slice(xs: u64, a_code: u64, a: u64, b_code: u64, b: u64) -> u64 {
     let n = raw.load64(xs + 16);
     let start = if a_code == 0 { 0 } else { a };
     let end = if b_code == 0 { n } else { b };
-    if start > n || end > n || a_code != 0 && bounds.below(a_code, a) || b_code != 0 && bounds.below(b_code, b) {
-        bounds.slice_outside(a_code, a, b_code, b, n);
-    }
+    // As in `within`, this also finds a bound below 0.
+    if start > n || end > n { bounds.slice_outside(a_code, a, b_code, b, n); }
     if start > end { bounds.slice_order(start, end); }
     let tag = raw.load32(xs + 4);
     let p = make(raw.load64(xs + 8), tag, end - start);

@@ -13,14 +13,9 @@ fn sign(code: u64) -> u64 {
     if code < 7 || code % 32 == 17 { 17 } else { 18 }
 }
 
-/// Whether an index is below 0.
-pub fn below(code: u64, i: u64) -> bool {
-    wide.below(sign(code), i)
-}
-
 /// Writes a whole number by its code and its payload.
 pub fn number(code: u64, i: u64) {
-    if below(code, i) {
+    if wide.below(sign(code), i) {
         output.byte(45);
     }
     output.number(wide.size_of(sign(code), i));

@@ -97,7 +97,7 @@ fn node(k: u64) -> u64 {
 }
 
 fn step(op: u64) {
-    if op == 97 { let xs = slot(number()); output.number(raw.load64(xs + 16)); output.byte(32); shown2(xs); output.byte(10); return; }
+    if op == 97 { let xs = slot(number()); output.number(raw.load64(xs + 16)); output.byte(32); shown2(xs); typed(xs); output.byte(10); return; }
     if op == 98 { output.number(full(number())); output.byte(10); return; }
     if op == 113 {
         let mut i: u64 = 0;
@@ -251,6 +251,18 @@ fn leaf(c: u64, p: u64) {
     let sign: u64 = if c < 7 || c == 17 { 17 } else { 18 };
     if wide.below(sign, p) { output.byte(45); }
     output.number(wide.size_of(sign, p));
+}
+
+/// The type of a list of objects has to hold that of each item. If it doesn't, this says so, and the output differs.
+fn typed(xs: u64) {
+    if raw.load32(xs + 4) != 0 { return; }
+    let of = raw.load64(raw.load64(xs + 8) + 32);
+    let mut i: u64 = 0;
+    while i < raw.load64(xs + 16) {
+        let p = raw.load64(xs + 32 + i * 8);
+        if types.joined(of, raw.load64(p + 8)) != of { output.text(raw.text(" of a type that says less")); }
+        i = i + 1;
+    }
 }
 
 // ----- Every size of a block -----
