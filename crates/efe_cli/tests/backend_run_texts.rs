@@ -612,6 +612,50 @@ fn specs_of_whole_numbers_and_widths() {
     same_lines("specs_of_whole_numbers_and_widths", &lines);
 }
 
+/// Numbers without a type: a whole one counts as an `i64` or a `u64`, and a float as an `f32`, or as an `f64`
+/// that no `f32` holds.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn specs_of_numbers_without_a_type() {
+    let mut lines = Vec::new();
+    for spec in ["x", "X", "b", "o", "0"] {
+        for (code, word, text) in [
+            (17_u64, 255, "255"),
+            (17, u64::MAX, "-1"),
+            (17, 1 << 63, "-9223372036854775808"),
+            (18, u64::MAX, "18446744073709551615"),
+        ] {
+            lines.push((
+                format!("print({word}_u64, {code}_u64, {WHOLE}_u64, \"{spec}\");"),
+                format!("print(\"\", \"\", \"\", f\"{{{text}:{spec}}}\");"),
+            ));
+        }
+    }
+    for spec in [".0", ".3", ".20", ".60", "0"] {
+        for x in [
+            0.1,
+            0.3,
+            2.5,
+            -0.5,
+            16777217.0,
+            1e-50,
+            1e22,
+            3.4028235e38,
+            1e39,
+            -1e300,
+        ] {
+            lines.push((
+                format!(
+                    "print({}_u64, 19_u64, {FLOAT}_u64, \"{spec}\");",
+                    f64::to_bits(x)
+                ),
+                format!("print(\"\", \"\", \"\", f\"{{{x:?}:{spec}}}\");"),
+            ));
+        }
+    }
+    same_lines("specs_of_numbers_without_a_type", &lines);
+}
+
 /// Floats with a precision: each type, the limits, numbers that lie halfway, and random ones.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
