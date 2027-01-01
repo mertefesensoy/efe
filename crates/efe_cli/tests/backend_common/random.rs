@@ -1,6 +1,9 @@
-//! Random programs with every op of increment 1. The same seed gives the same program on
-//! every system: all that decides something here is a `u64` from `Dice`, and no map, no
-//! time and no path is involved.
+//! Random programs, with every op of increment 1 from `sample`, and with those of increment 2 too
+//! from `wide_sample`. The same seed gives the same program on every system: all that decides
+//! something here is a `u64` from `Dice`, and no map, no time and no path is involved.
+//!
+//! One `Writer` makes both. **What only the second kind has is in `random/wide.rs`,** and the first
+//! kind never throws a die for it. So its programs stay as they are.
 //!
 //! A program has functions in the entry file and in the module `part`, each with random
 //! parameters, statements and results, and `main` runs one of its cases. **What a case has to
@@ -14,16 +17,22 @@
 //!   frame of one of them larger than a page,
 //! - and each function that may fail has a case.
 //!
-//! **Every number has its type written down,** and none is a literal of 2^63. So no result
-//! depends on what type a bare number gets.
+//! **In the first kind every number has its type written down,** and none is a literal of 2^63. So no
+//! result depends on what type a bare number gets.
+
+pub mod shrink;
+pub mod wide;
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use efe_check::ty::{Dt, Ty as Type};
 use efe_interp::{Options, Stop};
 use efe_ir::{BinOp, Const, Function as Lowered, Module, Op, OpKind, Region, UnOp};
 
+use super::whole::{self, TYPES};
 use super::{Program, compile_all, functions, lower_modules, on_stack, raw, real_runtime, words};
 
 /// The seeds that every `cargo test` runs. Two in a row have all the errors.
@@ -63,7 +72,7 @@ pub const LIMIT: &str = "the limit of calls";
 pub const WHICH: &str = "fn which() -> i64 { 0 }\n";
 
 /// What a case is there for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Case {
     /// It can't fail.
     Fine,
@@ -73,6 +82,12 @@ pub enum Case {
     LastCall,
     /// The 1,001st call.
     OneCallMore,
+    /// It stops with an error whose first line starts with `start` and has `part`. `what` is its name.
+    Says {
+        what: String,
+        start: String,
+        part: String,
+    },
     /// Whatever happens.
     Any,
 }
@@ -80,6 +95,8 @@ pub enum Case {
 /// A random program.
 pub struct Sample {
     pub seed: u64,
+    /// It has the forms of increment 2.
+    wide: bool,
     main: String,
     part: String,
     pub cases: Vec<Case>,
@@ -110,8 +127,15 @@ impl Sample {
         }
     }
 
+    /// `main.efe` and `part.efe` of the program that runs this case.
+    pub fn texts(&self, case: usize) -> (String, String) {
+        let which = WHICH.replace('0', &case.to_string());
+        (self.main.replace(WHICH, &which), self.part.clone())
+    }
+
     /// How each case ends in the interpreter: "" if it runs to its end, one of `STOPS`, or
-    /// `LIMIT`. A case that ends otherwise than it has to fails the test.
+    /// `LIMIT`. With the forms of increment 2, an error is its first line. A case that ends
+    /// otherwise than it has to fails the test.
     pub fn ends(&self) -> Vec<String> {
         let (mut module, _) = self.lower();
         let mut out = Vec::new();
@@ -122,6 +146,7 @@ impl Sample {
                 {
                     Ok(_) => String::new(),
                     Err(Stop::Error(e)) if e.message.contains("nested calls") => LIMIT.to_owned(),
+                    Err(Stop::Error(e)) if self.wide => e.message,
                     Err(Stop::Error(e)) => kind(&module, e.span, &e.message),
                     Err(other) => panic!("case {n} stopped: {other:?}"),
                 }
@@ -130,7 +155,14 @@ impl Sample {
                 Case::Fine | Case::LastCall => assert_eq!(end, "", "case {n}, {case:?}"),
                 Case::Stop(what) => assert_eq!(end, *what, "case {n}"),
                 Case::OneCallMore => assert_eq!(end, LIMIT, "case {n}"),
-                Case::Any => assert_ne!(end, LIMIT, "case {n}"),
+                Case::Says { what, start, part } => assert!(
+                    end.starts_with(start) && end.contains(part),
+                    "case {n}, {what}: it has to stop with `{start}` … `{part}`, and not with `{end}`"
+                ),
+                Case::Any => assert!(
+                    end != LIMIT && !end.starts_with(wide::BLOCKS),
+                    "case {n}: {end}"
+                ),
             }
             out.push(end);
         }
@@ -194,6 +226,40 @@ impl Sample {
             }
         }
     }
+}
+
+/// Runs `check` on each seed, on four threads. At the end it fails with what went wrong, if
+/// anything did: the first line for each seed, and everything for the first few.
+pub fn each(seeds: &[u64], check: impl Fn(u64) + Sync) {
+    let next = AtomicUsize::new(0);
+    let failed = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..4.min(seeds.len()) {
+            scope.spawn(|| {
+                while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(why) = catch_unwind(AssertUnwindSafe(|| check(seed))) {
+                        let mut failed = failed.lock().expect("no panic");
+                        failed.push((seed, message(&*why).to_owned()));
+                    }
+                }
+            });
+        }
+    });
+    let mut failed = failed.into_inner().expect("no panic");
+    failed.sort();
+    if failed.is_empty() {
+        return;
+    }
+    let first = |why: &str| why.lines().next().unwrap_or("").to_owned();
+    let lines: Vec<String> = failed.iter().map(|f| first(&f.1)).collect();
+    let whole: Vec<&str> = failed.iter().take(3).map(|f| &*f.1).collect();
+    panic!(
+        "{} of {} seeds failed\n{}\n\n{}",
+        failed.len(),
+        seeds.len(),
+        lines.join("\n"),
+        whole.join("\n\n")
+    );
 }
 
 /// The assembly text of each program. If compiling them together fails, each is compiled alone,
@@ -357,6 +423,18 @@ enum Ty {
     Bool,
     Str,
     Unit,
+    I4,
+    I8,
+    I16,
+    I32,
+    U16,
+    U32,
+    F32,
+    F64,
+    /// A whole number without a type.
+    Whole,
+    /// A float without a type.
+    Real,
 }
 
 use Ty::{Bool, I64, Str, U8, U64, Unit};
@@ -374,7 +452,56 @@ impl Ty {
             Bool => "bool",
             Str => "str",
             Unit => "()",
+            Ty::I4 => "i4",
+            Ty::I8 => "i8",
+            Ty::I16 => "i16",
+            Ty::I32 => "i32",
+            Ty::U16 => "u16",
+            Ty::U32 => "u32",
+            Ty::F32 => "f32",
+            Ty::F64 => "f64",
+            Ty::Whole => "{integer}",
+            Ty::Real => "{float}",
         }
+    }
+
+    /// What a literal of the type ends with.
+    fn suffix(self) -> String {
+        if self.is_untyped() {
+            String::new()
+        } else {
+            format!("_{}", self.name())
+        }
+    }
+
+    fn is_untyped(self) -> bool {
+        matches!(self, Ty::Whole | Ty::Real)
+    }
+
+    fn is_float(self) -> bool {
+        matches!(self, Ty::F32 | Ty::F64 | Ty::Real)
+    }
+
+    /// The limits of a whole type.
+    fn limits(self) -> whole::Type {
+        if self == Ty::Whole {
+            return whole::Type {
+                name: "{integer}",
+                low: TYPES[6].low,
+                high: TYPES[8].high,
+            };
+        }
+        let of = TYPES[..9].iter().find(|t| t.name == self.name());
+        *of.unwrap_or_else(|| panic!("{self:?} is no whole type"))
+    }
+
+    fn is_signed(self) -> bool {
+        self.limits().low < 0
+    }
+
+    /// `most`, or less if the sum of two such numbers would be outside of the type.
+    fn half(self, most: u64) -> u64 {
+        (self.limits().high / 2).min(most.into()) as u64
     }
 }
 
@@ -396,6 +523,24 @@ enum Form {
     Call,
     /// A block without a value.
     Block,
+    // What follows is only in the second kind of programs.
+    /// `&`, `|` or `^`.
+    Bits(&'static str),
+    Shift(&'static str),
+    Power,
+    /// `abs`, `sqrt`, `round`, `floor` or `ceil`.
+    Maths(&'static str),
+    Wrapping(&'static str),
+    /// The bits of a number of this type.
+    ToBits(Ty),
+    /// The number with these bits.
+    FromBits,
+    /// A `match` on a value of any type, of this one, or on one that no pattern looks at.
+    MatchAny,
+    Match(Ty),
+    MatchNone,
+    /// An op, an `if` or a `match` with a number without a type on one side.
+    Meet,
 }
 
 /// The kinds of statements.
@@ -410,6 +555,11 @@ enum Step {
     While,
     Call,
     Return,
+    // Only in the second kind.
+    For,
+    Match,
+    Range,
+    Untyped,
 }
 
 #[derive(Clone)]
@@ -462,7 +612,9 @@ impl Text {
 
 struct Writer {
     dice: Dice,
-    numbers: [Deck<Form>; 3],
+    /// For the programs with the forms of increment 2.
+    wide: Option<Box<wide::Wide>>,
+    numbers: Vec<(Ty, Deck<Form>)>,
     bools: Deck<Form>,
     texts: Deck<Form>,
     units: Deck<Form>,
@@ -475,6 +627,8 @@ struct Writer {
     /// Of the function that is being written: what can be named, its result, whether it must
     /// not fail, whether it may call others, and what its calls cost so far.
     vars: Vec<Var>,
+    /// The number of the first parameter in `vars`. The globals are before it.
+    first: usize,
     ret: Ty,
     safe: bool,
     calls: bool,
@@ -498,6 +652,13 @@ pub fn sample(seed: u64) -> Sample {
     Writer::new(dice).program(seed)
 }
 
+/// A program with the forms of increment 2, and everything that `sample` has.
+pub fn wide_sample(seed: u64) -> Sample {
+    let mut dice = Dice(seed);
+    dice.next();
+    Writer::new_wide(dice, seed).program(seed)
+}
+
 impl Writer {
     fn new(dice: Dice) -> Self {
         let number = |ty: Ty| {
@@ -517,7 +678,8 @@ impl Writer {
         bools.extend([Form::Compare("==", Bool), Form::Compare("!=", Bool)]);
         Self {
             dice,
-            numbers: NUMBERS.map(number),
+            wide: None,
+            numbers: Vec::from(NUMBERS.map(|ty| (ty, number(ty)))),
             bools: Deck::new(&bools),
             texts: Deck::new(&[Form::If, Form::Call]),
             units: Deck::new(&[Form::If, Form::Call, Form::Block]),
@@ -540,6 +702,7 @@ impl Writer {
             out: String::new(),
             entry: false,
             vars: Vec::new(),
+            first: 0,
             ret: Unit,
             safe: true,
             calls: true,
@@ -617,6 +780,7 @@ impl Writer {
             Bool => whole(self.dice.pick(&["true", "false"])),
             Str => whole(format!("\"{}\"", self.dice.pick(&TEXTS))),
             Unit => whole("{ }"),
+            _ => self.other_literal(ty, small),
         }
     }
 
@@ -628,7 +792,9 @@ impl Writer {
             .filter(|v| v.ty == ty)
             .map(|v| v.name.clone())
             .collect();
-        if fit.is_empty() || self.dice.percent(20) {
+        // A number without a type is always that of a global: the checker would compute an op on
+        // two constants, and refuse one that has no result.
+        if fit.is_empty() || !ty.is_untyped() && self.dice.percent(20) {
             return self.literal(ty);
         }
         // The last ones are named more often.
@@ -643,21 +809,22 @@ impl Writer {
             return self.leaf(ty);
         }
         let deck = match ty {
-            I64 => &mut self.numbers[0],
-            U64 => &mut self.numbers[1],
-            U8 => &mut self.numbers[2],
             Bool => &mut self.bools,
             Str => &mut self.texts,
             Unit => &mut self.units,
+            _ => {
+                let deck = self.numbers.iter_mut().find(|n| n.0 == ty);
+                &mut deck.expect("the deck of a number").1
+            }
         };
         let form = deck.deal(&mut self.dice);
         self.form(form, ty, depth - 1)
     }
 
-    /// A value from 0 to `most`, or in an `i64` from -`most` on.
+    /// A value from 0 to `most`, or in a signed type from -`most` on.
     fn small(&mut self, ty: Ty, most: u64, depth: u64) -> Text {
         let value = self.value(ty, depth).inner();
-        open(format!("{value} % {}_{}", most + 1, ty.name()))
+        open(format!("{value} % {}{}", most + 1, ty.suffix()))
     }
 
     /// A value from 1 to at most 7. Often it is 1, with which an error of `stop` is just outside
@@ -688,9 +855,11 @@ impl Writer {
     fn form(&mut self, form: Form, ty: Ty, depth: u64) -> Text {
         // Where it may fail, one of seven takes whatever comes.
         let sure = self.safe || !self.dice.percent(15);
-        let t = ty.name();
+        // Nothing fails with floats.
+        let any = !sure || ty.is_float();
+        let (t, suffix) = (ty.name(), ty.suffix());
         match form {
-            Form::Add | Form::Mul | Form::Sub if !sure => {
+            Form::Add | Form::Mul | Form::Sub if any => {
                 let op = match form {
                     Form::Add => "+",
                     Form::Mul => "*",
@@ -700,54 +869,62 @@ impl Writer {
                 self.binary(a, op, b)
             }
             Form::Add => {
-                let (a, b) = (self.small(ty, 99, depth), self.small(ty, 99, depth));
+                let most = ty.half(99);
+                let (a, b) = (self.small(ty, most, depth), self.right(ty, most, depth));
                 self.binary(a, "+", b)
             }
             Form::Mul => {
                 // 15 * 15 is a `u8`.
-                let (a, b) = (self.small(ty, 15, depth), self.small(ty, 15, depth));
+                let most = ty.limits().high.isqrt().min(15) as u64;
+                let (a, b) = (self.small(ty, most, depth), self.right(ty, most, depth));
                 self.binary(a, "*", b)
             }
             Form::Sub => {
-                let (a, b) = (self.small(ty, 99, depth), self.small(ty, 99, depth));
-                let a = if ty == I64 {
+                let most = ty.half(99);
+                let (a, b) = (self.small(ty, most, depth), self.right(ty, most, depth));
+                let a = if ty.is_signed() {
                     a
                 } else {
-                    open(format!("{} + 99_{t}", a.inner()))
+                    open(format!("{} + {most}{suffix}", a.inner()))
                 };
                 self.binary(a, "-", b)
             }
             Form::Div | Form::Rem => {
                 let op = if matches!(form, Form::Div) { "/" } else { "%" };
                 let a = self.value(ty, depth);
-                let b = if sure {
-                    let b = self.small(ty, 98, depth).inner();
-                    let up = if ty == I64 { 99 } else { 1 };
-                    open(format!("{b} + {up}_{t}"))
+                let b = if ty.is_float() {
+                    self.value(ty, depth)
+                } else if sure {
+                    let most = ty.half(98);
+                    let b = self.small(ty, most, depth).inner();
+                    let up = if ty.is_signed() { most + 1 } else { 1 };
+                    open(format!("{b} + {up}{suffix}"))
                 } else {
                     self.small(ty, 2, depth)
                 };
                 self.binary(a, op, b)
             }
             Form::Neg => {
-                let a = match ty {
-                    _ if !sure => self.value(ty, depth),
-                    I64 => self.small(ty, 1000, depth),
+                let a = if any {
+                    self.value(ty, depth)
+                } else if ty.is_signed() {
+                    let most = (ty.limits().high - 1).min(1000) as u64;
+                    self.small(ty, most, depth)
+                } else {
                     // Of these, only 0 has one.
-                    _ => self.small(ty, 0, depth),
+                    self.small(ty, 0, depth)
                 };
                 // Without parentheses, the sign would belong to a literal.
                 open(format!("-({})", a.text))
             }
             Form::Not => open(format!("!{}", self.value(ty, depth).inner())),
             Form::From(from) => {
-                let a = if !sure || from == ty || from == U8 {
+                let a = if !sure || from == Bool || ty == Bool || ty.is_float() {
                     self.value(from, depth)
-                } else if from == U64 {
-                    self.small(from, 255, depth)
+                } else if from.is_float() {
+                    return self.cut_off(from, ty, depth);
                 } else {
-                    let a = self.small(from, 127, depth).inner();
-                    open(format!("{a} + 128_i64"))
+                    self.fitting(from, ty, depth)
                 };
                 whole(format!("{t}({})", a.text))
             }
@@ -774,6 +951,32 @@ impl Writer {
                 .call(Some(ty), depth)
                 .map_or_else(|| self.leaf(ty), whole),
             Form::Block => whole("{ }"),
+            _ => self.other_form(form, ty, depth, sure),
+        }
+    }
+
+    /// A value of the whole type `from` that the whole type `to` holds.
+    fn fitting(&mut self, from: Ty, to: Ty, depth: u64) -> Text {
+        let (f, t) = (from.limits(), to.limits());
+        if t.low <= f.low && f.high <= t.high {
+            return self.value(from, depth);
+        }
+        let most = f.high.min(t.high).min(255) as u64;
+        if f.low == 0 || t.low < 0 {
+            return self.small(from, most, depth);
+        }
+        // `a % 128 + 128` is from 1 to 255.
+        let a = self.small(from, most / 2, depth).inner();
+        open(format!("{a} + {}{}", most - most / 2, from.suffix()))
+    }
+
+    /// The right side of an op, from 0 to `most` in size. In the second kind of programs it may be a
+    /// constant without a type.
+    fn right(&mut self, ty: Ty, most: u64, depth: u64) -> Text {
+        if self.wide.is_some() && self.dice.percent(20) {
+            whole(self.dice.below(most + 1).to_string())
+        } else {
+            self.small(ty, most, depth)
         }
     }
 
@@ -846,7 +1049,7 @@ impl Writer {
     fn step(&mut self, step: Step, indent: usize) {
         match step {
             Step::Let | Step::LetMut => {
-                let ty = self.dice.pick(&[I64, I64, U64, U8, Bool, Str, Unit]);
+                let ty = self.any(&[I64, I64, U64, U8, Bool, Str, Unit], wide::BOUND);
                 self.bind(ty, matches!(step, Step::LetMut), indent);
             }
             Step::Set => {
@@ -861,7 +1064,7 @@ impl Writer {
             Step::Print => {
                 let mut args = Vec::new();
                 for _ in 0..self.dice.below(5) {
-                    let ty = self.dice.pick(&[I64, U64, U8, Bool, Str, Unit]);
+                    let ty = self.any(&[I64, U64, U8, Bool, Str, Unit], wide::SHOWN);
                     args.push(self.value(ty, 2).text);
                 }
                 for label in ["sum: ", "größe: "] {
@@ -872,8 +1075,8 @@ impl Writer {
                 self.line(indent, &format!("print({});", args.join(", ")));
             }
             // Not too deep: a program with a recursion may have only so many blocks.
-            Step::If | Step::IfElse | Step::While if indent > 3 => {
-                let ty = self.dice.pick(&NUMBERS);
+            Step::If | Step::IfElse | Step::While | Step::For | Step::Match if indent > 3 => {
+                let ty = self.any(&NUMBERS, wide::WHOLE);
                 self.bind(ty, false, indent);
             }
             Step::If | Step::IfElse => {
@@ -887,7 +1090,7 @@ impl Writer {
                 self.line(indent, "}");
             }
             Step::While => {
-                let ty = self.dice.pick(&NUMBERS);
+                let ty = self.any(&NUMBERS, wide::WHOLE);
                 let count = 1 + self.dice.below(3);
                 let name = self.name("n");
                 let t = ty.name();
@@ -921,7 +1124,14 @@ impl Writer {
                 self.block(indent + 1, Some(last));
                 self.line(indent, "}");
             }
+            _ => self.other_step(step, indent),
         }
+    }
+
+    /// One of `first`, or of `more` in the second kind of programs.
+    fn any(&mut self, first: &[Ty], more: &[Ty]) -> Ty {
+        self.dice
+            .pick(if self.wide.is_some() { more } else { first })
     }
 
     fn returned(&mut self) -> String {
@@ -960,7 +1170,8 @@ impl Writer {
     }
 
     fn begin_as(&mut self, name: &str, params: &[Ty], ret: Ty, safe: bool) {
-        self.vars.clear();
+        self.vars = self.globals();
+        self.first = self.vars.len();
         for &ty in params {
             let name = self.name("p");
             self.vars.push(Var {
@@ -971,8 +1182,7 @@ impl Writer {
         }
         (self.ret, self.safe, self.calls) = (ret, safe, true);
         (self.cost, self.rounds) = (1, 1);
-        let given: Vec<String> = self
-            .vars
+        let given: Vec<String> = self.vars[self.first..]
             .iter()
             .map(|v| format!("{}: {}", v.name, v.ty.name()))
             .collect();
@@ -1020,7 +1230,7 @@ impl Writer {
 
     fn params(&mut self, least: u64, more: u64) -> Vec<Ty> {
         (0..least + self.dice.below(more))
-            .map(|_| self.dice.pick(&VALUES))
+            .map(|_| self.any(&VALUES, wide::VALUES))
             .collect()
     }
 
@@ -1028,6 +1238,9 @@ impl Writer {
         let params = self.params(0, 5);
         let ret = self.results.deal(&mut self.dice);
         let name = self.begin("g", &params, ret, safe);
+        if safe {
+            self.dealt();
+        }
         let count = 2 + self.dice.below(4);
         self.steps(1, count);
         let f = self.end(&name, &params);
@@ -1085,6 +1298,9 @@ impl Writer {
 
     /// The statement that stops, in one of a few places.
     fn stop_here(&mut self, what: &str, indent: usize) {
+        if self.wide.is_some() {
+            return self.fail_here(indent);
+        }
         let (ty, text) = self.stop(what);
         let t = ty.name();
         match self.dice.below(5) {
@@ -1157,7 +1373,7 @@ impl Writer {
         for n in 0..length {
             let name = self.begin("c", &[I64], I64, true);
             self.calls = false;
-            let go = self.vars[0].name.clone();
+            let go = self.vars[self.first].name.clone();
             self.steps_without_return(1);
             if n == 0 {
                 self.line(1, &format!("if {go} == 1_i64 {{"));
@@ -1173,7 +1389,12 @@ impl Writer {
         }
 
         // A call with many arguments. They stand in the frame of the caller.
-        let params: Vec<Ty> = [I64, I64, I64].into_iter().chain(VALUES).collect();
+        let all: &[Ty] = if self.wide.is_some() {
+            wide::VALUES
+        } else {
+            &VALUES
+        };
+        let params: Vec<Ty> = [I64; 3].into_iter().chain(all.iter().copied()).collect();
         let count = 505 + self.dice.below(60) as usize;
         let many: Vec<Ty> = (0..count).map(|_| self.dice.pick(&params)).collect();
         let wide = self.begin("w", &many, I64, true);
@@ -1187,7 +1408,7 @@ impl Writer {
         for n in 0..circle {
             self.begin_as(&names[n as usize], &params, I64, true);
             self.calls = false;
-            let [left, go] = [0, 1].map(|n: usize| self.vars[n].name.clone());
+            let [left, go] = [0, 1].map(|n: usize| self.vars[self.first + n].name.clone());
             self.steps_without_return(1);
             if n == widest {
                 let args: Vec<String> = many
@@ -1265,9 +1486,11 @@ impl Writer {
     // ----- The program -----
 
     fn program(mut self, seed: u64) -> Sample {
+        self.start_of_part();
         for safe in [true, false] {
             self.function(safe);
         }
+        self.functions_for(1, 2);
         let part = std::mem::take(&mut self.out);
 
         self.entry = true;
@@ -1277,24 +1500,26 @@ impl Writer {
         self.out += "import part;\n\n";
         self.out += WHICH;
         self.out += "\n";
+        self.start_of_entry();
         for safe in [true, false, true, false] {
             self.function(safe);
         }
+        self.functions_for(0, 1);
         self.deepest = 1;
         // Every second one, so two seeds in a row have all of them.
-        let stops: Vec<&'static str> = STOPS
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| *n as u64 % 2 == seed % 2)
-            .map(|(_, what)| *what)
-            .collect();
-        let mut calls: Vec<(Case, Function)> = Vec::new();
-        for what in stops {
-            let f = self.stopping(what);
-            calls.push((Case::Stop(what), f));
+        let mut calls: Vec<(Case, Option<Function>)> = Vec::new();
+        if self.wide.is_some() {
+            calls = self.failing();
+        } else {
+            for (_, what) in (0..).zip(STOPS).filter(|(n, _)| n % 2 == seed % 2) {
+                let f = self.stopping(what);
+                calls.push((Case::Stop(what), Some(f)));
+            }
         }
         let deep = self.dice.pick(&STOPS);
         let (recursion, length) = self.recursion(deep);
+        let deep = self.failed().unwrap_or(Case::Stop(deep));
+        let blocks = self.blocks();
 
         self.begin_as("main", &[], Unit, true);
         self.calls = false;
@@ -1315,14 +1540,18 @@ impl Writer {
             cases.push(what);
         };
         for (what, f) in calls {
-            let call = self.call_of(&f, 1);
+            // Without a function, a global stops the program before `main` runs.
+            let call = f.map_or(String::new(), |f| self.call_of(&f, 1));
+            case(&mut self, what, &call);
+        }
+        for (what, call) in blocks {
             case(&mut self, what, &call);
         }
         // `r(n)` opens n + 1 calls, and then those of the chain.
         for (what, left, go) in [
             (Case::LastCall, 999 - length, 0),
             (Case::OneCallMore, 1000 - length, 0),
-            (Case::Stop(deep), 999 - length, 1),
+            (deep, 999 - length, 1),
         ] {
             let mut args = vec![format!("{left}_i64"), format!("{go}_i64")];
             for &ty in &recursion.params[2..] {
@@ -1343,6 +1572,7 @@ impl Writer {
         self.out += "}\n";
         Sample {
             seed,
+            wide: self.wide.is_some(),
             main: self.out,
             part,
             cases,
