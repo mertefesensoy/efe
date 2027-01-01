@@ -113,6 +113,7 @@ pub const fn two(n: i32) -> f64 {
 
 /// e to the power `x`, the nearest `f32`: `exp32` of `exp.efe`.
 #[must_use]
+#[inline]
 pub fn exp32(x: f32) -> f32 {
     let above = mask(x >= -104.0);
     let below = mask(x <= 89.0);
@@ -141,6 +142,7 @@ fn exp_tail(r: f64) -> f64 {
 
 /// e to the power `x`, less than 0.55 ulp from the exact value: `exp64` of `exp64.efe`.
 #[must_use]
+#[inline]
 pub fn exp64(x: f64) -> f64 {
     let above = mask(x >= -746.0);
     let below = mask(x <= 710.0);
@@ -184,6 +186,7 @@ fn scaled(y: f64, lost: f64, k: i64) -> f64 {
 /// The natural logarithm of `x`, the nearest `f32`: `log32` of `log.efe`. 0 and -0 give -infinity,
 /// and a number below 0 the NaN.
 #[must_use]
+#[inline]
 pub fn log32(x: f32) -> f32 {
     let b = x.to_bits();
     let usual = mask(b.wrapping_sub(1) < 0x7F7F_FFFF);
@@ -253,6 +256,7 @@ fn parts64(b: u64) -> Parts {
 /// The natural logarithm of `x`, less than 0.55 ulp from the exact value: `log64` of `log64.efe`.
 /// 0 and -0 give -infinity, and a number below 0 the NaN.
 #[must_use]
+#[inline]
 pub fn log64(x: f64) -> f64 {
     let b = x.to_bits();
     let Parts { i, k, r, r_rest } = parts64(b);
@@ -344,6 +348,7 @@ fn turned32(size: f32, quarter: u64) -> f32 {
 /// The sine of `x`, an angle in radians of any size, the nearest `f32`: `sin32` of `sincos.efe`. An
 /// infinity gives the NaN.
 #[must_use]
+#[inline]
 pub fn sin32(x: f32) -> f32 {
     let b = x.to_bits();
     let size = b & !SIGN32;
@@ -353,6 +358,7 @@ pub fn sin32(x: f32) -> f32 {
 
 /// The cosine of `x`, as [`sin32`].
 #[must_use]
+#[inline]
 pub fn cos32(x: f32) -> f32 {
     let size = x.to_bits() & !SIGN32;
     nan32(size >= INFINITY32, turned32(f32::from_bits(size), 16))
@@ -394,6 +400,7 @@ fn turned64(size: f64, quarter: u64) -> f64 {
 /// The sine of `x`, an angle in radians of any size: `sin64` of `sincos64.efe`. An infinity gives
 /// the NaN.
 #[must_use]
+#[inline]
 pub fn sin64(x: f64) -> f64 {
     let b = x.to_bits();
     let size = b & !SIGN64;
@@ -403,6 +410,7 @@ pub fn sin64(x: f64) -> f64 {
 
 /// The cosine of `x`, as [`sin64`].
 #[must_use]
+#[inline]
 pub fn cos64(x: f64) -> f64 {
     let size = x.to_bits() & !SIGN64;
     nan64(size >= INFINITY64, turned64(f64::from_bits(size), 16))
@@ -424,6 +432,7 @@ fn power_and_rest(d: f64) -> (f64, f64) {
 
 /// The hyperbolic tangent of `x`, the nearest `f32`: `tanh32` of `tanh.efe`.
 #[must_use]
+#[inline]
 pub fn tanh32(x: f32) -> f32 {
     let b = x.to_bits();
     let size = f64::from(f32::from_bits(b & !SIGN32));
@@ -450,6 +459,7 @@ pub fn tanh32(x: f32) -> f32 {
 /// The hyperbolic tangent of `x`, less than 0.65 ulp from the exact value: `tanh64` of
 /// `tanh64.efe`.
 #[must_use]
+#[inline]
 pub fn tanh64(x: f64) -> f64 {
     let b = x.to_bits();
     let size = b & !SIGN64;
@@ -486,6 +496,7 @@ pub fn tanh64(x: f64) -> f64 {
 /// Anything to the power 0 and 1 to any power are 1, also with a NaN. A negative number to a power
 /// that isn't whole and any other NaN give the NaN.
 #[must_use]
+#[inline]
 pub fn pow32(x: f32, y: f32) -> f32 {
     let b = x.to_bits() & !SIGN32;
     let e = y.to_bits() & !SIGN32;
@@ -547,6 +558,7 @@ pub fn pow32(x: f32, y: f32) -> f32 {
 /// `x` to the power `y`, less than 0.68 ulp from the exact value: `pow64` of `pow64.efe`. The
 /// special cases are those of [`pow32`].
 #[must_use]
+#[inline]
 pub fn pow64(x: f64, y: f64) -> f64 {
     let b = x.to_bits() & !SIGN64;
     let e = y.to_bits() & !SIGN64;

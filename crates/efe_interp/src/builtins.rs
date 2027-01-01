@@ -485,8 +485,8 @@ fn float_result(dtype: Option<ElemType>) -> (ElemType, bool) {
 fn map_float(
     x: &Tensor,
     name: &str,
-    f32fn: fn(f32) -> f32,
-    f64fn: fn(f64) -> f64,
+    f32fn: impl Fn(f32) -> f32,
+    f64fn: impl Fn(f64) -> f64,
 ) -> Result<Tensor, Fail> {
     let data = match x.dtype() {
         ElemType::Num(Dtype::F64) => Data::F64(x.values_f64().iter().map(|v| f64fn(*v)).collect()),
