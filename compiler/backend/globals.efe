@@ -68,6 +68,17 @@ pub fn places(module: m.Module) -> str {
     if out == "" { "" } else { "\n.bss\n.p2align 3\n" + out }
 }
 
+/// Where the globals that hold a text stand.
+pub fn texts(module: m.Module) -> list[str] {
+    let mut out: list[str] = [];
+    for g in module.globals {
+        if module.types[g.ty.n] == m.Type.Str {
+            out = push(out, names.global(g.name));
+        }
+    }
+    out
+}
+
 /// How many words a global takes: none for a `()`, and a code and a payload for a number without a type.
 fn words(module: m.Module, g: m.Global) -> i64 {
     if g.ty.n == m.UNIT { 0 } else if number.elem(module, g.ty) == m.Elem.WeakInt { 2 } else { 1 }

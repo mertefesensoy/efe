@@ -1,7 +1,8 @@
 // For the tests: compiles any number of programs with one runtime.
 //
 // The arguments are the runtime's IR and `raw.s`, and then for each program the path of its
-// entry file, its IR, the least frames of some functions as in `f:4096 main:64`, the number
+// entry file, its IR, the least frames of some functions as in `f:4096 main:64` (and `#counts:1`
+// for the other encoding of counts), the number
 // of its source files, and the label and the text of each. The result is an error, or the
 // most bytes of stack that the program can need and then its text. After it comes a line
 // `--`. As in the driver, the program's IR is read first. The two are called `main.ir` and
@@ -23,7 +24,8 @@ fn main(args: list[str]) {
             files = push(files, data.File(label: args[k], path: data.path(args[i], args[k]), text: args[k + 1]));
             k = k + 2;
         }
-        let options = program.Options(frames: frames(args[i + 2]));
+        let frames = frames(args[i + 2]);
+        let options = program.Options(frames: frames, other_counts: has(frames, "#counts"));
         match read.module("main.ir", args[i + 1], names.Role.Program, args[i]) {
             Result.Ok(v: app) => {
                 match runtime {

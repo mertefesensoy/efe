@@ -87,3 +87,13 @@ body one after the other.
 - `the_compiler_s_own_functions` does the first part with the whole compiler.
 - `the_steps_of_each_rule` has the steps of one small function for each rule, in `holds.txt`.
 - `a_variable_that_is_read_before_it_is_set` changes an IR by hand, and the backend refuses it.
+
+**Results of step 2** (commit 2cac4bb):
+
+- All tests pass on both systems ([run 53179929048](https://github.com/mertefesensoy/efe/actions/runs/53179929048)): 1,561 on
+  Linux, and 77 and 76 on Windows.
+- Each of 29 planted faults in `hold.efe`, `operands.efe` and `body.efe` makes a test of `backend_text_holds` fail
+  ([run 53179168652](https://github.com/mertefesensoy/efe/actions/runs/53179168652)). Among them are the left side of an
+  `and_then` that is dropped before the region, before the result has its home, not at all past the region or through it, and
+  twice through it. Two of the 29 show only in one place: a binding that nothing reads, only in the compiler's own functions,
+  and a loop that holds a range in the frame, only in `holds.txt`.
