@@ -200,6 +200,8 @@ enum Fault {
     OpenRange,
     FirstNumber(Ty),
     LastNumber(Ty),
+    /// The same with a start that has a sign and an end that has none. The backend has other code for it.
+    LastOfTwo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +303,7 @@ fn faults() -> Vec<Fault> {
         Fault::Edge(U64),
         Fault::Marked,
         Fault::OpenRange,
+        Fault::LastOfTwo,
     ]);
     out.extend(UNTYPED.map(|(text, start)| Fault::Untyped(text, start)));
     out
@@ -1419,15 +1422,22 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                     part: String::new(),
                 }
             }
-            Fault::FirstNumber(of) | Fault::LastNumber(of) => {
+            Fault::FirstNumber(_) | Fault::LastNumber(_) | Fault::LastOfTwo => {
                 let first = matches!(fault, Fault::FirstNumber(_));
+                let (low, of) = match fault {
+                    Fault::FirstNumber(of) | Fault::LastNumber(of) => (of, of),
+                    _ => (I64, U64),
+                };
                 let (zero, suffix, name) = (self.zero(of), of.suffix(), self.name("r"));
+                let begin = (self.zero(low), low.suffix());
                 // 2^63 is the first number that an `i64` doesn't hold.
                 let edge = (1_i128 << 63) + i128::from(self.dice.below(5));
                 let start = if first { edge } else { (1 << 63) - 1 };
                 Planted {
                     before: Some(format!(
-                        "let {name} = {start}{suffix} + {zero}..{}{suffix} + {zero};",
+                        "let {name} = {start}{} + {}..{}{suffix} + {zero};",
+                        begin.1,
+                        begin.0,
                         edge + 2
                     )),
                     what: What::Loop(name),
