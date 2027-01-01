@@ -1,0 +1,33 @@
+// Each way in which a float is printed, meets an `f32`, or becomes a whole number.
+
+fn yes(n: i64) -> bool { n > 0 }
+
+let A = if yes(1) { 1.5 } else { 2.0 };
+let P: f32 = 0.1;
+let Q: f64 = 1e300;
+
+fn constants() { print(0.5, -2.5_f32, 1e16_f64); }
+fn parameters(a: f32, b: f64) { print(a, b); }
+fn labels(a: f32, b: f64) { print("both", a: a, b: b, n: 3); }
+fn globals() { print(A, P, Q); }
+fn computed(a: f32, b: f64) { print(a + P, b * 2.0, if a > 1.0 { a } else { P }, A * 2.0); }
+fn same(a: f32) -> f32 { a }
+fn meets() {
+    let b = A / 3.0;
+    print(same(A), same(b), same(f32(b)), b);
+}
+fn narrow(a: f32, b: f64) { print(i4(a), i8(a), i16(a), i32(b), u8(b), u16(b), u32(b)); }
+fn wide(a: f32, b: f64) { print(i64(a), i64(b), u64(a), u64(b)); }
+fn untyped() { print(i32(A), u8(2.5)); }
+
+fn main() {
+    constants();
+    parameters(0.1, 0.1);
+    labels(1.0, -0.0);
+    globals();
+    computed(1.5, 1e-7);
+    meets();
+    narrow(-7.5, 200.9);
+    wide(3e9, 9007199254740993.0);
+    untyped();
+}
