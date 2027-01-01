@@ -83,18 +83,34 @@ aren't all ones. The smallest size that rounds to an infinity is the middle betw
 ## 6. Verification
 
 **The normal run** of the branch, with the runtime of lane B's first milestone: [53139646433](https://github.com/mertefesensoy/efe/actions/runs/53139646433). Linux: 1535 tests passed and 8 are
-left out. Windows: 62 and 62 passed. The tests of this step compare each native program with `efe run`, byte for byte, and all but two of them also with what Rust computes:
+left out. Windows: 62 and 62 passed. After it, one special case was taken out (the last planted fault below), and the same run passes with that.
+The tests of this step compare each native program with `efe run`, byte for byte. Those of the first three points also compare it with what Rust computes:
 
 - **Printing:** every power of 2 of both types with the numbers beside it and the other sign; each power of ten from 1e-8 to 1e20, and 16 hard numbers, each with four neighbours in both types,
   and without a type; 80,000 random floats.
 - **Whole numbers:** both types into all nine whole types, at each limit, half a step and one step beside it, and at the next floats. Everything that fits is in one program. Of the errors,
   each kind has a few, each in a run of its own, with its text. 2^63 and 2^64 and the floats after them are all in.
 - **Floats without a type** where they meet an `f32`: 17 numbers in five places each, with both sides of the middle that rounds to an infinity.
+- **Random programs:** 6 of step 4's, with each result printed as a float. Only `efe run` says what they print.
 - **Every error** is compared with its place and the quoted line, since stderr has to be the same.
+- **A constant that no `f32` holds** is the one thing without a second opinion: `efe run` never gets such a program, so the test has the text of the error.
 
-**By hand, on a branch that isn't merged:** OPEN
+**By hand, on a branch that isn't merged,** in [53140684707](https://github.com/mertefesensoy/efe/actions/runs/53140684707): 1,000,000 random floats, 200 random programs, and all 2,601 errors of
+floats as whole numbers beside the 2,619 numbers that fit. No difference.
 
-**Planted faults:** OPEN
+**20 planted faults,** one at a time, in [53140687890](https://github.com/mertefesensoy/efe/actions/runs/53140687890). Each was tried against the tests of this step and those of step 4. 19 were noticed:
+
+| Where | Faults |
+|---|---|
+| Printing | The code of a whole number for a float without a type; `rt.print.f64` for an `f32`; code and payload swapped |
+| `to_whole` | An `f32` not widened; -2^63 refused; no check for `i64`; no second check for `u64`; its top bit left out; another number than 2^63 taken off; the wrong type in the error |
+| `adapted` | None in `global.get`; the check also in `f32(…)`; an infinity refused; the sign not left out; another number in the error; `f64` in the error; every constant taken as one that fits |
+| Refusals | `adapt` of a float to any type; `convert` to a number without a type |
+
+The golden notices most of them by itself, since it has the text. Of the 16 that change what a program does, 15 were also noticed by a native program. For the other, every constant taken as one that fits, the
+native test wasn't among those that were run; a test of the text noticed it.
+
+**The one that nothing noticed** was a case of its own for a constant in `f32(…)`. Without it, the program makes the same infinity while it runs. So the case changed no result, and it is gone.
 
 To run it: `cargo test --release -p efe_cli --test backend_run_floats --test backend_text_floats -- --include-ignored`, on Windows for the first.
 `EFE_SEEDS=100..125` before it prints 1,000,000 other floats in `prints_random_floats`.
