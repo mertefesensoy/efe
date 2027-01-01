@@ -506,11 +506,14 @@ fn map_float(
     Ok(t)
 }
 
+/// Inlined, as `tanh32` in it is: see `efe_check::math`.
+#[inline(always)]
 fn gelu32(x: f32) -> f32 {
     let c = (2.0 / std::f32::consts::PI).sqrt();
     0.5 * x * (1.0 + math::tanh32(c * (x + 0.044_715 * x * x * x)))
 }
 
+#[inline(always)]
 fn gelu64(x: f64) -> f64 {
     let c = (2.0 / std::f64::consts::PI).sqrt();
     0.5 * x * (1.0 + math::tanh64(c * (x + 0.044_715 * x * x * x)))

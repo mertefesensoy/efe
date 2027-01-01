@@ -16,6 +16,9 @@
 //!   for a power. An exact power is exact.
 //! - A narrow type computes in `f32`, and the caller rounds the result once more.
 //! - A NaN is always the same one: `0x7FC00000`, or `0x7FF8000000000000`.
+//! - The functions that training calls most are always inlined. As a call, `exp32` took 30 ns on
+//!   x86-64, and inlined 6 to 10: a conversion from `f32` writes only half of its register, so each
+//!   call waited for the one before.
 
 #[rustfmt::skip] // Four numbers on a line, as in the Efe file.
 mod tables;
@@ -113,7 +116,7 @@ pub const fn two(n: i32) -> f64 {
 
 /// e to the power `x`, the nearest `f32`: `exp32` of `exp.efe`.
 #[must_use]
-#[inline]
+#[inline(always)]
 pub fn exp32(x: f32) -> f32 {
     let above = mask(x >= -104.0);
     let below = mask(x <= 89.0);
@@ -142,7 +145,7 @@ fn exp_tail(r: f64) -> f64 {
 
 /// e to the power `x`, less than 0.55 ulp from the exact value: `exp64` of `exp64.efe`.
 #[must_use]
-#[inline]
+#[inline(always)]
 pub fn exp64(x: f64) -> f64 {
     let above = mask(x >= -746.0);
     let below = mask(x <= 710.0);
@@ -432,7 +435,7 @@ fn power_and_rest(d: f64) -> (f64, f64) {
 
 /// The hyperbolic tangent of `x`, the nearest `f32`: `tanh32` of `tanh.efe`.
 #[must_use]
-#[inline]
+#[inline(always)]
 pub fn tanh32(x: f32) -> f32 {
     let b = x.to_bits();
     let size = f64::from(f32::from_bits(b & !SIGN32));
@@ -459,7 +462,7 @@ pub fn tanh32(x: f32) -> f32 {
 /// The hyperbolic tangent of `x`, less than 0.65 ulp from the exact value: `tanh64` of
 /// `tanh64.efe`.
 #[must_use]
-#[inline]
+#[inline(always)]
 pub fn tanh64(x: f64) -> f64 {
     let b = x.to_bits();
     let size = b & !SIGN64;
