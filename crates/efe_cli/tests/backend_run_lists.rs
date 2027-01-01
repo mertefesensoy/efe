@@ -181,13 +181,22 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
     for r in 0..all {
         let level = r / each;
         let inside = deep - level;
-        let ty = format!(
-            "{}{}{}",
-            "list[".repeat(inside + 1),
-            item.name(),
-            "]".repeat(inside + 1)
-        );
-        writeln!(efe, "    let mut r{r}: {ty} = [];").unwrap();
+        // Nobody can write the type of a list of `()`, so that one comes out of a generic function.
+        let start = if item.name() == "()" {
+            format!(
+                " = {}nothing(){}",
+                "empty(".repeat(inside + 1),
+                ")".repeat(inside + 1)
+            )
+        } else {
+            format!(
+                ": {}{}{} = []",
+                "list[".repeat(inside + 1),
+                item.name(),
+                "]".repeat(inside + 1)
+            )
+        };
+        writeln!(efe, "    let mut r{r}{start};").unwrap();
         script += &if inside == 0 {
             item.empty(r, random)
         } else {
@@ -201,7 +210,7 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
         let other = level * each + random.below(each);
         let n = lens[r];
         let code = [6, 10, 7, 17][random.below(4)];
-        let mut any = |random: &mut Random| {
+        let any = |random: &mut Random| {
             if level == deep {
                 return item.any(random);
             }
@@ -305,7 +314,7 @@ fn random_lists() {
     }
     for (n, part) in cases.chunks(24).enumerate() {
         let mut native = String::from("fn main() {\n");
-        let mut efe = String::from("fn nothing() { }\n");
+        let mut efe = String::from("fn nothing() { }\nfn empty[type T](x: T) -> list[T] { [] }\n");
         for (k, (script, body)) in part.iter().enumerate() {
             writeln!(native, "    print({});", literal(script)).unwrap();
             writeln!(efe, "fn case{k}() {{\n{body}    print(\"\");\n}}").unwrap();
@@ -412,15 +421,14 @@ fn errors_of_lists() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn full_blocks() {
-    let out = scripts("full_blocks", &["b7 q", "b4 q", "b9 q", "b10 q", "b17 q"]);
-    let mut lines = out.lines();
-    for step in [1, 2, 4, 8, 16] {
-        let neighbours: u64 = lines.next().expect("a line").parse().expect("a number");
+    // Each in a program of its own, because a block that is used again may stand anywhere.
+    for (step, tag) in [(1, 7), (2, 4), (4, 9), (8, 10), (16, 17)] {
+        let out = scripts(&format!("full_blocks{step}"), &[&format!("b{tag} q")]);
+        let (neighbours, rest) = out.split_once('\n').expect("a line");
+        let neighbours: u64 = neighbours.parse().expect("a number");
         println!("items of {step} bytes: {neighbours} of 74 sizes had a neighbour right behind");
-        assert!(neighbours < 100_000, "{out}");
-        assert!(neighbours >= 20, "{out}");
-        assert_eq!(lines.next(), Some("0"), "{out}");
-        assert_eq!(lines.next(), Some(""), "{out}");
+        assert!((70..=74).contains(&neighbours), "{out}");
+        assert_eq!(rest, "0\n\n", "{out}");
     }
 }
 
