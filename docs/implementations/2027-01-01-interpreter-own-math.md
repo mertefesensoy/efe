@@ -37,12 +37,12 @@ depend on the system: `4117.0_f32 ** 2.0` was 16949690 on Windows and 16949688 o
 | `crates/efe_interp/tests/own_math.rs` | New: the tests of section 6. |
 | `crates/efe_cli/tests/docs.rs` | Compares the output of the pages' programs exactly. It allowed 1e-4 of a number before. |
 | `crates/efe_interp/tests/ops.rs`, `text.rs`, `crates/efe_cli/tests/text.rs`, `training.rs` | Comments no longer say that systems differ. |
-| `docs/examples.md`, `docs/guide/README.md` | One loss, and every system prints the same. |
+| `docs/examples.md`, `docs/guide/README.md` | One loss, and what the last digits are in 0.1.0 and since then. |
 
 ## 3. Implementation Approach
 
 **One port, used everywhere.** `efe_check::math` has twelve public functions, `exp32` to `pow64`, each named as in its Efe file,
-and `two(n)`, which is 2^n. They take a number and give one, have no state, and never panic. Each does the operations of its Efe
+and `two(n)`, which is 2^n. They take a number and give one, have no state, and stop for no argument. Each does the operations of its Efe
 file in the same order, with the same grouping. Rust never joins two of them into a fused multiply-add by itself, so each rounds
 alone, as in Efe.
 
@@ -81,3 +81,101 @@ compared is the hash of the 4,096 hashes.
   could pass a comparison, above all on Linux. The search finds it by its name.
 - **The steps of `softmax` and the others are written again in Efe in the test,** from section 10 of `backend.md`. So
   the test also checks that section, which the native backend will follow.
+
+## 6. Verification
+
+```sh
+cargo test -p efe_check --lib math
+cargo test -p efe_interp --test own_math
+cargo test --release -p efe_interp --test own_math -- --include-ignored
+```
+
+The last one goes through all 2^32 arguments and takes about two and a half minutes.
+
+| Test | What it compares |
+|---|---|
+| `the_tables_are_those_of_the_efe_files` | Every name and number of `tables.rs` with `tables.efe` |
+| `the_functions_give_the_bits_of_the_efe_files` | The built-ins and `**` with the Efe files: every pattern of the four narrow types, every pair of the two 8-bit types, random and special arguments and all pairs of those |
+| `the_scalar_form_gives_the_same_bits` | The same with the files as they are, one number at a time |
+| `what_is_built_on_the_functions_gives_the_bits_of_its_steps` | `sigmoid`, `gelu`, `softmax`, `cross_entropy` and nine slopes, in `f32` and `f64`, with their steps written in Efe |
+| `random_draws_give_the_bits_of_their_steps` | `normal` and `sample` with their steps, from the same random numbers |
+| `numbers_without_a_type_compute_in_f64`, `a_constant_power_has_the_bits_of_the_run` | Floats without a type, and the checker's constants |
+| `remainders_and_rounding_are_exact` | `%`, `round`, `floor`, `ceil` with `runtime/floats.efe` |
+| `every_system_prints_the_same` | One hash over 100,000 and more printed letters |
+| `nothing_calls_the_platforms_math_library` | The sources: no such call outside unit tests |
+| `every_f32_gives_the_bits_of_the_efe_files` | All 2^32 arguments of the five functions |
+
+**All 2^32 arguments** gave the five hashes of the Efe functions on Windows and Linux (x86-64) and on macOS (ARM):
+`exp` `9f1d7f9e61f46e98`, `log` `15fde52c22e3918c`, `tanh` `18b6301b44a843f2`, `sin` `dd3f6e2118c9dc7d`, `cos` `bed9d62cf33045e5`.
+
+### Printed numbers that change
+
+Base `6001f51` and the new version ran side by side on Windows, Linux and macOS: the 48 complete programs of the README, the guide, the reference
+and the other pages, every `.efe` file of the repository with a `main` with two seeds, and the two training examples with made-up data. **The new version's output is the same on
+all three systems,** compared by one SHA-256 of everything. Against the old version only `learn.efe` changes:
+
+| Where | Old | New, everywhere | Correct steps | No rounding |
+|---|---|---|---|---|
+| `examples/learn.efe`, 7th loss | 0.020648453, macOS 0.020648455 | 0.020648453 | 0.020648453 | 0.02064849134 |
+| 15th loss | 7.3267915e-6, Linux 7.326792e-6 | 7.3267915e-6 | 7.3267915e-6 | 7.327189786e-6 |
+| 16th loss | 2.7830931e-6, macOS 2.783093e-6 | 2.783093e-6 | 2.783093e-6 | 2.783557369e-6 |
+| `4117.0_f32 ** 2.0`, in `backend.md` and `compiler.md` | 16949688.0, Windows 16949690.0 | 16949688.0 | 16949688.0 | 16949689 |
+
+- **Correct steps** is the program written again in Python, without the interpreter: each operation rounded as the types say, and
+  each logarithm, sine and cosine is the nearest `f64`, which `runtime/math/reference/exact.py` proves with whole numbers. All 16
+  losses and the four learned numbers are those of the new version.
+- **No rounding** is the same training with fractions, from the same 256 random numbers. It shows how much of a loss is rounding: these
+  two are a difference close to zero, so they have about four correct digits in any version.
+- 4117² is 16949689, halfway between two `f32`s. The even one is 16949688, so that is the right result.
+
+`docs/examples.md` shows the new 16th loss. **No expected number in a test changed, no golden of trees, types or IR, and no tolerance got
+wider.** The test of the pages has none any more.
+
+**Not checked: the results with real data** in `reference.md` and `training.md`, which are 94.95% for MNIST, and 1.9564474, 2.104634 and a written passage for Tiny
+Shakespeare. They come from the old functions. The data is only on a laptop, and `efe.sh` refused each run there for want of memory.
+
+### Time
+
+Both versions on one GitHub runner, in turns, with made-up data of the same size as the real one. The middle of 7 runs of MNIST and 5 of the transformer with `QUICK`:
+
+| Program | System | Before | After | |
+|---|---|---:|---:|---:|
+| `mnist_mlp.efe` | Linux | 8.32 s | 8.51 s | +2% |
+| | Windows | 12.91 s | 13.60 s | +5% |
+| `tiny_transformer.efe`, 300 steps | Linux | 33.95 s | 37.51 s | +10% |
+| | Windows | 48.59 s | 51.52 s | +6% |
+
+**On another Linux runner the transformer took 41.84 s before and 48.17 s after, which is +15%,** and MNIST 9.96 s and 10.01 s. On Windows the runs of
+one version differ by up to 6%.
+
+- **Single functions are two to five times slower than the platform's.** 20 million numbers on Linux took, before and after: `exp` 0.08 s and 0.29 s, `tanh` 0.09 s and
+  0.44 s, `sin` 0.20 s and 0.77 s, `log` 0.17 s and 0.44 s, `**` 0.34 s and 0.88 s, all in `f32`.
+- **Four functions are always inlined:** `exp32`, `exp64`, `tanh32` and `tanh64`. That made `exp` and `tanh` of a whole tensor about twice as fast. **It hardly helped
+  the transformer:** in one run with both, 46.93 s without `#[inline]` and 46.70 s with it.
+- **Why a call is slow:** in the machine code the first conversion from `f32` keeps half of an old register, so each call waits for the one before. This is read from the
+  code, and not measured by itself.
+- **Not all of it is explained.** On tensors of the transformer's shapes, `gelu`, `cross_entropy`, `softmax` and their slopes account for about 3 of the 6 seconds on the
+  slower runner. Scores that the mask sets to -1e9 aren't the rest: `softmax` of those took 0.20 s in both versions.
+
+**In a debug build** `own_math` takes 16 to 19 seconds, so CI can run it there.
+### Planted faults
+
+40 faults, one at a time, on Linux and on Windows, at 771b1a7. 33 of them put one call back to the platform's library, one for each place.
+
+- **All were noticed.** On each system the comparisons of results see 35, and the search of the sources sees the other five.
+- **Only the search sees,** on both systems: `exp` in `cross_entropy` in both types, its `log` in `f64`, and `exp` in `sample`; on Linux also `tanh` in the `gelu` of `f32`, and on
+  Windows the `log` of `cross_entropy` in `f32`. There the platform gives the same bits, or the result is rounded to `f32` or to an index, which hides the last bit.
+- **The faults found one in the test:** with Windows line ends the search also read the unit tests. It is corrected.
+
+### What nobody has checked
+
+- `f64` and `**` with all arguments. No run can go through 2^64 of them.
+- The five functions for all 2^32 arguments in a debug build. Rust 1.85 only ran `cargo check`, over the whole workspace, without errors.
+- Training in full length, or on macOS, for its time.
+- Real training data, as said above.
+
+## 7. Related Docs
+
+- [Math functions for the runtime, in Efe](2026-12-24-runtime-math.md)
+- [Compiler and runtime plan](../self-hosting/compiler.md), row 16
+- [The backend](../self-hosting/backend.md), section 10
