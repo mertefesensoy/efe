@@ -1,0 +1,81 @@
+// For the tests: the steps that the backend chooses for the counts (`hold.efe`). Each argument is
+// the IR of a program, and after the steps of each comes a line `--`.
+//
+// A function starts with a line `fn`, and a line says nothing but what it lists. A root is `v` with the number
+// of a value, the parameters first, or `s` with that of a variable. An op and a region are named by the byte
+// where the line of the op starts.
+//
+//     fn <byte> v0                     dropped on the way into the function
+//     op <byte> mcb- | v1 | v2 | s0    how it gets its operands: move, copy, borrow or no count. Then what it
+//                                      drops before the first pass, after it, and on the way out of a loop or
+//                                      past the region
+//     in <byte> <k> v3                 dropped on the way into region <k> of that op
+
+import backend.hold;
+import ir.module as m;
+import ir.parse;
+
+fn main(args: list[str]) {
+    for text in args {
+        let module = parse.parse(text).module;
+        for g in module.globals {
+            steps(module, g.at, g.body, 0);
+        }
+        for f in module.funcs {
+            steps(module, f.at, f.body, len(f.params));
+        }
+        print("--");
+    }
+}
+
+fn steps(module: m.Module, at: i64, b: m.Body, params: i64) {
+    let p = hold.plan(module, b, params);
+    print(f"fn {at}" + roots(b, p.enter[0]));
+    if p.unset >= 0 {
+        print(f"unset {p.unset}");
+    }
+    for i in 0..len(b.ops) {
+        let o = b.ops[i];
+        let mut ways = "";
+        let mut plain = true;
+        for w in p.ways[i] {
+            ways = ways + match w { hold.Way.Move => "m", hold.Way.Copy => "c", hold.Way.Borrow => "b", hold.Way.Plain => "-" };
+            plain = plain && w == hold.Way.Plain;
+        }
+        if !plain || len(p.before[i]) + len(p.after[i]) + len(p.leave[i]) > 0 {
+            print(f"op {o.at} {ways} |" + roots(b, p.before[i]) + " |" + roots(b, p.after[i]) + " |" + roots(b, p.leave[i]));
+        }
+        let inside = regions(o.kind);
+        for k in 0..len(inside) {
+            if len(p.enter[inside[k].n]) > 0 {
+                print(f"in {o.at} {k}" + roots(b, p.enter[inside[k].n]));
+            }
+        }
+    }
+}
+
+fn roots(b: m.Body, list: list[i64]) -> str {
+    let mut out = "";
+    for r in list {
+        out = out + if r < len(b.values) { f" v{r}" } else { f" s{r - len(b.values)}" };
+    }
+    out
+}
+
+fn regions(k: m.Kind) -> list[m.RegionId] {
+    match k {
+        m.Kind.If(then, other, ..) => [then, other],
+        m.Kind.Match(arms, ..) => {
+            let mut out: list[m.RegionId] = [];
+            for a in arms {
+                out = push(out, a.body);
+            }
+            out
+        }
+        m.Kind.For(body, ..) => [body],
+        m.Kind.While(cond, body) => [cond, body],
+        m.Kind.AndThen(right, ..) => [right],
+        m.Kind.OrElse(right, ..) => [right],
+        _ => [],
+    }
+}
