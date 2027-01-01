@@ -51,3 +51,25 @@ jobs:
             git checkout -q -- compiler runtime
             cat search.log
           done
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+      - run: cargo clippy --locked -p efe_cli --test backend_text_random --test backend_text -- -D warnings || true
+      - id: build
+        run: cargo test --release --locked -p efe_cli --test backend_text_random --test backend_text --no-run
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo test --release --locked -p efe_cli --test backend_text_random --no-fail-fast
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo test --release --locked -p efe_cli --test backend_text random -- --nocapture
+      - name: Many seeds end as they have to
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          EFE_SEEDS: 100..300
+        run: cargo test --release --locked -p efe_cli --test backend_text_random --no-fail-fast wide_programs_end

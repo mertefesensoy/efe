@@ -8,6 +8,7 @@
 //! that ends with `{` to one that starts with `}`. Inside of a line it puts a part of an expression
 //! in place of the whole.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -34,9 +35,9 @@ impl Files {
 /// Of a few programs the number of one that still shows the fault, if there is one.
 pub type Shows<'a> = &'a dyn Fn(&[Program]) -> Option<usize>;
 
-/// How much text is asked about at once, and the most programs. The backend needs seconds for one that is
-/// still large.
-const TEXT: usize = 40_000;
+/// How much IR is asked about at once, and the most programs. A question costs the backend about 3 seconds,
+/// and one more for each 80,000 bytes of IR. So a few small programs cost little more than one.
+const TEXT: usize = 150_000;
 const FEW: usize = 8;
 
 /// The functions of `part.efe` that keep the bits of a NaN out of a program. They stay whole, or the
@@ -46,19 +47,21 @@ const WHOLE: [&str; 4] = ["fn bits32(", "fn bits64(", "fn within32(", "fn within
 /// The smallest program it finds in this time, if the given one shows the fault.
 pub fn shrink(main: &str, part: &str, time: Duration, shows: Shows) -> Option<Program> {
     let start = Instant::now();
-    // A fault can need the line break inside of an expression, so the program as it is comes second.
-    let begin = [true, false].into_iter().find_map(|join| {
-        let files = Files([main, part].map(|text| tidy(text, join)));
+    // A fault can need the line break inside of an expression, or what another case leaves behind, so the
+    // program as it is comes last.
+    let whole = [true, false].map(|join| Files([main, part].map(|text| tidy(text, join))));
+    let begin = [one_case(&whole[0]), whole[0].clone(), whole[1].clone()];
+    let (files, best) = begin.into_iter().find_map(|files| {
         let best = checked(&files)?;
         shows(std::slice::from_ref(&best))?;
         Some((files, best))
-    });
-    let (files, best) = begin?;
+    })?;
     let mut work = Work {
         shows,
         end: start + time,
         files,
         best,
+        asked: HashSet::new(),
     };
     loop {
         let before = work.files.clone();
@@ -75,6 +78,27 @@ pub fn shrink(main: &str, part: &str, time: Duration, shows: Shows) -> Option<Pr
             return Some(work.best);
         }
     }
+}
+
+/// Without the other cases in `main`, and what only they use. Each is an `if` on the number that `which`
+/// gives, and there are about 60. Taking them away in steps would need most of the time.
+fn one_case(files: &Files) -> Files {
+    let number = files.0[0]
+        .iter()
+        .find_map(|l| l.strip_prefix("fn which() -> i64 { "));
+    let Some(number) = number.map(word) else {
+        return files.clone();
+    };
+    let (ours, mut out) = (format!("if c == {number}_i64 {{"), files.clone());
+    for unit in (0..files.0[0].len()).rev() {
+        let line = files.0[0][unit].trim_start();
+        if line.starts_with("if c == ") && line != ours {
+            if let Some(unit) = self::unit(&files.0[0], unit) {
+                out.0[0].drain(unit);
+            }
+        }
+    }
+    unused(out)
 }
 
 /// The lines without comments, blanks at the end, and empty ones. With `join` a statement that goes on
@@ -180,6 +204,8 @@ struct Work<'a> {
     end: Instant,
     files: Files,
     best: Program,
+    /// The IR of every program that didn't show the fault. Two ways often lead to the same one.
+    asked: HashSet<String>,
 }
 
 impl Work<'_> {
@@ -195,9 +221,8 @@ impl Work<'_> {
             let last = next.is_none();
             if let Some((n, files)) = next {
                 if files != self.files {
-                    if let Some(program) = checked(&files) {
-                        few.push((n, files, program));
-                    }
+                    let program = checked(&files).filter(|p| !self.asked.contains(&p.ir));
+                    few.extend(program.map(|p| (n, files, p)));
                 }
             }
             if self.late() {
@@ -211,7 +236,7 @@ impl Work<'_> {
                     (self.files, self.best) = (files, program);
                     return Some(n);
                 }
-                few.clear();
+                self.asked.extend(few.drain(..).map(|f| f.2.ir));
             }
             if last {
                 return None;
@@ -565,6 +590,12 @@ pub fn check_lines() {
     let text = "let a = b /\n        c; // why\n\nd;\n";
     assert_eq!(tidy(text, true), ["let a = b / c;", "d;"]);
     assert_eq!(tidy(text, false), ["let a = b /", "        c;", "d;"]);
+    let main = "fn which() -> i64 { 1 }\nfn a() { }\nfn b() { }\nfn main() {\nlet c = which();\n\
+                if c == 0_i64 {\na();\n}\nif c == 1_i64 {\nb();\n}\nif c == 10_i64 {\na();\n}\n}";
+    let one = one_case(&Files([tidy(main, true), Vec::new()])).0[0].join(" ");
+    let want =
+        "fn which() -> i64 { 1 } fn b() { } fn main() { let c = which(); if c == 1_i64 { b(); } }";
+    assert_eq!(one, want);
     let lines = ["if a {", "b;", "} else {", "c;", "}", "d;"].map(str::to_owned);
     assert_eq!(top(&lines), [0..5, 5..6]);
     let left: Vec<String> = kept(&lines[..5]).iter().map(|l| l.join(" ")).collect();
