@@ -51,10 +51,15 @@ let FLOATS = ["f32", "f64"];
 pub let PROGRAM_TYPES = joined([FIRST_TYPES, NARROW, FLOATS]);
 
 /// **Each group of ops has a list of its own below,** and a new group adds one line here.
-pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, ADAPT_OPS, each(UNTYPED_OPS, [UNTYPED]), ALL_FLOAT_OPS]);
+pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, ADAPT_OPS, each(UNTYPED_OPS, [UNTYPED]), ALL_FLOAT_OPS, TEXT_OPS]);
 
-/// `match`, and loops over a range.
+/// `match`, and loops over a range. **`and_then` and `or_else` aren't here:** the checker makes them only where a side is
+/// `unknown`. The steps for their left side (`hold.efe`) have been checked, but never run. So whoever adds them has to run
+/// them with real counts, on the way through the region and on the way past it.
 let FLOW_OPS = ["match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"];
+
+/// Texts. An `index` gives a byte, or a text for a range.
+let TEXT_OPS = each(["add", "len", "index", "eq", "ne", "lt", "gt", "le", "ge", "match"], ["str"]);
 
 /// Whole numbers of every width.
 let WHOLE_OPS = joined([

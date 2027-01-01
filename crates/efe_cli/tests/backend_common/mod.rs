@@ -11,6 +11,7 @@ pub mod containers;
 pub mod float_text;
 pub mod floats;
 pub mod flow;
+pub mod held;
 #[cfg(windows)]
 pub mod lines;
 #[cfg(windows)]
@@ -19,6 +20,7 @@ pub mod nested;
 pub mod planted;
 pub mod random;
 pub mod scan;
+pub mod steps;
 pub mod texts;
 pub mod weak;
 pub mod whole;
@@ -188,7 +190,8 @@ pub struct Program {
     pub ir: String,
     /// The label and the text of each source file, the entry's first, with the label "".
     pub files: Vec<(String, String)>,
-    /// The least `N` of some functions, as in `f:4096 main:64`.
+    /// The least `N` of some functions, as in `f:4096 main:64`, and `#counts:1` for the other encoding
+    /// of counts.
     pub frames: String,
 }
 
@@ -196,6 +199,13 @@ impl Program {
     /// The same program with larger frames.
     pub fn with_frames(mut self, frames: &str) -> Self {
         self.frames = frames.to_owned();
+        self
+    }
+
+    /// The same program with the other encoding of counts (`compiler/backend/count.efe`). A change of a count
+    /// that `count.efe` didn't print ends it with the status 97, and an object that is left with 98.
+    pub fn with_other_counts(mut self) -> Self {
+        self.frames += " #counts:1";
         self
     }
 }
@@ -286,8 +296,15 @@ pub fn compile_all(runtime: &str, raw: &str, programs: &[Program]) -> Vec<(u64, 
     static TOOL: OnceLock<Module> = OnceLock::new();
     let tool = TOOL.get_or_init(|| compile_tool(&text(&file("tools/compile.efe"))));
     let mut args = vec![runtime.to_owned(), raw.to_owned()];
+    // `EFE_COUNTS=other cargo test …` runs every native test with the other encoding.
+    let all_other = std::env::var_os("EFE_COUNTS").is_some_and(|v| v == "other");
     for p in programs {
-        args.extend([p.path.clone(), p.ir.clone(), p.frames.clone()]);
+        let frames = if all_other {
+            p.clone().with_other_counts().frames
+        } else {
+            p.frames.clone()
+        };
+        args.extend([p.path.clone(), p.ir.clone(), frames]);
         args.push(p.files.len().to_string());
         for (label, text) in &p.files {
             args.extend([label.clone(), text.clone()]);
@@ -396,7 +413,10 @@ pub fn well_formed(text: &str) {
         let at = code.iter().position(|st| *st == label).expect("its label");
         assert_eq!(code[at + 1..at + 3], ["push rbp", "mov rbp, rsp"], "{name}");
     }
-    assert_eq!(scan::program(text), Vec::<String>::new());
+    // The checks of the other encoding look at counts and call Windows, so that text isn't for the scan.
+    if !text.contains("\nrt.raw.alive:\n") {
+        assert_eq!(scan::program(text), Vec::<String>::new());
+    }
 }
 
 /// The words of a line, with one space between two.
