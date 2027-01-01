@@ -11,6 +11,8 @@ What changed in each version of Efe. The text of a version is also the text of i
   same error as under `efe run` if that happens.
 - `efe build` also covers `f32`, `f64` and decimal numbers without a type: arithmetic, comparisons, `abs`, `sqrt`, `round`,
   `floor`, `ceil`, `to_bits`, `from_bits`, conversions to and from whole numbers and between the two types, and `print`.
+- `exp`, `log`, `sin`, `cos`, `tanh` and `**` on floats are Efe's own functions now, so every system prints the same digits. A program
+  that uses them a lot takes a little longer: 6 to 15% for the small transformer, measured on Linux and Windows.
 - `efe build` says what isn't covered yet about decimal numbers if that is why it refuses a program, as for `1.5 ** 2.0`.
 - From this version on, each file of a release comes with a proof of the workflow, commit and tag that made it.
   [How to check it](https://github.com/mertefesensoy/efe/blob/main/docs/security/check-a-download.md).

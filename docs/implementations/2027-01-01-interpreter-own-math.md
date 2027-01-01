@@ -37,6 +37,8 @@ depend on the system: `4117.0_f32 ** 2.0` was 16949690 on Windows and 16949688 o
 | `crates/efe_interp/tests/own_math.rs` | New: the tests of section 6. |
 | `crates/efe_cli/tests/docs.rs` | Compares the output of the pages' programs exactly. It allowed 1e-4 of a number before. |
 | `crates/efe_interp/tests/ops.rs`, `text.rs`, `crates/efe_cli/tests/text.rs`, `training.rs` | Comments no longer say that systems differ. |
+| `.github/workflows/ci.yml` | All 2^32 arguments on Linux, in the release tests. |
+| `docs/reference.md`, `docs/self-hosting/`, `release/start/linux.txt`, `CHANGELOG.md`, `memory/MEMORY.md` | They no longer say that the last digits depend on the system. |
 | `docs/examples.md`, `docs/guide/README.md` | One loss, and what the last digits are in 0.1.0 and since then. |
 
 ## 3. Implementation Approach
@@ -128,6 +130,9 @@ all three systems,** compared by one SHA-256 of everything. Against the old vers
   two are a difference close to zero, so they have about four correct digits in any version.
 - 4117² is 16949689, halfway between two `f32`s. The even one is 16949688, so that is the right result.
 
+A NaN from these functions now always has the same bits. Before, its sign could be set, which only `to_bits` shows: for `x = -1.0_f32`, `to_bits(log(x))` was
+`0xFFC00000` on Linux and Windows, and is `0x7FC00000`.
+
 `docs/examples.md` shows the new 16th loss. **No expected number in a test changed, no golden of trees, types or IR, and no tolerance got
 wider.** The test of the pages has none any more.
 
@@ -157,7 +162,7 @@ one version differ by up to 6%.
 - **Not all of it is explained.** On tensors of the transformer's shapes, `gelu`, `cross_entropy`, `softmax` and their slopes account for about 3 of the 6 seconds on the
   slower runner. Scores that the mask sets to -1e9 aren't the rest: `softmax` of those took 0.20 s in both versions.
 
-**In a debug build** `own_math` takes 16 to 19 seconds, so CI can run it there.
+**In a debug build** `own_math` takes 16 to 25 seconds, so CI can run it there.
 
 ### Planted faults
 
@@ -174,6 +179,12 @@ one version differ by up to 6%.
 - The five functions for all 2^32 arguments in a debug build. Rust 1.85 only ran `cargo check`, over the whole workspace, without errors.
 - Training in full length, or on macOS, for its time.
 - Real training data, as said above.
+
+**An independent check** by an agent that wrote none of it, on Linux, Windows and macOS: 1,033,457 results against exact values from Python's whole numbers, none wrong. The worst
+errors were 0.5064 ulp for `exp` in `f64`, 0.5366 for `tanh` and 0.5166 for `**`. 966 programs with infinities, NaNs and wrong arguments had the same status and message before
+and after. On Linux and Windows the finished program takes none of these functions from the system any more, and on macOS neither. Of 15 planted faults, 8 were noticed.
+Tests for 5 more came with the check: `powers_at_the_ends_give_the_bits_of_the_efe_files`, `a_constant_beside_the_overflow_midpoint_is_judged_by_its_value`, and a wider search for platform calls.
+Two stay unnoticed: a narrow `softmax` whose sum is an `f64`, which changed 1 of 3,200 results, and the slope of `0 ** 0` to its exponent, a line that this work didn't change.
 
 ## 7. Related Docs
 
