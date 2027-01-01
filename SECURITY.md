@@ -1,6 +1,7 @@
 # Security
 
-Efe is a preview. Only the newest version gets fixes, and until the first release that is the `main` branch.
+Efe is a preview. Only the [newest release](https://github.com/mertefesensoy/efe/releases/latest) gets security fixes, and a fix comes as a
+new release. There is no promise on how long that takes.
 
 ## Report a vulnerability
 
