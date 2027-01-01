@@ -87,6 +87,12 @@ OPEN: numbers of the runs.
 To run it: `cargo test --release -p efe_cli --test backend_run_floats --test backend_text_floats -- --include-ignored`, on Windows for the first.
 `EFE_SEEDS=100..125` before it prints 1,000,000 other floats in `prints_random_floats`.
 
+**One failure on the way was the test's own.** `refuses_floats_as_another_type` first had a line that gave an `adapt` the type `i32` in the IR text, where the result goes to a parameter of
+the type `f32`. The IR reader refused that, with "the argument for `a` of `@f` doesn't fit its type" (`compiler/ir/check.efe`), before the backend saw it. So that text was never a valid
+program, and the backend made nothing wrong. `refuses_conversions_that_no_program_has` has the same refusal in a program where only a `print` reads the result, which takes every type.
+
+OPEN: the two programs.
+
 ## 7. What is left
 
 - `**` on floats, the math functions and the four narrow types stay refused, each with its place. They belong to increment 8.
