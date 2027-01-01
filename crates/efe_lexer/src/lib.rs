@@ -91,6 +91,16 @@ pub fn lex(src: &str) -> LexOutput<'_> {
     lexer::Lexer::new(src).run()
 }
 
+/// Lexes a part of a file that isn't its start, such as the expression in a hole
+/// of an `f"…"` string.
+///
+/// Like [`lex`], but a byte order mark at offset 0 is an error, as it is anywhere
+/// else in a file. Offsets, lines and columns count from the start of `text`.
+#[must_use]
+pub fn lex_part(text: &str) -> LexOutput<'_> {
+    lexer::Lexer::part(text).run()
+}
+
 /// Lexes `src`, returning the tokens only if there were no errors.
 ///
 /// A thin wrapper over [`lex`]: `Ok` holds exactly what `lex` returns as `tokens`

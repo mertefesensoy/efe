@@ -50,14 +50,19 @@ impl<'a> Lexer<'a> {
     /// Creates a lexer at the start of `src`. A UTF-8 byte order mark at offset 0
     /// is skipped without taking a column, so the first real char is at 1:1.
     pub(crate) fn new(src: &'a str) -> Self {
-        let pos = if src.starts_with('\u{FEFF}') {
-            '\u{FEFF}'.len_utf8()
-        } else {
-            0
-        };
+        let mut lexer = Self::part(src);
+        if src.starts_with('\u{FEFF}') {
+            lexer.pos = '\u{FEFF}'.len_utf8();
+        }
+        lexer
+    }
+
+    /// Creates a lexer for a part of a file, such as a hole of an `f"…"`. A byte
+    /// order mark at its offset 0 isn't at the start of the file, so it is an error.
+    pub(crate) fn part(src: &'a str) -> Self {
         Self {
             src,
-            pos,
+            pos: 0,
             line: 1,
             col: 1,
             newline_pending: false,
@@ -527,7 +532,7 @@ impl<'a> Lexer<'a> {
             self.error(LexErrorKind::EmptyInterpolation, open);
             return false;
         }
-        let inner = crate::lex(text);
+        let inner = crate::lex_part(text);
         // Only a comment, as in `{// x}`: there is no token but the end.
         if inner.errors.is_empty() && inner.tokens.len() <= 1 {
             self.error(LexErrorKind::EmptyInterpolation, open);

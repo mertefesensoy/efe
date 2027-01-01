@@ -1,0 +1,11 @@
+// What happens when nobody holds an object any more. `raw.drop` calls `object`, and nobody else does.
+//
+// So far every object is a text, which holds no others.
+
+import memory;
+import raw;
+
+/// Gives back the block of a text: its header has 32 bytes, and +24 says how many follow.
+pub fn object(p: u64) {
+    memory.release(p, 32 + raw.load64(p + 24));
+}
