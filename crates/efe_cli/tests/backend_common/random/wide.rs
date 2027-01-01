@@ -853,8 +853,9 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
         }
     }
 
-    /// A local constant without a type, from 1 to 3 in size, or small floats. Gives its name.
-    fn local_untyped(&mut self, of: Ty, indent: usize) -> String {
+    /// A local constant without a type, from 1 to 3 in size, or a small float, that the type `to` can
+    /// take. Gives its name.
+    fn local_untyped(&mut self, of: Ty, to: Ty, indent: usize) -> String {
         let text = if of == Real {
             let (a, b) = (self.of_part("Q1"), self.of_part("Q2"));
             self.dice
@@ -868,21 +869,26 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                 .to_owned()
         } else {
             let [one, two, three] = ["ONE", "TWO", "THREE"].map(|n| self.of_part(n));
-            self.dice
-                .pick(&[
-                    "3",
-                    &format!("{two} - {one}"),
-                    &format!("{one} + {two}"),
-                    &format!("{one} * 3"),
-                    &format!("{three} % {two}"),
-                    &format!("{one} << {one}"),
-                    &format!("{three} & 2"),
-                    &format!("{two} | {one}"),
-                    &format!("{three} ^ {one}"),
-                    &format!("{one} ** {three}"),
-                    &format!("-(0 - {two})"),
-                ])
-                .to_owned()
+            let mut all = vec![
+                "3".to_owned(),
+                format!("{two} - {one}"),
+                format!("{one} + {two}"),
+                format!("{one} * 3"),
+                format!("{three} % {two}"),
+                format!("{one} ** {three}"),
+                format!("-(0 - {two})"),
+            ];
+            // What a bit operation has made can't become a float.
+            if !to.is_float() {
+                all.extend([
+                    format!("{one} << {one}"),
+                    format!("{three} & 2"),
+                    format!("{two} | {one}"),
+                    format!("{three} ^ {one}"),
+                ]);
+            }
+            let n = self.dice.below(all.len() as u64) as usize;
+            all.swap_remove(n)
         };
         let name = self.name("w");
         self.line(indent, &format!("let {name} = {text};"));
@@ -891,7 +897,7 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
 
     /// A local constant without a type meets the type `to`.
     fn adapt(&mut self, to: Ty, from: Ty, indent: usize) {
-        let w = self.local_untyped(from, indent);
+        let w = self.local_untyped(from, to, indent);
         let text = match to {
             Real => {
                 let (f, q) = (self.dice.pick(&MATHS[1..]), self.of_part("Q2"));
@@ -1200,9 +1206,10 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                     .collect();
                 let of = self.one(&all);
                 let (a, by) = (self.value(ty, 1).inner(), self.tiny(of));
+                let most = format!("{}{} + {}", width - 1, of.suffix(), self.zero(of));
                 Planted::value(
                     ty,
-                    format!("{a} {op} ({}{} + {by})", width - 1, of.suffix()),
+                    format!("{a} {op} ({most} + {by})"),
                     "shift count ",
                     format!(" is out of range for `{}`, which has {width} ", ty.name()),
                 )
