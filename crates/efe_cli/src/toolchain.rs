@@ -79,6 +79,7 @@ const RUNTIME: Files = files![
     "raw.efe",
     "report.efe",
     "runtime.efe",
+    "shortest.efe",
     "start.efe",
     "wide.efe",
 ];

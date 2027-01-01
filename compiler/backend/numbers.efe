@@ -38,7 +38,11 @@ pub fn converted(s0: state.State, b: m.Body, o: m.Op, a: m.ValueId) -> state.Sta
     let from = number.elem(s.module, b.values[a.n]);
     if from == m.Elem.WeakFloat && to == m.Elem.F32 {
         match s.values[a.n] {
-            state.Where.Number(digits) => { return state.stands(s, o, state.Where.Number(digits: floats.as_f32(digits))); }
+            state.Where.Number(digits) => {
+                if floats.fits_f32(digits) {
+                    return state.stands(s, o, state.Where.Number(digits: floats.as_f32(digits)));
+                }
+            }
             _ => {}
         }
     }
@@ -60,7 +64,20 @@ pub fn converted(s0: state.State, b: m.Body, o: m.Op, a: m.ValueId) -> state.Sta
         return typed(s, o, facts.op_name(o.kind) != "convert");
     }
     s.code = s.code + state.load("rax", s.values[a.n]);
+    if facts.op_name(o.kind) != "convert" {
+        return met(s, o, from);
+    }
     state.computed(s, o, conversion.convert(from, to, s.out.label), a, a)
+}
+
+/// The value in `rax`, of the type `from`, becomes the result of `o`, a `global.get` or an `adapt`. Only a float
+/// without a type changes here, where it meets an `f32`. A whole number without a type is for `typed`.
+pub fn met(s: state.State, o: m.Op, from: m.Elem) -> state.State {
+    if from != m.Elem.WeakFloat || number.elem(s.module, o.ty) != m.Elem.F32 {
+        return state.store(s, o);
+    }
+    let nothing = m.ValueId(n: 0);
+    state.computed(s, o, floats.adapted(s.out.label), nothing, nothing)
 }
 
 /// The number without a type in `rax`, with its code in `rdx`, becomes the result of `o`, which may have a type.

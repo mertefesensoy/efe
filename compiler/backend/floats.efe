@@ -54,10 +54,10 @@ pub fn as_f32(digits: str) -> str {
     f"{bits}"
 }
 
-/// Whether the constant `digits` of the IR, one without a type, can become an `f32`: one beyond the largest
-/// would be an infinity. The checker refuses that, but somebody may write such an IR.
+/// Whether the constant with these bits, one without a type, is a finite `f32`. Any other one is converted while
+/// the program runs: `f32(…)` gives an infinity for one that is too large, and without it that is an error.
 pub fn fits_f32(digits: str) -> bool {
-    let x = f32(parse_f64(digits));
+    let x = f32(f64_from_bits(parse_u64(digits)));
     x - x == 0.0
 }
 
@@ -125,6 +125,48 @@ pub fn convert(from: m.Elem, to: m.Elem) -> number.Code {
         return number.plain("");
     }
     number.plain(in_xmm(0, "ax", from) + (if width(to) == 32 { "  cvtsd2ss xmm0, xmm0\n" } else { "  cvtss2sd xmm0, xmm0\n" }) + back(to))
+}
+
+/// The float in `rax`, of the type `from`, as a whole number of the type `to`, without what stands behind the
+/// point. The report gets the bits of the float as an `f64`, which has every `f32`.
+///
+/// For a NaN, and for a number that no `i64` holds, `cvttsd2si` gives -2^63.
+pub fn to_whole(from: m.Elem, to: m.Elem, first: i64) -> number.Code {
+    if !is_float(from) || number.width(to) == 0 {
+        return number.NONE;
+    }
+    let fail = f".L{first}";
+    let whole = convert(from, m.Elem.F64).text + "  mov rdx, rax\n" + in_xmm(0, "ax", m.Elem.F64) + "  cvttsd2si rax, xmm0\n";
+    let check = match to {
+        // -2^63 is right for one float only, which has the bits 14114281232179134464.
+        m.Elem.I64 => number.moved("rcx", "9223372036854775808") + f"  cmp rax, rcx\n  jne .L{first + 1}\n"
+            + number.moved("rcx", "14114281232179134464") + f"  cmp rdx, rcx\n  jne {fail}\n.L{first + 1}:\n",
+        // From 2^63 on, the number less 2^63 is converted, and that is exact. Any other one that gets there is
+        // below 0 or a NaN, and then the second result has the top bit too.
+        m.Elem.U64 => f"  test rax, rax\n  js .L{first + 1}\n  jmp .L{first + 2}\n.L{first + 1}:\n"
+            + number.moved("rcx", "4890909195324358656") + "  movq xmm1, rcx\n  subsd xmm0, xmm1\n  cvttsd2si rax, xmm0\n"
+            + f"  test rax, rax\n  js {fail}\n" + number.moved("rcx", "9223372036854775808") + f"  xor rax, rcx\n.L{first + 2}:\n",
+        // No narrower type has -2^63.
+        _ => number.fits(to, fail),
+    };
+    number.Code(
+        missing: false,
+        text: whole + check,
+        fails: [number.Fail(report: "rt.fail.convert_float", args: [number.Arg.Second, number.Arg.Code(n: number.code_of(to))])],
+        labels: match to { m.Elem.I64 => 1, m.Elem.U64 => 2, _ => 0 },
+    )
+}
+
+/// The float without a type in `rax` as an `f32`, where it meets one. **One that is finite, and would become an
+/// infinity, is an error.** With `f32(…)` around it there is none (`convert`).
+pub fn adapted(first: i64) -> number.Code {
+    let text = "  mov rdx, rax\n" + convert(m.Elem.WeakFloat, m.Elem.F32).text
+        // An infinity has only ones in its exponent, and nothing but zeros behind it.
+        + f"  mov rcx, rax\n  and rcx, 2147483647\n  cmp rcx, 2139095040\n  jne .L{first + 1}\n"
+        // Was it one before? It can't have been a NaN, which stays one.
+        + f"  mov rcx, rdx\n  shr rcx, 52\n  and rcx, 2047\n  cmp rcx, 2047\n  jne .L{first}\n.L{first + 1}:\n";
+    let fail = number.Fail(report: "rt.fail.adapt_float", args: [number.Arg.Second, number.Arg.Code(n: number.code_of(m.Elem.F32))]);
+    number.Code(missing: false, text: text, fails: [fail], labels: 1)
 }
 
 /// The whole number in `rax`, of the type `from`, or a `bool`, as the float `to`. **It is rounded once.**

@@ -17,16 +17,16 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the rest of the native backend, in waves (decision 373). Wave 1 is being worked on: step 5 of increment 2, the
-text of floats (row 13), then step 6, random programs (row 14); row 16, the interpreter's switch to the math functions; the
+**Next action:** the rest of the native backend, in waves (decision 373). Wave 1 is being worked on: step 6 of
+increment 2, random programs (row 14); row 16, the interpreter's switch to the math functions; the
 assembler's last forms; the runtime for increment 3; the memory rules checked again; and release trust, item 7 of the roadmap.
 Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of its order in
 `docs/self-hosting/compiler.md` is the website, for which the owner brings the design. A problem that makes a downloaded
 file fail, print something wrong or endanger a user is still fixed. The next release follows `release/README.md`.
-**The independent toolchain:** rows 1 to 12 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
+**The independent toolchain:** rows 1 to 13 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
 executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's other
-instructions with AVX2 and F16C, steps 1 to 4 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
-a type; `f32` and `f64`), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
+instructions with AVX2 and F16C, steps 1 to 5 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
+a type; `f32` and `f64`; their text), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 9 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each wave is one draft PR into `main` (decision 373). The next free decision
 number is 381. 344 to 346 are reserved for the toolchain's next PRs.
 
@@ -2604,11 +2604,11 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 368. **The hint "this number has no type yet" of `efe build` goes, unless step 4 needs it,** the owner, 2026-12-29, after merging
      step 3 (#74). It does: step 4 still refuses an untyped `1.5` that becomes an `f32` while the program runs, and there a type
      helps. So it stays until step 5, and step 4 has to teach it floats. The message for `let F = 1.5;` says that decimal numbers aren't
-     covered. Record: `2026-12-29-decimal-numbers-message.md`.
+     covered. Record: `2026-12-29-decimal-numbers-message.md`. **With step 5 it is gone** (2027-01-01).
 369. **Step 4 of the backend's increment 2 may start,** the owner, 2026-12-29, after merging #75: `f32` and `f64` (row 12). The
      rest of 362 still holds. Steps 5 and 6 and row 16 wait for the owner.
 370. **A plain constant without a type becomes an `f32` while compiling,** the owner, 2026-12-29: it is rounded to `f64` first and then to
-     `f32`, as `efe run` does, and its digits are never parsed as an `f32`. Step 5 brings what step 4 still refuses: a computed value, and a
+     `f32`, as `efe run` does, and its digits are never parsed as an `f32`. Step 5 brought what step 4 still refused: a computed value, and a
      constant outside functions.
 371. **The hint for an untyped float that step 4 refuses says `f32(F)`,** the owner, 2026-12-29. A type at the declaration can change
      results, and fails where `F` is also an `f64`. The code that looked for a whole type goes, with its tests.

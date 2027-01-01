@@ -1,6 +1,7 @@
 // The code of `print`, for each type that it takes.
 
 import backend.data as data;
+import backend.floats;
 import backend.number;
 import backend.state;
 import ir.module as m;
@@ -22,6 +23,9 @@ pub fn printed(s: state.State, module: m.Module, b: m.Body, v: m.ValueId) -> sta
             if e == m.Elem.WeakInt {
                 return weak_printed(s, s.values[v.n]);
             }
+            if floats.is_float(e) {
+                return float_printed(s, e, s.values[v.n]);
+            }
             let of = if e == m.Elem.Bool { "rt.print.boolean" } else if number.is_signed(e) { "rt.print.int" } else { "rt.print.uint" };
             state.call(s, of, [v])
         }
@@ -42,7 +46,25 @@ fn bound_printed(s: state.State, module: m.Module, b: m.Body, v: Option[m.ValueI
     }
 }
 
-/// Prints a number without a type, which stands at `w`.
+/// Prints a float of the type `e`, which stands at `w`. The runtime gets its bits. One without a type is a
+/// single word here, so its code is written down.
+fn float_printed(s0: state.State, e: m.Elem, w: state.Where) -> state.State {
+    let mut s = s0;
+    let of = match e {
+        m.Elem.F32 => "rt.print.f32",
+        m.Elem.F64 => "rt.print.f64",
+        _ => "rt.print.weak",
+    };
+    let words = if e == m.Elem.WeakFloat { [state.Where.Number(digits: f"{number.code_of(e)}"), w] } else { [w] };
+    for k in 0..len(words) {
+        s.code = s.code + state.pass(k, words[k]);
+    }
+    s = state.calling(s, of, len(words));
+    s.code = s.code + f"  call {of}\n";
+    s
+}
+
+/// Prints a whole number without a type, which stands at `w`.
 fn weak_printed(s0: state.State, w: state.Where) -> state.State {
     let mut s = s0;
     let at = state.side(w);

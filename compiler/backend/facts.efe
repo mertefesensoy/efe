@@ -2,7 +2,6 @@
 // (`backend.md`, section 3).
 
 import backend.covered;
-import backend.floats;
 import backend.globals;
 import backend.names;
 import ir.module as m;
@@ -159,7 +158,6 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 }
             }
             let ranges = in_the_frame(f.body);
-            let small = constants(f.body);
             for op in f.body.ops {
                 let name = op_name(op.kind);
                 let on = works_on(op, f.body);
@@ -194,10 +192,8 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{variable}`"));
                 }
                 let source = source_type(op, f.body, module, types);
-                if len(out) == before && source != "" && !becomes(source, types[op.ty.n], is_from(op, small)) {
-                    // Without a type, a float that becomes an `f32` while the program runs may be an error that
-                    // shows it. So may a float that becomes a whole number. The checker makes no other such
-                    // line, but somebody may write it.
+                if len(out) == before && source != "" && !becomes(source, types[op.ty.n]) {
+                    // The checker makes no such line, but somebody may write it.
                     out = push(out, cannot(f.label, op.loc, f"`{name}` of `{source}` as `{types[op.ty.n]}`"));
                 }
                 if len(out) == before && computes_one(op) && !is_alike(types[on[0].n], types[op.ty.n]) {
@@ -218,9 +214,9 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
 }
 
 /// Whether an op may make a `to` of a `from`. A number without a type may become any that is covered, but a
-/// float only a float, and an `f32` only if it is a constant that has one (`small`).
-fn becomes(from: str, to: str, small: bool) -> bool {
-    from == to || from == covered.UNTYPED || from == covered.UNTYPED_FLOAT && (to == "f64" || to == "f32" && small)
+/// float only a float.
+fn becomes(from: str, to: str) -> bool {
+    from == to || from == covered.UNTYPED || from == covered.UNTYPED_FLOAT && (to == "f64" || to == "f32")
 }
 
 /// Whether the result of an op may have the type `to` if its operand has the type `from`. Whole numbers with a
@@ -233,51 +229,16 @@ fn is_whole(t: str) -> bool {
     t != covered.UNTYPED && t != covered.UNTYPED_FLOAT && t != "f32" && t != "f64"
 }
 
-/// For each value of `b`, whether it is a constant that an `f32` can hold.
-fn constants(b: m.Body) -> list[bool] {
-    let mut out: list[bool] = [];
-    for t in b.values {
-        out = push(out, false);
-    }
-    for op in b.ops {
-        match op.kind {
-            m.Kind.Const(value) => {
-                let fits = match value {
-                    m.Const.Float(digits) => floats.fits_f32(digits),
-                    m.Const.Int(digits) => floats.fits_f32(digits),
-                    _ => false,
-                };
-                match op.result {
-                    Option.Some(v) => { out[v.n] = fits; }
-                    Option.None => {}
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// Whether `op` is an `adapt` of one of `values`.
-fn is_from(op: m.Op, values: list[bool]) -> bool {
-    match op.kind {
-        m.Kind.Adapt(a) => values[a.n],
-        _ => false,
-    }
-}
-
 /// The type that a value has before `op` gives it another one, or "". Only a number without a type may get one
-/// from `global.get` or `adapt`, and no op takes the type of a number away. A `convert` between two other types
-/// is covered by the lists, but for a float that becomes a whole number.
+/// from `global.get` or `adapt`, and no op takes the type of a number away. A `convert` to a type is covered by the
+/// lists.
 fn source_type(op: m.Op, b: m.Body, module: m.Module, types: list[str]) -> str {
     match op.kind {
         m.Kind.GlobalGet(global) => types[module.globals[global.n].ty.n],
         m.Kind.Adapt(a) => types[b.values[a.n].n],
         m.Kind.Convert(a) => {
-            let from = types[b.values[a.n].n];
             let to = types[op.ty.n];
-            let float = from == "f32" || from == "f64" || from == covered.UNTYPED_FLOAT;
-            if to == covered.UNTYPED || to == covered.UNTYPED_FLOAT || float && is_whole(to) && to != "bool" { from } else { "" }
+            if to == covered.UNTYPED || to == covered.UNTYPED_FLOAT { types[b.values[a.n].n] } else { "" }
         }
         _ => "",
     }

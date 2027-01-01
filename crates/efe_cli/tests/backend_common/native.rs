@@ -9,7 +9,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::{Program, assemble, compile, random, well_formed};
+use super::whole::{self, Stop};
+use super::{Program, assemble, compile, modules, random, well_formed};
 
 /// An empty folder for one test.
 pub fn folder(test: &str) -> PathBuf {
@@ -304,4 +305,73 @@ impl<'a> Cases<'a> {
         );
         native
     }
+}
+
+// ----- The cases of a module -----
+
+/// Runs the cases of `whole.rs`: everything that fits, and then each error in a run of its own,
+/// a few of each kind or all of them. Rust and the interpreter both say what has to come.
+pub fn whole_cases(test: &str, parts: &[whole::Cases], every: bool) {
+    // The last digit of a case says which module has it.
+    let mut main = String::new();
+    for (k, part) in parts.iter().enumerate() {
+        let name = part.name;
+        main += &format!("    if n == 0 || n % 10 == {k} {{ {name}.run(n / 10); }}\n");
+        main.insert_str(0, &format!("import {name};\n"));
+    }
+    let main = main.replacen("    if", "fn main() {\n    let n = which();\n    if", 1) + "}\n";
+    let others: Vec<(&str, &str)> = parts.iter().map(|p| (p.name, &*p.source)).collect();
+    // The modules that a case doesn't call are empty for the interpreter: it reads and checks the
+    // program anew for each case, and a report says nothing of them.
+    let source = |which: &str| {
+        let mut others = others.clone();
+        if which != WHICH {
+            let digit = which.find(" }").expect("the end of `which`") - 1;
+            let module: usize = which[digit..=digit].parse().expect("a digit");
+            for (_, text) in others.iter_mut().enumerate().filter(|o| o.0 != module) {
+                text.1 = "pub fn run(n: i64) { }\n";
+            }
+        }
+        modules("main.efe", &format!("{main}{which}\n"), &others)
+    };
+    let cases = Cases::new(test, &source);
+    let all = cases.agree(0);
+    assert_eq!(all.status.code(), Some(0));
+    let all = String::from_utf8(all.stdout).expect("UTF-8");
+    let want: String = parts.iter().map(|p| &*p.fits).collect();
+    for (n, (got, want)) in all.lines().zip(want.lines()).enumerate() {
+        assert_eq!(got, want, "line {} of {test}", n + 1);
+    }
+    assert_eq!(all, want);
+
+    let mut stops = Vec::new();
+    for (k, part) in parts.iter().enumerate() {
+        let some: Vec<&Stop> = if every {
+            part.stops.iter().collect()
+        } else {
+            part.few()
+        };
+        println!(
+            "{}: {} lines, {} errors",
+            part.name,
+            part.fits.lines().count(),
+            some.len()
+        );
+        stops.extend(some.into_iter().map(|s| (s.case * 10 + k, s)));
+    }
+    let cases = &cases;
+    std::thread::scope(|scope| {
+        for part in stops.chunks(stops.len().div_ceil(6).max(1)) {
+            scope.spawn(move || {
+                for (case, stop) in part {
+                    let got = cases.agree(*case);
+                    let (why, hint) = stop.why.split_once('|').expect("a line");
+                    let got = String::from_utf8(got.stderr).expect("UTF-8");
+                    let help = got.lines().find_map(|l| l.trim().strip_prefix("= help: "));
+                    assert_eq!(got.lines().next(), Some(&*format!("runtime error: {why}")));
+                    assert_eq!(help.unwrap_or(""), hint, "{why}");
+                }
+            });
+        }
+    });
 }
