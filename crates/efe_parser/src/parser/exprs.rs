@@ -519,6 +519,7 @@ impl<'a> Parser<'a, '_> {
             self.src
                 .get(span.range())
                 .filter(|t| !t.is_empty() && t.len() <= 40 && !t.contains(['\n', '\r']))
+                .map(efe_lexer::one_line)
         };
         match (text(a), text(b), text(c)) {
             (Some(a), Some(b), Some(c)) => format!(
@@ -1426,10 +1427,10 @@ impl<'a> Parser<'a, '_> {
         let from = start.unwrap_or(tok.span.start);
         self.skip_to(|_, t| t.kind == TokenKind::Comma);
         let text = self.src.get(from..self.prev_end()).unwrap_or("").trim();
-        let text = if text.is_empty() || text.contains('\n') || text.len() > 60 {
-            "…"
+        let text = if text.is_empty() || text.contains(['\n', '\r']) || text.len() > 60 {
+            Cow::Borrowed("…")
         } else {
-            text
+            efe_lexer::one_line(text)
         };
         let (expected, what) = if tok.kind == TokenKind::Return {
             ("an expression", "`return`")

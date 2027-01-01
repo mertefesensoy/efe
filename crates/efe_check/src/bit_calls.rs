@@ -181,7 +181,8 @@ impl<'a> Checker<'a, '_> {
                 }
             }
         };
-        let texts = Sides::elementwise(self.text(positional[0].1), self.text(positional[1].1));
+        let (left, right) = (self.text(positional[0].1), self.text(positional[1].1));
+        let texts = Sides::elementwise(&left, &right);
         match self.broadcast(name, &a.shape, &b.shape, span, Some(texts)) {
             Some(shape) => Ty::tensor(dtype, shape),
             None => Ty::Error,

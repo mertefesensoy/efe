@@ -66,12 +66,12 @@ tool or a library that the build uses.
 | Deep nesting gives an error and doesn't use up the stack: 256 levels, and 1,024 for an expression | Tests `stack.rs`, `limits.rs` |
 | Random and damaged text gives errors, and no panic and no endless loop | Tests `fuzz.rs` of four crates, with fixed inputs. They aren't guided by what an input reaches |
 | Text from a program can't become an instruction. The texts that it prints reach the assembler in plain ASCII between quotes, with every other byte, `"` and `\` as a number. Names reach it with only letters, digits, `_`, `.` and `$` | Read: `ascii` in `compiler/backend/data.efe`, `spelled` in `names.efe` |
+| **An error shows control characters, and the invisible ones that turn the direction of writing round, in a visible form,** such as `\u{1b}` and `\u{202e}`. So a line of the source, a name or the name of a file can't hide or fake what stands on the screen. `efe`, `efe run` and a native program have the same rule. What a program prints itself goes out as it is, and so does the text of an `Err` that `main` returns | Tests `hidden.rs`, `backend_run_hidden.rs`, and those in `visible.rs` and `render.rs` of the lexer |
 
 | Doesn't protect | |
 |---|---|
 | **Nothing limits time and memory.** A small file can keep `efe check`, `efe build` or `efe run` busy for very long, or take all memory. One `grad` has a limit of 2 GiB for its tape, and nothing else has one | Read. No worst case was looked for |
-| An error shows the line of the source as it is. A comment or a text in it can hold control characters, and then the terminal gets them: they can change colours, or hide and fake what stands on the screen. The name of a file gets there the same way. With a file that you don't trust, send the errors to a file first | Read: `render.rs` of the lexer. Run on Linux: an ESC in a line and in the name of a file reaches the terminal |
-| **Invisible characters in a comment or a text pass without a word.** Some turn the direction of writing round (U+202E) or take no space (U+200B), so a line can look different from what it does. In names and between words they are errors | Run on Linux: both in a comment, and U+202E in a text |
+| **Invisible characters in a comment or a text pass without a word.** Some turn the direction of writing round (U+202E) or take no space (U+200B), so a line can look different from what it does. Only an error shows the first kind. In names and between words they are errors | Run on Linux: both in a comment, and U+202E in a text |
 | A panic ends the command with a message from Rust. That is a fault to report, but no danger to other memory | |
 
 ### A hostile IR file
@@ -110,14 +110,16 @@ tool or a library that the build uses.
 | An import names only letters, digits, `_` and dots, so it can't say `..` or an absolute path. It starts at the folder of the first file | Read `modules.rs` |
 | `efe` reads no settings from the folder, and runs nothing that lies there | Read |
 | A file is written beside its destination under a new name and then renamed, so an interrupted write leaves the old file. A file with that name is never opened | Read `file_io.rs`. Test `file_io.rs`, `failed_replacement_cleans_up_and_keeps_the_destination` |
-| `efe build` never writes over a source file of the program | Test `build.rs`, `a_file_that_must_stay_is_never_written` |
+| `efe build` and `efe ir` don't write over a source file of the program, also under another spelling of its path or through a link. One exception on macOS stands below | Tests `build.rs`, `a_file_that_must_stay_is_never_written`, `strangers_folder.rs` and `strangers_paths.rs` |
+| An import is only read if the system says that it is an ordinary file, after following links, and only up to 64 MiB. On Linux and macOS, a pipe and a device such as `/dev/zero` are errors, and a larger file is one everywhere. So none of these makes `efe check` wait for ever, and it reads no more than that of one import. In memory an import can take many times its size, and there is no limit for all imports together | Tests `strangers_folder.rs` and `strangers_paths.rs`. Only read: on Windows, the system gives no such answer for `NUL`, and then the file isn't opened. The same should hold for `CON`. Not tried with Efe: other special files of Windows |
 
 | Doesn't protect | |
 |---|---|
 | **An import follows a link.** If `part.efe` in the folder is a link to a file somewhere else, that file is read, and an error shows a line of it. That matters where others see the errors, as in the public log of a test run | Run on Linux |
-| **An import can wait or read without an end.** If it is a pipe, `efe check` waits for ever. If it leads to `/dev/zero`, it reads until the memory is full | Run on Linux |
-| **`efe build app.efe` replaces an `app.exe`** in the current folder without asking. With `--keep` the same happens to an `app.ir` and an `app.s` | Run on Linux |
-| **`efe ir own.efe -o own.efe` overwrites the source** with its IR. Only `efe build` refuses that | Run on Linux |
+| **The file that the command names may be anything.** If it is a pipe in a stranger's folder, `efe check` waits until somebody writes to it. If it leads to `/dev/zero`, it reads until the memory is full. So `efe run /dev/stdin` works | Read. That a pipe works is the test `strangers_folder.rs`, `the_first_file_may_be_a_pipe` |
+| **A file that the system calls ordinary can still make an import wait,** if reading it waits. Linux has some under `/proc` and `/sys`, such as `/proc/kmsg`, mostly for the administrator only. A folder on a network that doesn't answer does the same | Read |
+| **On macOS, `efe ir /dev/stdin -o app.efe < app.efe` overwrites the source** with its IR. Efe only sees the name `/dev/stdin` there, and not which file it is. On Linux it refuses. `efe build` has the same gap | `efe ir` was run on macOS and Linux. `efe build` was only read |
+| **`efe build app.efe` replaces an `app.exe`** in the current folder without asking. With `--keep` the same happens to an `app.ir` and an `app.s`, and `efe ir -o` replaces any file that isn't a source of the program | Run on Linux |
 | Windows looks for a program in the current folder first in some shells. So starting `efe` by its name inside a stranger's folder may start the stranger's `efe.exe`. Efe can't prevent that | Not tried |
 
 ## 3. The `.exe` files that Efe makes

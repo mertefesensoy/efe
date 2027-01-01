@@ -1834,6 +1834,12 @@ because no report can start or pass there without a newer store.
 | `files.0`, 8 bytes each | The address of the path, as below, or of `std/prelude.efe` |
 | `text.0` | The source lines, one after another |
 
+**The report shows hidden characters in a visible form.** `text.0` and the paths have the source as it is. `report.efe` decodes
+them, and prints control characters and those that change the direction of text as `\u{1b}`. A tab in a source line stays. It can't
+be done in the tables: the padding and the carets need the width of each character, and a source may really have the letters
+`\u{1b}`. The rule is that of `crates/efe_lexer/src/visible.rs`, and `backend_run_hidden.rs` compares the two. Nothing there reads
+past the text, also if its last letter is cut.
+
 **Paths are those that the seed shows on Windows,** byte for byte. The entry file is shown as the
 user typed it. A module is shown as the entry's folder, then the parts of its name, with `\` before
 each (run, 15 spellings):

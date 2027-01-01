@@ -31,6 +31,10 @@
 //! the `-->` line, as rustc prints them. Each file then gets one summary line:
 //! `path: ok`, or `path: N errors`.
 //!
+//! Whatever comes from outside, such as a path or an argument, goes through
+//! [`visible`] on its way to stderr, so a terminal gets no control character
+//! from it. A path is changed only there: the real one opens the file.
+//!
 //! # Exit status
 //!
 //! - 0 if every file is clean;
@@ -64,6 +68,8 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+
+use efe_lexer::visible;
 
 mod modules;
 mod native;
@@ -125,7 +131,10 @@ fn main() -> ExitCode {
         Some("--help" | "-h" | "help") => write_stdout(USAGE),
         Some("--version" | "-V") => write_stdout(&format!("efe {}\n", env!("CARGO_PKG_VERSION"))),
         _ => {
-            eprintln!("error: unknown command `{}`", command.to_string_lossy());
+            eprintln!(
+                "error: unknown command `{}`",
+                visible(&command.to_string_lossy())
+            );
             eprint!("{USAGE}");
             ExitCode::from(2)
         }
@@ -137,7 +146,7 @@ fn check_files(files: &[OsString]) -> ExitCode {
     let mut status = 0u8;
     for file in files {
         let path = Path::new(file);
-        let shown = path.display().to_string();
+        let shown = shown(path);
         let text = match read_source(path) {
             Ok(text) => text,
             Err(message) => {
@@ -203,10 +212,11 @@ fn ir_args(args: impl Iterator<Item = OsString>) -> Result<(OsString, Option<OsS
 /// Checks one file and prints its IR on stdout, or with `-o` writes exactly
 /// its bytes to `out` (decisions 234 and 237): the canonical text an IR
 /// reader accepts, whatever the shell would do to stdout. Diagnostics go to
-/// stderr as for `efe check`, and a failed check writes nothing.
+/// stderr as for `efe check`, and a failed check writes nothing. A source file of
+/// the program is never written over.
 fn ir_file(file: &OsString, out: Option<&std::ffi::OsStr>) -> ExitCode {
     let path = Path::new(file);
-    let shown = path.display().to_string();
+    let shown = shown(path);
     let text = match read_source(path) {
         Ok(text) => text,
         Err(message) => {
@@ -216,15 +226,22 @@ fn ir_file(file: &OsString, out: Option<&std::ffi::OsStr>) -> ExitCode {
     };
     let result = on_big_stack(CHECK_STACK, || ir_source(path, &shown, &text));
     match result {
-        Ok(Ok(ir)) => match out {
+        Ok(Ok((ir, sources))) => match out.map(Path::new) {
             None => write_stdout(&ir),
-            Some(out) => match efe_interp::write_file(Path::new(out), ir.as_bytes()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("error: cannot write {}: {e}", Path::new(out).display());
-                    ExitCode::from(2)
+            Some(out) => {
+                let write = || {
+                    efe_interp::write_file(out, ir.as_bytes())
+                        .map_err(|e| format!("cannot write {}: {e}", crate::shown(out)))
+                };
+                let refused = source_at(out, path, sources.as_ref(), "ir");
+                match refused.map_or_else(write, Err) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(message) => {
+                        eprintln!("error: {message}");
+                        ExitCode::from(2)
+                    }
                 }
-            },
+            }
         },
         Ok(Err(report)) => {
             eprint!("{report}");
@@ -237,22 +254,28 @@ fn ir_file(file: &OsString, out: Option<&std::ffi::OsStr>) -> ExitCode {
     }
 }
 
-/// The IR text of `src`, or the report to print instead: every diagnostic
-/// and the summary line, or the verifier's findings.
-fn ir_source(entry: &Path, path: &str, src: &str) -> Result<String, String> {
+/// The IR text of `src` with the program's files, if there is more than one, or
+/// the report to print instead: every diagnostic and the summary line, or the
+/// verifier's findings.
+fn ir_source(
+    entry: &Path,
+    path: &str,
+    src: &str,
+) -> Result<(String, Option<efe_resolve::Sources>), String> {
     let (module, sources) = compile_path(entry, path, src)?;
     let broken = efe_ir::verify(&module);
     if !broken.is_empty() {
         let mut out = format!("error: internal: the IR of {path} breaks the verifier's rules\n");
         for b in &broken {
-            out.push_str(&format!("  {b}\n"));
+            out.push_str(&format!("  {}\n", visible(&b.to_string())));
         }
         return Err(out);
     }
-    Ok(match &sources {
+    let ir = match &sources {
         Some(sources) => efe_ir::print_sources(&module, sources),
         None => efe_ir::print(&module, src),
-    })
+    };
+    Ok((ir, sources))
 }
 
 fn compile_path(
@@ -371,7 +394,7 @@ fn run_file(args: Vec<OsString>) -> ExitCode {
         }
     };
     let path = Path::new(&file);
-    let shown = path.display().to_string();
+    let shown = shown(path);
     let text = match read_source(path) {
         Ok(text) => text,
         Err(message) => {
@@ -402,6 +425,8 @@ fn run_source(entry: &Path, path: &str, src: &str, seed: u64, args: &[String]) -
     };
     let broken = efe_ir::verify(&module);
     if let Some(b) = broken.first() {
+        let b = b.to_string();
+        let b = visible(&b);
         eprintln!("error: internal: the IR of {path} breaks the verifier's rules: {b}");
         return ExitCode::from(1);
     }
@@ -522,16 +547,53 @@ fn interpret(
     }
 }
 
-/// Reads a file as UTF-8 text. The lexer works on `&str`, so invalid UTF-8 is
-/// rejected here, at the boundary, with the offset of the first bad byte.
+/// A path as messages show it.
+fn shown(path: &Path) -> String {
+    visible(&path.display().to_string()).into_owned()
+}
+
+/// Why a command can't write `out`: it is one of the program's source files, also under another
+/// name. `None` if it may. `entry` is the file that the command got.
+fn source_at(
+    out: &Path,
+    entry: &Path,
+    sources: Option<&efe_resolve::Sources>,
+    command: &str,
+) -> Option<String> {
+    let modules = sources.into_iter().flat_map(efe_resolve::Sources::files);
+    let modules = modules.filter_map(|file| Some(modules::path_of(entry, file.module.as_ref()?)));
+    let source = std::iter::once(entry.to_owned())
+        .chain(modules)
+        .find(|source| same_file(source, out))?;
+    Some(format!(
+        "`efe {command}` won't write {}, because it is the source file {}",
+        shown(out),
+        shown(&source)
+    ))
+}
+
+/// Whether both paths lead to one file that exists.
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Reads the file that the command names as UTF-8 text. It may be a pipe or a
+/// device, as in `efe run /dev/stdin`: whoever types the command names it. For
+/// an import, see `modules::read_module`.
 fn read_source(path: &Path) -> Result<String, String> {
-    let bytes =
-        std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", shown(path)))?;
+    source_text(path, bytes)
+}
+
+/// The bytes of the source file `path` as text. The lexer works on `&str`, so
+/// invalid UTF-8 is rejected here, at the boundary, with the offset of the
+/// first bad byte.
+fn source_text(path: &Path, bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|err| {
         let offset = err.utf8_error().valid_up_to();
         format!(
             "{} is not valid UTF-8 (bad byte at offset {offset})",
-            path.display()
+            shown(path)
         )
     })
 }
@@ -578,7 +640,7 @@ fn check_source(path: &str, src: &str, parsed: &efe_parser::ParseOutput<'_>) -> 
 /// Puts `path` into a rendered diagnostic's `-->` line: ` --> 2:14` becomes
 /// ` --> file.efe:2:14`. Only that line is touched (the line after the message,
 /// made of the gutter, `-->` and the position), so a message that happens to
-/// contain `-->` is left alone.
+/// contain `-->` is left alone. The path is made [`visible`] here.
 fn with_path(rendered: &str, path: &str) -> String {
     let mut out = String::with_capacity(rendered.len() + path.len() + 1);
     let mut lines = rendered.split_inclusive('\n');
@@ -590,7 +652,7 @@ fn with_path(rendered: &str, path: &str) -> String {
             Some((gutter, position)) if gutter.trim().is_empty() => {
                 out.push_str(gutter);
                 out.push_str("--> ");
-                out.push_str(path);
+                out.push_str(&visible(path));
                 out.push(':');
                 out.push_str(position);
             }

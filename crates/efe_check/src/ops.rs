@@ -27,6 +27,8 @@
 //! (batch) dimensions combined by the broadcasting rule; a rank-1 left side
 //! drops its `n`, a rank-1 right side drops its `m`.
 
+use std::borrow::Cow;
+
 use efe_parser::{BinaryOp, ElemType, Expr, ExprKind, Lit, Span, UnaryOp};
 
 use crate::checker::Checker;
@@ -273,7 +275,8 @@ impl<'a> Checker<'a, '_> {
                 None => return Ty::Error,
             }
         };
-        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        let (left, right) = (self.arg_text(lhs), self.arg_text(rhs));
+        let sides = Sides::elementwise(&left, &right);
         let Some(shape) = self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides))
         else {
             return Ty::Error;
@@ -332,7 +335,7 @@ impl<'a> Checker<'a, '_> {
                 _ => None,
             },
             _ if self.float_like(dt) => (op == BinaryOp::BitXor)
-                .then(|| crate::bits::caret_hint(self.arg_text(lhs), self.arg_text(rhs))),
+                .then(|| crate::bits::caret_hint(&self.arg_text(lhs), &self.arg_text(rhs))),
             Dt::Param(_) => {
                 return !self.lacks_kind(dt, Kind::Int, &format!("`{sym}`"), e.span);
             }
@@ -615,7 +618,8 @@ impl<'a> Checker<'a, '_> {
                 return Ty::Error;
             }
         }
-        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        let (left, right) = (self.arg_text(lhs), self.arg_text(rhs));
+        let sides = Sides::elementwise(&left, &right);
         let Some(shape) = self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides))
         else {
             return Ty::Error;
@@ -670,7 +674,8 @@ impl<'a> Checker<'a, '_> {
                 }
             }
         }
-        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        let (left, right) = (self.arg_text(lhs), self.arg_text(rhs));
+        let sides = Sides::elementwise(&left, &right);
         match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides)) {
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
@@ -704,7 +709,8 @@ impl<'a> Checker<'a, '_> {
         if lt.shape.is_scalar() {
             return Ty::scalar(Dt::Known(ElemType::Bool));
         }
-        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        let (left, right) = (self.arg_text(lhs), self.arg_text(rhs));
+        let sides = Sides::elementwise(&left, &right);
         // A left side that may be a scalar may short-circuit, and then the
         // right side's sizes say nothing about the whole.
         let maybe_scalar =
@@ -918,7 +924,7 @@ impl<'a> Checker<'a, '_> {
 
     /// The source of `e` as a call's argument: without its own parentheses, so
     /// a hint reads `f32(step + 1)`, not `f32((step + 1))`.
-    fn arg_text(&self, e: &Expr<'a>) -> &'a str {
+    fn arg_text(&self, e: &Expr<'a>) -> Cow<'a, str> {
         match &e.kind {
             ExprKind::Paren(inner) => self.text(inner.span),
             _ => self.text(e.span),
@@ -1071,7 +1077,7 @@ impl<'a> Checker<'a, '_> {
                     format!(
                         "did you mean `{} @ {}.T`?",
                         self.text(lhs.span),
-                        postfix_text(self.text(rhs.span), rhs)
+                        postfix_text(&self.text(rhs.span), rhs)
                     )
                 });
                 self.error(
@@ -1098,8 +1104,9 @@ impl<'a> Checker<'a, '_> {
                     _ => {
                         // The batch dimensions broadcast; each side keeps its
                         // own matrix dimensions, which an `expand` must too.
+                        let (left, right) = (self.arg_text(lhs), self.arg_text(rhs));
                         let sides = Sides {
-                            texts: (self.arg_text(lhs), self.arg_text(rhs)),
+                            texts: (&left, &right),
                             tails: (&ad[ra - 2..], &bd[rb - 2..]),
                         };
                         let batch = self.broadcast(

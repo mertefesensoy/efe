@@ -5,6 +5,8 @@
 // The text is written from the tables that the reader filled, and it is the
 // file's own, byte for byte. The first error stops it, with exit status 4 and,
 // on stderr, the place in the file and in the program that the line comes from.
+// The file and its name can be anybody's, so what the error takes from them is shown
+// without hidden characters, which a terminal could obey.
 
 import ir.check as rules;
 import ir.parse;
@@ -29,7 +31,7 @@ fn check_text(path: str, src: str) -> Result[i64, str] {
     }
     let broken = rules.check(read.module);
     if broken.why != "" {
-        let from = if broken.place == "" { "" } else { f"\n  the op comes from {broken.place}" };
+        let from = if broken.place == "" { "" } else { f"\n  the op comes from {visible(broken.place)}" };
         return Result.Err(e: place(path, src, broken.at, broken.why) + from);
     }
     let text = printer.text(read.module);
@@ -47,21 +49,39 @@ fn check_text(path: str, src: str) -> Result[i64, str] {
 }
 
 fn place(path: str, src: str, at: i64, why: str) -> str {
-    f"{path}:{source.position(src, at)} (byte {at}): {why}"
+    f"{visible(path)}:{source.position(src, at)} (byte {at}): {visible(why)}"
+}
+
+/// `text` with each character that can't be seen as `\u{1b}`, so also on one line.
+fn visible(text: str) -> str {
+    let mut out = "";
+    // What stands before `from` is in `out` already.
+    let mut from = 0;
+    let mut i = 0;
+    while i < len(text) {
+        let end = source.after(text, i);
+        let code = source.code_point(text, i);
+        if source.is_hidden(code) {
+            out = out + text[from..i] + f"\\u{{{code:x}}}";
+            from = end;
+        }
+        i = end;
+    }
+    out + text[from..]
 }
 
 /// Why `path` can't be read.
 fn unreadable(path: str, e: FileIoError) -> str {
     match e {
-        FileIoError.Read(message, ..) => f"{path}: {message}",
-        FileIoError.Write(message, ..) => f"{path}: {message}",
+        FileIoError.Read(message, ..) => f"{visible(path)}: {visible(message)}",
+        FileIoError.Write(message, ..) => f"{visible(path)}: {visible(message)}",
         FileIoError.InvalidUtf8(offset, ..) => {
             let utf16 = match read_bytes(path) {
                 Result.Ok(v: b) => len(b) >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)),
                 Result.Err(..) => false,
             };
             let what = if utf16 { "this file is UTF-16, and IR is UTF-8 without a byte-order mark" } else { "this isn't valid UTF-8" };
-            f"{path} (byte {offset}): {what}. {source.MAKE}"
+            f"{visible(path)} (byte {offset}): {what}. {source.MAKE}"
         }
     }
 }

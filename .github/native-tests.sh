@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Runs one part of the tests that start a real .exe, on Windows:
+# Runs one part of the tests that start a real .exe or are about names and paths, on Windows:
 #
 #     bash .github/native-tests.sh 1 2     the first of two parts
 #
-# The tests are those of `backend_run*.rs`, `build.rs` and `pe_writer.rs`, with the ones that a normal
-# run leaves out. So a new file called `backend_run_something.rs` is in here by itself. All names are
-# listed, and each part takes every second one (or third, with three parts). So no test can be
-# forgotten, and the script fails if fewer ran than it asked for.
+# The tests are those of `backend_run*.rs`, `build.rs` and `pe_writer.rs`, and of `hidden*.rs` and
+# `strangers_*.rs`, with the ones that a normal run leaves out. So a new file with such a name is in here by
+# itself, **and one with another name is not.** All tests of these files are listed, and each part takes every
+# second one (or third, with three parts). So none of them can be forgotten, and the script fails if fewer ran
+# than it asked for.
 set -euo pipefail
 
 part=$1
 parts=$2
 tests=(--release --locked -p efe_cli --test 'backend_run*' --test build --test pe_writer)
+# They start no .exe of their own, but paths and names are different on Windows.
+tests+=(--test 'hidden*' --test 'strangers_*')
 
 # It only measures a time, in pe_writer.rs. ci.yml leaves it out too.
 measures=how_long_writing_takes

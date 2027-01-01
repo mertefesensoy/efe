@@ -10,6 +10,8 @@
 //! write it out. If nothing ever settled it, the error at the `[]` says so, and the
 //! use adds nothing.
 
+use std::borrow::Cow;
+
 use efe_parser::{Ident, Span};
 
 use crate::checker::Checker;
@@ -103,9 +105,10 @@ impl<'a> Checker<'a, '_> {
                 continue;
             }
             done.push(u.at);
-            let text = self.text(u.of).trim_end_matches(['.', ' ', '\n']).trim();
-            let value = if text.len() <= 40 && !text.contains('\n') {
-                format!("`{text}`")
+            let text = self.raw_text(u.of);
+            let text = text.trim_end_matches(['.', ' ', '\n']).trim();
+            let value = if text.len() <= 40 && !text.contains(['\n', '\r']) {
+                format!("`{}`", efe_lexer::one_line(text))
             } else {
                 "this value".to_owned()
             };
@@ -145,11 +148,11 @@ impl<'a> Checker<'a, '_> {
             _ => Ty::scalar(crate::ty::Dt::Known(crate::ty::i64_ty())),
         };
         let ty = crate::generics::without_values(&filled(&ty, &guess));
-        let text = self.text(value);
-        let text = if text.len() <= 40 && !text.contains('\n') {
-            text
+        let text = self.raw_text(value);
+        let text = if text.len() <= 40 && !text.contains(['\n', '\r']) {
+            efe_lexer::one_line(text)
         } else {
-            "…"
+            Cow::Borrowed("…")
         };
         let shown = self.show(&ty);
         format!("write the type where the value is made: `let {name}: {shown} = {text}`")

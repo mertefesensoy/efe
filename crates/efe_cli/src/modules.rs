@@ -3,13 +3,14 @@
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
+use efe_lexer::visible;
 use efe_parser::{ParseOutput, Span};
 use efe_resolve::{LineIndex, Sources};
 
-use crate::{read_source, with_path};
+use crate::{shown, source_text, with_path};
 
 type Report = (String, usize);
 
@@ -99,10 +100,7 @@ fn load_with(
     if imports.is_empty() {
         return Ok(None);
     }
-    let root = entry
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let root = root(entry);
     let entry_identity = entry.canonicalize().ok();
     let mut stack = vec![File {
         module: None,
@@ -131,7 +129,7 @@ fn load_with(
                 return Err(cycle(&stack, 0, import.span));
             }
             let text =
-                read_source(&path).map_err(|message| import_error(file, import.span, &message))?;
+                read_module(&path).map_err(|message| import_error(file, import.span, &message))?;
             let nested = self::imports(&path, &text, &efe_parser::parse(&text))?;
             active.insert(import.module.clone(), stack.len());
             stack.push(File {
@@ -150,6 +148,22 @@ fn load_with(
         }
     }
     Ok(Some(sources))
+}
+
+/// The folder where the imports of a program start: that of its entry file.
+fn root(entry: &Path) -> &Path {
+    entry
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// The file of a module that [`load`] has found. The path in [`Sources`] is a text for messages.
+pub(super) fn path_of(entry: &Path, module: &str) -> PathBuf {
+    let mut path = root(entry).to_owned();
+    path.extend(module.split('.'));
+    path.as_mut_os_string().push(".efe");
+    path
 }
 
 fn imports(path: &Path, text: &str, parsed: &ParseOutput<'_>) -> Result<Vec<Import>, Report> {
@@ -174,6 +188,38 @@ fn imports(path: &Path, text: &str, parsed: &ParseOutput<'_>) -> Result<Vec<Impo
             span: import.span,
         })
         .collect())
+}
+
+/// The most bytes that the file of an import may have: 64 MiB, far more than anybody writes.
+const LARGEST_IMPORT: u64 = 64 * 1024 * 1024;
+
+/// Reads the file of an import. Nobody has typed its name, so it can be anything that a stranger has put
+/// into the folder:
+///
+/// - Only an ordinary file is read, after following links. A pipe would let the command wait for ever, and a
+///   device such as `/dev/zero` has no end. The question comes before the file is opened, because opening a
+///   pipe already waits. If the system has no answer, the file isn't opened either.
+/// - Reading stops behind [`LARGEST_IMPORT`]. What the system says about the size isn't asked, because some
+///   files in `/proc` have none and still go on for a very long time. It stops a whole page behind and not one
+///   byte, because some of them only give whole pieces.
+///
+/// A folder gets the error of reading it.
+fn read_module(path: &Path) -> Result<String, String> {
+    let cannot = |why: &dyn std::fmt::Display| format!("cannot read {}: {why}", path.display());
+    let meta = std::fs::metadata(path).map_err(|err| cannot(&err))?;
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(cannot(&"it isn't an ordinary file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(LARGEST_IMPORT + 4096).read_to_end(&mut bytes))
+        .map_err(|err| cannot(&err))?;
+    if bytes.len() as u64 > LARGEST_IMPORT {
+        return Err(cannot(
+            &"it is larger than 64 MiB, the most that an import may have",
+        ));
+    }
+    source_text(path, bytes)
 }
 
 fn find_module(
@@ -248,9 +294,9 @@ fn cycle(stack: &[File], start: usize, closing: Span) -> Report {
         let _ = writeln!(
             report,
             "  = note: {} imports {} at {}:{line}:{col}",
-            name(file),
-            name(target),
-            file.path.display()
+            visible(name(file)),
+            visible(name(target)),
+            shown(&file.path)
         );
     }
     report.push('\n');

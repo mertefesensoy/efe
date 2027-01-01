@@ -439,7 +439,7 @@ pub fn largest_finite(d: Dtype) -> &'static str {
 pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
     if let (true, ElemType::Num(d)) = (t.weak && t.idiv && t.is_int(), dt) {
         if is_float(d) {
-            return Err(idiv_as_float(d.as_str()));
+            return Err(idiv_as_float(Some(d)));
         }
     }
     if let (true, ElemType::Num(d)) = (t.weak, dt) {
@@ -467,11 +467,15 @@ pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
 }
 
 /// The error for a weak integer computed with `/` meeting a float type
-/// `ty`: `x * q` with `let q = 7 / 2;` in untyped code, where typed code
-/// refuses it while compiling (decision 133's fix).
-pub fn idiv_as_float(ty: &str) -> Fail {
+/// `ty`, or a float without a type: `x * q` with `let q = 7 / 2;` in untyped code, where typed code
+/// refuses it while compiling (decision 133's fix). Without a type it says so
+/// in words, because there is no name to write, and the hint takes `f64`.
+/// `runtime/fail.efe` has the same texts for native programs.
+pub fn idiv_as_float(ty: Option<Dtype>) -> Fail {
+    let float = ty.map_or("a float".to_owned(), |ty| format!("`{}`", ty.as_str()));
+    let ty = ty.unwrap_or(Dtype::F64).as_str();
     Fail::new(format!(
-        "an integer computed with `/` can't become `{ty}`: integer division rounds toward zero"
+        "an integer computed with `/` can't become {float}: integer division rounds toward zero"
     ))
     .hint(format!(
         "write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `{ty}(…)`"

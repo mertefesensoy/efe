@@ -20,11 +20,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use efe_ir::Module;
+use efe_lexer::visible;
 use efe_parser::Span;
 use efe_resolve::{LineIndex, Sources};
 
 use crate::{
-    RUN_STACK, USAGE, compile_path, entry_args, on_big_stack, read_source, toolchain, with_path,
+    RUN_STACK, USAGE, compile_path, entry_args, on_big_stack, read_source, shown, source_at,
+    toolchain, with_path,
 };
 
 /// How the backend starts the message for a part of the language that it doesn't cover.
@@ -67,7 +69,7 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             keep = true;
         } else if arg.to_string_lossy().starts_with('-') {
             let arg = arg.to_string_lossy();
-            return Err(format!("`efe build` has no option `{arg}`"));
+            return Err(format!("`efe build` has no option `{}`", visible(&arg)));
         } else if file.replace(arg).is_some() {
             return Err("`efe build` takes one file".to_owned());
         }
@@ -113,31 +115,23 @@ impl Outputs {
 
     /// Why these files can't be written, if one is a source file of the program or two are
     /// the same.
-    fn conflict(&self, sources: &[&Path]) -> Option<String> {
+    fn conflict(&self, entry: &Path, sources: Option<&Sources>) -> Option<String> {
         let all = self.all();
         for (i, path) in all.iter().enumerate() {
-            let shown = path.display();
-            if let Some(source) = sources.iter().find(|s| same_file(s, path)) {
-                let source = source.display();
-                return Some(format!(
-                    "`efe build` won't write {shown}, because it is the source file {source}"
-                ));
+            if let Some(message) = source_at(path, entry, sources, "build") {
+                return Some(message);
             }
             // Some systems take `app.IR` and `app.ir` for one file.
             let same = |p: &&Path| p.as_os_str().eq_ignore_ascii_case(path);
             if all[..i].iter().any(same) {
                 return Some(format!(
-                    "`--keep` writes {shown} too, so `-o` needs another name"
+                    "`--keep` writes {} too, so `-o` needs another name",
+                    shown(path)
                 ));
             }
         }
         None
     }
-}
-
-/// Whether both paths lead to one file that exists.
-fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// A source file of the program: its module (`""` for the entry file), its path and its text.
@@ -147,7 +141,7 @@ struct Source {
     text: String,
 }
 
-/// The program's files, the entry file first.
+/// The program's files, the entry file first. `entry` is its path as it was typed.
 fn source_files(entry: &str, src: &str, sources: Option<&Sources>) -> Vec<Source> {
     let mut out = vec![Source {
         module: String::new(),
@@ -200,7 +194,8 @@ pub(super) fn build(args: impl Iterator<Item = OsString>) -> ExitCode {
 fn run(request: &Request) -> Result<String, Failed> {
     let refuse = |message: String| Failed(format!("error: {message}\n"), 2);
     let entry = Path::new(&request.file);
-    let shown = entry.display().to_string();
+    let named = entry.display().to_string();
+    let shown = shown(entry);
     let text = read_source(entry).map_err(refuse)?;
     let (module, sources) =
         compile_path(entry, &shown, &text).map_err(|report| Failed(report, 1))?;
@@ -210,17 +205,16 @@ fn run(request: &Request) -> Result<String, Failed> {
     }
     entry_args(&module, sources.as_ref(), &shown, &text).map_err(|report| Failed(report, 1))?;
 
-    let files = source_files(&shown, &text, sources.as_ref());
+    let files = source_files(&named, &text, sources.as_ref());
     let outputs = Outputs::new(request);
-    let paths: Vec<&Path> = files.iter().map(|f| Path::new(&f.path)).collect();
-    if let Some(message) = outputs.conflict(&paths) {
+    if let Some(message) = outputs.conflict(entry, sources.as_ref()) {
         return Err(refuse(message));
     }
     let ir = match &sources {
         Some(sources) => efe_ir::print_sources(&module, sources),
         None => efe_ir::print(&module, &text),
     };
-    let args = tool_args(&shown, ir, &outputs, &files).map_err(|e| match e {
+    let args = tool_args(&named, ir, &outputs, &files).map_err(|e| match e {
         ToolArgs::Path(path) => refuse(format!("{path} is not valid UTF-8")),
         ToolArgs::Internal(why) => internal(&why),
     })?;
@@ -246,7 +240,7 @@ fn tool_args(
     let path = |p: &Path| {
         p.to_str()
             .map(str::to_owned)
-            .ok_or_else(|| ToolArgs::Path(p.display().to_string()))
+            .ok_or_else(|| ToolArgs::Path(shown(p)))
     };
     let (kept_ir, kept_text) = match &outputs.kept {
         Some((ir, text)) => (path(ir)?, path(text)?),
@@ -291,8 +285,12 @@ fn ended(said: &str, entry: &str, outputs: &Outputs, files: &[Source]) -> Result
             Err(refused(rest, entry, files).map_or_else(|| internal(said), |r| Failed(r, 1)))
         }
         "unwritten" => {
-            let (path, why) = rest.split_once('\n').unwrap_or((rest, ""));
-            let mut message = format!("error: cannot write {path}: {why}\n");
+            // A path can have a line end of its own, so the path isn't just the first line.
+            let mut paths = outputs.all().into_iter().filter_map(Path::to_str);
+            let (path, why) = paths
+                .find_map(|p| Some((p, rest.strip_prefix(p)?.strip_prefix('\n')?)))
+                .unwrap_or((rest, ""));
+            let mut message = format!("error: cannot write {}: {}\n", visible(path), visible(why));
             if Path::new(path).is_file() {
                 message.push_str("  = help: if this program is still running, end it first\n");
             }
@@ -304,12 +302,12 @@ fn ended(said: &str, entry: &str, outputs: &Outputs, files: &[Source]) -> Result
 
 /// The line after a build that worked.
 fn built(outputs: &Outputs, on_windows: bool) -> String {
-    let mut line = format!("{}: built (experimental)", outputs.exe.display());
+    let mut line = format!("{}: built (experimental)", shown(&outputs.exe));
     if !on_windows {
         line.push_str(", a program for Windows on x86-64");
     }
     if let Some((ir, text)) = &outputs.kept {
-        line.push_str(&format!(", with {} and {}", ir.display(), text.display()));
+        line.push_str(&format!(", with {} and {}", shown(ir), shown(text)));
     }
     line
 }
@@ -347,7 +345,7 @@ fn refused(told: &str, entry: &str, files: &[Source]) -> Option<String> {
     // The notes stand under the help, which is the last line.
     let last = report.lines().last()?;
     let gutter = " ".repeat(last.len() - last.trim_start().len());
-    let mut note = |text: &str| report.push_str(&format!("{gutter}= note: {text}\n"));
+    let mut note = |text: &str| report.push_str(&format!("{gutter}= note: {}\n", visible(text)));
     if !library.is_empty() {
         note(&format!(
             "`{library}` itself is written in Efe, and uses something that isn't covered"
@@ -403,8 +401,10 @@ fn offset(src: &str, line: u32, col: u32) -> Option<usize> {
     offsets.rfind(|&i| lines.position(i) == (line, col))
 }
 
+/// `why` may have several lines.
 fn internal(why: &str) -> Failed {
-    let why = why.trim_end();
+    let lines: Vec<_> = why.trim_end().split('\n').map(visible).collect();
+    let why = lines.join("\n");
     let message =
         format!("error: internal: {why}\n  = help: this is a fault in Efe. Please report it\n");
     Failed(message, 1)

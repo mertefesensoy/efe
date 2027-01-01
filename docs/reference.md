@@ -101,8 +101,9 @@ bad.efe: 1 error
 ```
 
 - **Output.** Diagnostics use the lexer's caret format, with the file's path in
-  the `-->` line, as rustc prints them. Each file ends with one summary line:
-  `path: ok`, or `path: N errors`. Everything goes to stderr except `--help`,
+  the `-->` line, as rustc prints them. Control characters, and invisible ones that
+  change the direction of text, are shown as `\u{1b}`. In the source line a tab stays.
+  Each file ends with one summary line: `path: ok`, or `path: N errors`. Everything goes to stderr except `--help`,
   `--version` and the IR that `efe ir` prints.
 - **`efe ir`** takes one file. If it checks clean, its IR goes to stdout (see
   "The IR" below) and the exit status is 0; otherwise its diagnostics and the
@@ -111,7 +112,9 @@ bad.efe: 1 error
   stderr, with status 1. `-o <out.ir>` writes the exact bytes to a file
   instead, the input an IR reader accepts: Windows PowerShell 5.1's `>` would
   save UTF-16. It replaces the file only after a successful write, so a
-  failed check or write leaves an existing one as it was.
+  failed check or write leaves an existing one as it was. A source file of the
+  program is not replaced. On macOS, Efe can't see this if the source comes from
+  `/dev/stdin`.
 - **`efe run`** takes one entry file and optionally `--seed N` (default 0)
   for `normal` and `uniform`. It checks and lowers the program, then runs
   `main()` or `main(args: list[str])`. Only UTF-8 arguments after `--` are
@@ -198,6 +201,7 @@ fn main() { print(math.double(21)); }
 imports from `app.efe`'s directory. Each entry passed to `efe check` has its
 own graph. Imports match the exact case of all directory and file names,
 including on Windows. The toolchain reserves `std`.
+The file of an import has to be an ordinary file, also behind a link, and may have at most 64 MiB.
 
 The last path component becomes the local binding. `import util.math as m;`
 binds `m` instead. Import bindings and top-level declarations must have
@@ -3126,8 +3130,8 @@ no Rust 1.85.
 
 - **On Linux:** fmt, clippy, and all tests in a release build with overflow checks. If one fails, the run keeps a patch called
   `expected`, with the expected files as they would be now. Each change in it needs a reason before it goes in.
-- **On Windows,** in two jobs: the tests that start a real `.exe`. `.github/native-tests.sh` lists them, and each job takes every
-  second one. The run keeps `efe.exe` for seven days.
+- **On Windows,** in two jobs: the tests that start a real `.exe`, and those about names and paths (`hidden*` and `strangers_*`).
+  `.github/native-tests.sh` lists them, and each job takes every second one. The run keeps `efe.exe` for seven days.
 
 `.github/workflows/llvm-mc.yml` compares the assembler in `compiler/asm/` with LLVM's `llvm-mc`
 22.1.2, on Linux only. It runs the tests of `asm_llvm.rs`, which a normal `cargo test` leaves out.
@@ -3157,7 +3161,7 @@ Cargo.toml                 workspace (resolver 3, edition 2024)
 .github/workflows/llvm-mc.yml  CI: the assembler's bytes against LLVM's
 .github/workflows/quick.yml  a quick check of each push to lane/** and wave/**
 .github/workflows/release.yml  the files of a release, their proof of origin, and the draft
-.github/native-tests.sh   which tests start a real .exe, in parts
+.github/native-tests.sh   the tests that quick.yml runs on Windows, in parts
 .github/ISSUE_TEMPLATE/    the forms for a bug and an idea; pull_request_template.md is beside it
 LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
 CONTRIBUTING.md            how to build, test and report a bug, and what a pull request needs

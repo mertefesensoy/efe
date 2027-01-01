@@ -15,6 +15,7 @@
 //! 4. **Defaults.** Open literal types take their defaults, and the type table
 //!    is sorted.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use efe_parser::{
@@ -878,9 +879,15 @@ impl<'a, 'r> Checker<'a, 'r> {
         self.res.def(def).kind
     }
 
-    /// The source text of `span`.
-    pub(crate) fn text(&self, span: Span) -> &'a str {
+    /// The source text of `span` as it is. An error quotes [`text`](Self::text).
+    pub(crate) fn raw_text(&self, span: Span) -> &'a str {
         self.src.get(span.range()).unwrap_or("")
+    }
+
+    /// The source text of `span` for the words of an error: on one line, and `…` if it is over
+    /// several lines and can't be.
+    pub(crate) fn text(&self, span: Span) -> Cow<'a, str> {
+        efe_lexer::one_line(self.raw_text(span))
     }
 
     // ----- Signatures -----
@@ -1974,7 +1981,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             // A map says which it walks (decision 205), leaving room for a
             // pair form once tuples exist.
             Ty::Map { .. } => {
-                let m = self.text(at).to_owned();
+                let m = self.text(at);
                 self.error(
                     CheckErrorKind::WrongOperand,
                     at,
@@ -2798,7 +2805,7 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     /// True if the source at `span` is a number written out, signed or not.
     fn is_number(&self, span: Span) -> bool {
-        let text = self.text(span);
+        let text = self.raw_text(span);
         text.trim_start_matches('-')
             .starts_with(|c: char| c.is_ascii_digit())
             && efe_lexer::lex(text).tokens.len() <= 3
