@@ -1,0 +1,222 @@
+// Reading a number from a text, as `parse_i64(s)` does. The grammar is `decimals.next`.
+//
+// **A float is rounded once,** from the exact number that the text says, whatever its length. That number
+// stands in the digits of `tens.efe`.
+
+import decimals;
+import fail;
+import raw;
+import strings;
+import tens;
+
+/// `parse_bool(s)`.
+pub fn boolean(s: u64) -> bool {
+    if strings.equal(s, raw.text("true")) {
+        return true;
+    }
+    if !strings.equal(s, raw.text("false")) {
+        fail.unreadable(s, 1);
+    }
+    false
+}
+
+/// The whole number of the type `to` that the text says, as a word has it.
+pub fn whole(s: u64, to: u64) -> u64 {
+    let n = raw.load64(s + 16);
+    let mut state: u64 = 0;
+    let mut negative = false;
+    let mut v: u64 = 0;
+    let mut fits = true;
+    let mut i: u64 = 0;
+    while i < n {
+        let b = raw.load8(s + 32 + i);
+        if b == 45 && i == 1 && state == 1 && !negative {
+            // The interpreter takes a `+` off the front, and then reads `-5`.
+            negative = true;
+        } else {
+            state = decimals.next(state, b);
+            if state > 2 {
+                fail.unreadable(s, to);
+            }
+            if b == 45 {
+                negative = true;
+            }
+        }
+        if state == 2 {
+            let digit = b - 48;
+            if v > 1844674407370955161 || v == 1844674407370955161 && digit > 5 {
+                fits = false;
+            } else {
+                v = v * 10 + digit;
+            }
+        }
+        i = i + 1;
+    }
+    if state != 2 {
+        fail.unreadable(s, to);
+    }
+    if !fits || v > most(to, negative) {
+        fail.unfit(s, to);
+    }
+    if negative && v > 0 { 18446744073709551615 - v + 1 } else { v }
+}
+
+/// The size of the largest number of a type, or of its smallest one.
+fn most(code: u64, negative: bool) -> u64 {
+    if code >= 7 {
+        if negative { return 0; }
+        if code == 7 { return 255; }
+        if code == 8 { return 65535; }
+        return if code == 9 { 4294967295 } else { 18446744073709551615 };
+    }
+    let more: u64 = if negative { 1 } else { 0 };
+    if code == 2 { return 7 + more; }
+    if code == 3 { return 127 + more; }
+    if code == 4 { return 32767 + more; }
+    if code == 5 { 2147483647 + more } else { 9223372036854775807 + more }
+}
+
+/// The bits of the float of the type `to` that the text says.
+pub fn float(s: u64, to: u64) -> u64 {
+    let n = raw.load64(s + 16);
+    let mut state: u64 = 0;
+    let mut negative = false;
+    // The number is below 10^(up - down), and not below a tenth of that.
+    let mut up: u64 = 0;
+    let mut down: u64 = 0;
+    let mut exponent: u64 = 0;
+    let mut divides = false;
+    // One more than where the first digit stands that isn't 0, and where the last one does.
+    let mut first: u64 = 0;
+    let mut last: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        let b = raw.load8(s + 32 + i);
+        state = decimals.next(state, b);
+        if state == 14 {
+            fail.unreadable(s, to);
+        }
+        i = i + 1;
+        if b == 45 {
+            if state == 1 { negative = true; } else { divides = true; }
+        }
+        if state == 2 || state == 4 {
+            if b != 48 {
+                if first == 0 { first = i; }
+                last = i;
+            }
+            if first != 0 && state == 2 { up = up + 1; }
+            if first == 0 && state == 4 { down = down + 1; }
+        }
+        // More than that can't be made up for by the digits of any text.
+        if state == 7 && exponent < 100000000000000000 {
+            exponent = exponent * 10 + (b - 48);
+        }
+    }
+    if !decimals.complete(state) {
+        fail.unreadable(s, to);
+    }
+    if state == 13 {
+        return decimals.nan(to);
+    }
+    let sign = if negative { decimals.sign(to) } else { 0 };
+    if state == 10 {
+        if to == 15 {
+            fail.no_infinity(s);
+        }
+        return sign + decimals.largest(to) + 1;
+    }
+    if divides { down = down + exponent; } else { up = up + exponent; }
+    // Less than half of the smallest `f64`, 2^-1075. No other type has a smaller one.
+    if first == 0 || down > up + 323 {
+        return sign;
+    }
+    // At least 10^309, which is past every type.
+    if up > down + 309 {
+        fail.unfit(s, to);
+    }
+    let size = nearest(s, first - 1, last, up, down, to);
+    if size > decimals.largest(to) {
+        fail.unfit(s, to);
+    }
+    sign + size
+}
+
+/// The bits of the float nearest to the number whose digits stand from the byte `first` of the text on, up to
+/// `last`. It is below 10^(up - down), which is from 10^-323 to 10^309.
+///
+/// A number from 10^18 on is above 2^53, so there both the floats and the points halfway between them are
+/// whole, and of what stands behind the point only matters whether it is 0. Such a number has up to 35 digits.
+/// Any other has at most 2 before the point, gets a third one, and 120 behind it: those are 1080 decimal
+/// places, and no point between two floats has more than 1075. So 123 digits are enough, and there is room
+/// for 144.
+fn nearest(s: u64, first: u64, last: u64, up: u64, down: u64, to: u64) -> u64 {
+    let large = up > down + 18;
+    // How many digits stand before the point.
+    let mut before: u64 = 3;
+    if large {
+        before = (up - down + 8) / 9;
+    }
+    let limit = if large { before } else { 123 };
+    // How many decimal places stand in front of the first one of the text.
+    let skip = before * 9 + down - up;
+    let n = smaller(limit, (skip + (last - first) + 8) / 9);
+    let used = if n < before { before } else { n };
+    tens.clear(used);
+    let mut more = fill(s, first, last, skip, limit);
+
+    // From here on the number is this one times 2^doubled / 2^halved.
+    let mut doubled: u64 = 0;
+    let mut halved: u64 = 0;
+    if large {
+        // Halved until it fits a word. What is cut off matters only if it isn't 0. First in large steps, while it
+        // has more than 45 decimal places, and so keeps more than 2^120.
+        while before > 5 && !tens.zero(0, before - 5) {
+            if tens.divide(536870912, used) { more = true; }
+            doubled = doubled + 29;
+        }
+        // And then in small ones, so at least 5 * 10^18 / 32 are left, which is above 2^57.
+        while !tens.zero(0, before - 3) || tens.digit_of(before - 3) > 4 {
+            if tens.divide(32, used) { more = true; }
+            doubled = doubled + 5;
+        }
+    } else {
+        // Doubled until it has 62 bits before the point.
+        while tens.front(before) < 4294967296 {
+            tens.multiply(536870912, used);
+            halved = halved + 29;
+        }
+        let missing = 61 - decimals.highest_bit(tens.front(before));
+        tens.multiply(decimals.power(2, missing), used);
+        halved = halved + missing;
+        if !tens.zero(before, used) { more = true; }
+    }
+    decimals.nearest(tens.front(before), more, doubled, halved, decimals.fraction(to), decimals.bias(to))
+}
+
+fn smaller(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+/// Puts the decimal digits of the text into the number, from the place `skip` on. The result says whether one
+/// that isn't 0 had no room in the first `limit` digits.
+fn fill(s: u64, first: u64, last: u64, skip: u64, limit: u64) -> bool {
+    let mut more = false;
+    let mut place = skip;
+    let mut i = first;
+    while i < last {
+        let b = raw.load8(s + 32 + i);
+        // The point has no place. No `e` stands between the two.
+        if b != 46 {
+            if place / 9 < limit {
+                let unit = decimals.power(10, 8 - place % 9);
+                tens.set_digit(place / 9, tens.digit_of(place / 9) + (b - 48) * unit);
+            } else if b != 48 {
+                more = true;
+            }
+            place = place + 1;
+        }
+        i = i + 1;
+    }
+    more
+}

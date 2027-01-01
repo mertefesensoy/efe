@@ -1,0 +1,1181 @@
+bool		can't read "" as `bool`	a `bool` is `true` or `false`
+i4		can't read "" as `i4`	write decimal digits, as `str` does: `-42`
+i8		can't read "" as `i8`	write decimal digits, as `str` does: `-42`
+i16		can't read "" as `i16`	write decimal digits, as `str` does: `-42`
+i32		can't read "" as `i32`	write decimal digits, as `str` does: `-42`
+i64		can't read "" as `i64`	write decimal digits, as `str` does: `-42`
+u8		can't read "" as `u8`	write decimal digits, as `str` does: `-42`
+u16		can't read "" as `u16`	write decimal digits, as `str` does: `-42`
+u32		can't read "" as `u32`	write decimal digits, as `str` does: `-42`
+u64		can't read "" as `u64`	write decimal digits, as `str` does: `-42`
+f16		can't read "" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16		can't read "" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32		can't read "" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64		can't read "" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3		can't read "" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2		can't read "" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	+	can't read "+" as `bool`	a `bool` is `true` or `false`
+i4	+	can't read "+" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+	can't read "+" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+	can't read "+" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+	can't read "+" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+	can't read "+" as `i64`	write decimal digits, as `str` does: `-42`
+u8	+	can't read "+" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+	can't read "+" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+	can't read "+" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+	can't read "+" as `u64`	write decimal digits, as `str` does: `-42`
+f16	+	can't read "+" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	+	can't read "+" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	+	can't read "+" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	+	can't read "+" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	+	can't read "+" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	+	can't read "+" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	-	can't read "-" as `bool`	a `bool` is `true` or `false`
+i4	-	can't read "-" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-	can't read "-" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-	can't read "-" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-	can't read "-" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-	can't read "-" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-	can't read "-" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-	can't read "-" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-	can't read "-" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-	can't read "-" as `u64`	write decimal digits, as `str` does: `-42`
+f16	-	can't read "-" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	-	can't read "-" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	-	can't read "-" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	-	can't read "-" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	-	can't read "-" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	-	can't read "-" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	+-5	can't read "+-5" as `bool`	a `bool` is `true` or `false`
+u8	+-5	"+-5" doesn't fit `u8`, which holds 0 to 255	
+u16	+-5	"+-5" doesn't fit `u16`, which holds 0 to 65535	
+u32	+-5	"+-5" doesn't fit `u32`, which holds 0 to 4294967295	
+u64	+-5	"+-5" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+f16	+-5	can't read "+-5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	+-5	can't read "+-5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	+-5	can't read "+-5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	+-5	can't read "+-5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	+-5	can't read "+-5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	+-5	can't read "+-5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	-+5	can't read "-+5" as `bool`	a `bool` is `true` or `false`
+i4	-+5	can't read "-+5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-+5	can't read "-+5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-+5	can't read "-+5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-+5	can't read "-+5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-+5	can't read "-+5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-+5	can't read "-+5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-+5	can't read "-+5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-+5	can't read "-+5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-+5	can't read "-+5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	-+5	can't read "-+5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	-+5	can't read "-+5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	-+5	can't read "-+5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	-+5	can't read "-+5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	-+5	can't read "-+5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	-+5	can't read "-+5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	++5	can't read "++5" as `bool`	a `bool` is `true` or `false`
+i4	++5	can't read "++5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	++5	can't read "++5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	++5	can't read "++5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	++5	can't read "++5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	++5	can't read "++5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	++5	can't read "++5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	++5	can't read "++5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	++5	can't read "++5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	++5	can't read "++5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	++5	can't read "++5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	++5	can't read "++5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	++5	can't read "++5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	++5	can't read "++5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	++5	can't read "++5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	++5	can't read "++5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	--5	can't read "--5" as `bool`	a `bool` is `true` or `false`
+i4	--5	can't read "--5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	--5	can't read "--5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	--5	can't read "--5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	--5	can't read "--5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	--5	can't read "--5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	--5	can't read "--5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	--5	can't read "--5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	--5	can't read "--5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	--5	can't read "--5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	--5	can't read "--5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	--5	can't read "--5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	--5	can't read "--5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	--5	can't read "--5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	--5	can't read "--5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	--5	can't read "--5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	+-	can't read "+-" as `bool`	a `bool` is `true` or `false`
+i4	+-	can't read "+-" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+-	can't read "+-" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+-	can't read "+-" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-	can't read "+-" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-	can't read "+-" as `i64`	write decimal digits, as `str` does: `-42`
+u8	+-	can't read "+-" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+-	can't read "+-" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+-	can't read "+-" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+-	can't read "+-" as `u64`	write decimal digits, as `str` does: `-42`
+f16	+-	can't read "+-" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	+-	can't read "+-" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	+-	can't read "+-" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	+-	can't read "+-" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	+-	can't read "+-" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	+-	can't read "+-" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1e	can't read "1e" as `bool`	a `bool` is `true` or `false`
+i4	1e	can't read "1e" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1e	can't read "1e" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1e	can't read "1e" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1e	can't read "1e" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1e	can't read "1e" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1e	can't read "1e" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1e	can't read "1e" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1e	can't read "1e" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1e	can't read "1e" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1e	can't read "1e" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1e	can't read "1e" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1e	can't read "1e" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1e	can't read "1e" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1e	can't read "1e" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1e	can't read "1e" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1e+	can't read "1e+" as `bool`	a `bool` is `true` or `false`
+i4	1e+	can't read "1e+" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1e+	can't read "1e+" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1e+	can't read "1e+" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1e+	can't read "1e+" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1e+	can't read "1e+" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1e+	can't read "1e+" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1e+	can't read "1e+" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1e+	can't read "1e+" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1e+	can't read "1e+" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1e+	can't read "1e+" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1e+	can't read "1e+" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1e+	can't read "1e+" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1e+	can't read "1e+" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1e+	can't read "1e+" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1e+	can't read "1e+" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1e-	can't read "1e-" as `bool`	a `bool` is `true` or `false`
+i4	1e-	can't read "1e-" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1e-	can't read "1e-" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1e-	can't read "1e-" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1e-	can't read "1e-" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1e-	can't read "1e-" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1e-	can't read "1e-" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1e-	can't read "1e-" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1e-	can't read "1e-" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1e-	can't read "1e-" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1e-	can't read "1e-" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1e-	can't read "1e-" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1e-	can't read "1e-" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1e-	can't read "1e-" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1e-	can't read "1e-" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1e-	can't read "1e-" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	in	can't read "in" as `bool`	a `bool` is `true` or `false`
+i4	in	can't read "in" as `i4`	write decimal digits, as `str` does: `-42`
+i8	in	can't read "in" as `i8`	write decimal digits, as `str` does: `-42`
+i16	in	can't read "in" as `i16`	write decimal digits, as `str` does: `-42`
+i32	in	can't read "in" as `i32`	write decimal digits, as `str` does: `-42`
+i64	in	can't read "in" as `i64`	write decimal digits, as `str` does: `-42`
+u8	in	can't read "in" as `u8`	write decimal digits, as `str` does: `-42`
+u16	in	can't read "in" as `u16`	write decimal digits, as `str` does: `-42`
+u32	in	can't read "in" as `u32`	write decimal digits, as `str` does: `-42`
+u64	in	can't read "in" as `u64`	write decimal digits, as `str` does: `-42`
+f16	in	can't read "in" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	in	can't read "in" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	in	can't read "in" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	in	can't read "in" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	in	can't read "in" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	in	can't read "in" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	i	can't read "i" as `bool`	a `bool` is `true` or `false`
+i4	i	can't read "i" as `i4`	write decimal digits, as `str` does: `-42`
+i8	i	can't read "i" as `i8`	write decimal digits, as `str` does: `-42`
+i16	i	can't read "i" as `i16`	write decimal digits, as `str` does: `-42`
+i32	i	can't read "i" as `i32`	write decimal digits, as `str` does: `-42`
+i64	i	can't read "i" as `i64`	write decimal digits, as `str` does: `-42`
+u8	i	can't read "i" as `u8`	write decimal digits, as `str` does: `-42`
+u16	i	can't read "i" as `u16`	write decimal digits, as `str` does: `-42`
+u32	i	can't read "i" as `u32`	write decimal digits, as `str` does: `-42`
+u64	i	can't read "i" as `u64`	write decimal digits, as `str` does: `-42`
+f16	i	can't read "i" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	i	can't read "i" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	i	can't read "i" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	i	can't read "i" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	i	can't read "i" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	i	can't read "i" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	inf	can't read "inf" as `bool`	a `bool` is `true` or `false`
+i4	inf	can't read "inf" as `i4`	write decimal digits, as `str` does: `-42`
+i8	inf	can't read "inf" as `i8`	write decimal digits, as `str` does: `-42`
+i16	inf	can't read "inf" as `i16`	write decimal digits, as `str` does: `-42`
+i32	inf	can't read "inf" as `i32`	write decimal digits, as `str` does: `-42`
+i64	inf	can't read "inf" as `i64`	write decimal digits, as `str` does: `-42`
+u8	inf	can't read "inf" as `u8`	write decimal digits, as `str` does: `-42`
+u16	inf	can't read "inf" as `u16`	write decimal digits, as `str` does: `-42`
+u32	inf	can't read "inf" as `u32`	write decimal digits, as `str` does: `-42`
+u64	inf	can't read "inf" as `u64`	write decimal digits, as `str` does: `-42`
+f8e4m3	inf	"inf" doesn't fit `f8e4m3`, which has no infinity	
+bool	-inf	can't read "-inf" as `bool`	a `bool` is `true` or `false`
+i4	-inf	can't read "-inf" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-inf	can't read "-inf" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-inf	can't read "-inf" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-inf	can't read "-inf" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-inf	can't read "-inf" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-inf	can't read "-inf" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-inf	can't read "-inf" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-inf	can't read "-inf" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-inf	can't read "-inf" as `u64`	write decimal digits, as `str` does: `-42`
+f8e4m3	-inf	"-inf" doesn't fit `f8e4m3`, which has no infinity	
+bool	+inf	can't read "+inf" as `bool`	a `bool` is `true` or `false`
+i4	+inf	can't read "+inf" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+inf	can't read "+inf" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+inf	can't read "+inf" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+inf	can't read "+inf" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+inf	can't read "+inf" as `i64`	write decimal digits, as `str` does: `-42`
+u8	+inf	can't read "+inf" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+inf	can't read "+inf" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+inf	can't read "+inf" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+inf	can't read "+inf" as `u64`	write decimal digits, as `str` does: `-42`
+f8e4m3	+inf	"+inf" doesn't fit `f8e4m3`, which has no infinity	
+bool	+-inf	can't read "+-inf" as `bool`	a `bool` is `true` or `false`
+i4	+-inf	can't read "+-inf" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+-inf	can't read "+-inf" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+-inf	can't read "+-inf" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-inf	can't read "+-inf" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-inf	can't read "+-inf" as `i64`	write decimal digits, as `str` does: `-42`
+u8	+-inf	can't read "+-inf" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+-inf	can't read "+-inf" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+-inf	can't read "+-inf" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+-inf	can't read "+-inf" as `u64`	write decimal digits, as `str` does: `-42`
+f16	+-inf	can't read "+-inf" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	+-inf	can't read "+-inf" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	+-inf	can't read "+-inf" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	+-inf	can't read "+-inf" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	+-inf	can't read "+-inf" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	+-inf	can't read "+-inf" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	-NaN	can't read "-NaN" as `bool`	a `bool` is `true` or `false`
+i4	-NaN	can't read "-NaN" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-NaN	can't read "-NaN" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-NaN	can't read "-NaN" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-NaN	can't read "-NaN" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-NaN	can't read "-NaN" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-NaN	can't read "-NaN" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-NaN	can't read "-NaN" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-NaN	can't read "-NaN" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-NaN	can't read "-NaN" as `u64`	write decimal digits, as `str` does: `-42`
+f16	-NaN	can't read "-NaN" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	-NaN	can't read "-NaN" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	-NaN	can't read "-NaN" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	-NaN	can't read "-NaN" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	-NaN	can't read "-NaN" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	-NaN	can't read "-NaN" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	+NaN	can't read "+NaN" as `bool`	a `bool` is `true` or `false`
+i4	+NaN	can't read "+NaN" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+NaN	can't read "+NaN" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+NaN	can't read "+NaN" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+NaN	can't read "+NaN" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+NaN	can't read "+NaN" as `i64`	write decimal digits, as `str` does: `-42`
+u8	+NaN	can't read "+NaN" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+NaN	can't read "+NaN" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+NaN	can't read "+NaN" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+NaN	can't read "+NaN" as `u64`	write decimal digits, as `str` does: `-42`
+f16	+NaN	can't read "+NaN" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	+NaN	can't read "+NaN" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	+NaN	can't read "+NaN" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	+NaN	can't read "+NaN" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	+NaN	can't read "+NaN" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	+NaN	can't read "+NaN" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	NaN	can't read "NaN" as `bool`	a `bool` is `true` or `false`
+i4	NaN	can't read "NaN" as `i4`	write decimal digits, as `str` does: `-42`
+i8	NaN	can't read "NaN" as `i8`	write decimal digits, as `str` does: `-42`
+i16	NaN	can't read "NaN" as `i16`	write decimal digits, as `str` does: `-42`
+i32	NaN	can't read "NaN" as `i32`	write decimal digits, as `str` does: `-42`
+i64	NaN	can't read "NaN" as `i64`	write decimal digits, as `str` does: `-42`
+u8	NaN	can't read "NaN" as `u8`	write decimal digits, as `str` does: `-42`
+u16	NaN	can't read "NaN" as `u16`	write decimal digits, as `str` does: `-42`
+u32	NaN	can't read "NaN" as `u32`	write decimal digits, as `str` does: `-42`
+u64	NaN	can't read "NaN" as `u64`	write decimal digits, as `str` does: `-42`
+bool	Na	can't read "Na" as `bool`	a `bool` is `true` or `false`
+i4	Na	can't read "Na" as `i4`	write decimal digits, as `str` does: `-42`
+i8	Na	can't read "Na" as `i8`	write decimal digits, as `str` does: `-42`
+i16	Na	can't read "Na" as `i16`	write decimal digits, as `str` does: `-42`
+i32	Na	can't read "Na" as `i32`	write decimal digits, as `str` does: `-42`
+i64	Na	can't read "Na" as `i64`	write decimal digits, as `str` does: `-42`
+u8	Na	can't read "Na" as `u8`	write decimal digits, as `str` does: `-42`
+u16	Na	can't read "Na" as `u16`	write decimal digits, as `str` does: `-42`
+u32	Na	can't read "Na" as `u32`	write decimal digits, as `str` does: `-42`
+u64	Na	can't read "Na" as `u64`	write decimal digits, as `str` does: `-42`
+f16	Na	can't read "Na" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	Na	can't read "Na" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	Na	can't read "Na" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	Na	can't read "Na" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	Na	can't read "Na" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	Na	can't read "Na" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	N	can't read "N" as `bool`	a `bool` is `true` or `false`
+i4	N	can't read "N" as `i4`	write decimal digits, as `str` does: `-42`
+i8	N	can't read "N" as `i8`	write decimal digits, as `str` does: `-42`
+i16	N	can't read "N" as `i16`	write decimal digits, as `str` does: `-42`
+i32	N	can't read "N" as `i32`	write decimal digits, as `str` does: `-42`
+i64	N	can't read "N" as `i64`	write decimal digits, as `str` does: `-42`
+u8	N	can't read "N" as `u8`	write decimal digits, as `str` does: `-42`
+u16	N	can't read "N" as `u16`	write decimal digits, as `str` does: `-42`
+u32	N	can't read "N" as `u32`	write decimal digits, as `str` does: `-42`
+u64	N	can't read "N" as `u64`	write decimal digits, as `str` does: `-42`
+f16	N	can't read "N" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	N	can't read "N" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	N	can't read "N" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	N	can't read "N" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	N	can't read "N" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	N	can't read "N" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	nan	can't read "nan" as `bool`	a `bool` is `true` or `false`
+i4	nan	can't read "nan" as `i4`	write decimal digits, as `str` does: `-42`
+i8	nan	can't read "nan" as `i8`	write decimal digits, as `str` does: `-42`
+i16	nan	can't read "nan" as `i16`	write decimal digits, as `str` does: `-42`
+i32	nan	can't read "nan" as `i32`	write decimal digits, as `str` does: `-42`
+i64	nan	can't read "nan" as `i64`	write decimal digits, as `str` does: `-42`
+u8	nan	can't read "nan" as `u8`	write decimal digits, as `str` does: `-42`
+u16	nan	can't read "nan" as `u16`	write decimal digits, as `str` does: `-42`
+u32	nan	can't read "nan" as `u32`	write decimal digits, as `str` does: `-42`
+u64	nan	can't read "nan" as `u64`	write decimal digits, as `str` does: `-42`
+f16	nan	can't read "nan" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	nan	can't read "nan" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	nan	can't read "nan" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	nan	can't read "nan" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	nan	can't read "nan" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	nan	can't read "nan" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	.5	can't read ".5" as `bool`	a `bool` is `true` or `false`
+i4	.5	can't read ".5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	.5	can't read ".5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	.5	can't read ".5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	.5	can't read ".5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	.5	can't read ".5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	.5	can't read ".5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	.5	can't read ".5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	.5	can't read ".5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	.5	can't read ".5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	.5	can't read ".5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	.5	can't read ".5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	.5	can't read ".5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	.5	can't read ".5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	.5	can't read ".5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	.5	can't read ".5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	5.	can't read "5." as `bool`	a `bool` is `true` or `false`
+i4	5.	can't read "5." as `i4`	write decimal digits, as `str` does: `-42`
+i8	5.	can't read "5." as `i8`	write decimal digits, as `str` does: `-42`
+i16	5.	can't read "5." as `i16`	write decimal digits, as `str` does: `-42`
+i32	5.	can't read "5." as `i32`	write decimal digits, as `str` does: `-42`
+i64	5.	can't read "5." as `i64`	write decimal digits, as `str` does: `-42`
+u8	5.	can't read "5." as `u8`	write decimal digits, as `str` does: `-42`
+u16	5.	can't read "5." as `u16`	write decimal digits, as `str` does: `-42`
+u32	5.	can't read "5." as `u32`	write decimal digits, as `str` does: `-42`
+u64	5.	can't read "5." as `u64`	write decimal digits, as `str` does: `-42`
+f16	5.	can't read "5." as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	5.	can't read "5." as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	5.	can't read "5." as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	5.	can't read "5." as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	5.	can't read "5." as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	5.	can't read "5." as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1.e5	can't read "1.e5" as `bool`	a `bool` is `true` or `false`
+i4	1.e5	can't read "1.e5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1.e5	can't read "1.e5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1.e5	can't read "1.e5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1.e5	can't read "1.e5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1.e5	can't read "1.e5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1.e5	can't read "1.e5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1.e5	can't read "1.e5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1.e5	can't read "1.e5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1.e5	can't read "1.e5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1.e5	can't read "1.e5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1.e5	can't read "1.e5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1.e5	can't read "1.e5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1.e5	can't read "1.e5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1.e5	can't read "1.e5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1.e5	can't read "1.e5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	.	can't read "." as `bool`	a `bool` is `true` or `false`
+i4	.	can't read "." as `i4`	write decimal digits, as `str` does: `-42`
+i8	.	can't read "." as `i8`	write decimal digits, as `str` does: `-42`
+i16	.	can't read "." as `i16`	write decimal digits, as `str` does: `-42`
+i32	.	can't read "." as `i32`	write decimal digits, as `str` does: `-42`
+i64	.	can't read "." as `i64`	write decimal digits, as `str` does: `-42`
+u8	.	can't read "." as `u8`	write decimal digits, as `str` does: `-42`
+u16	.	can't read "." as `u16`	write decimal digits, as `str` does: `-42`
+u32	.	can't read "." as `u32`	write decimal digits, as `str` does: `-42`
+u64	.	can't read "." as `u64`	write decimal digits, as `str` does: `-42`
+f16	.	can't read "." as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	.	can't read "." as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	.	can't read "." as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	.	can't read "." as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	.	can't read "." as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	.	can't read "." as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	e5	can't read "e5" as `bool`	a `bool` is `true` or `false`
+i4	e5	can't read "e5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	e5	can't read "e5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	e5	can't read "e5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	e5	can't read "e5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	e5	can't read "e5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	e5	can't read "e5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	e5	can't read "e5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	e5	can't read "e5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	e5	can't read "e5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	e5	can't read "e5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	e5	can't read "e5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	e5	can't read "e5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	e5	can't read "e5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	e5	can't read "e5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	e5	can't read "e5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1e5.	can't read "1e5." as `bool`	a `bool` is `true` or `false`
+i4	1e5.	can't read "1e5." as `i4`	write decimal digits, as `str` does: `-42`
+i8	1e5.	can't read "1e5." as `i8`	write decimal digits, as `str` does: `-42`
+i16	1e5.	can't read "1e5." as `i16`	write decimal digits, as `str` does: `-42`
+i32	1e5.	can't read "1e5." as `i32`	write decimal digits, as `str` does: `-42`
+i64	1e5.	can't read "1e5." as `i64`	write decimal digits, as `str` does: `-42`
+u8	1e5.	can't read "1e5." as `u8`	write decimal digits, as `str` does: `-42`
+u16	1e5.	can't read "1e5." as `u16`	write decimal digits, as `str` does: `-42`
+u32	1e5.	can't read "1e5." as `u32`	write decimal digits, as `str` does: `-42`
+u64	1e5.	can't read "1e5." as `u64`	write decimal digits, as `str` does: `-42`
+f16	1e5.	can't read "1e5." as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1e5.	can't read "1e5." as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1e5.	can't read "1e5." as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1e5.	can't read "1e5." as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1e5.	can't read "1e5." as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1e5.	can't read "1e5." as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+i4	true	can't read "true" as `i4`	write decimal digits, as `str` does: `-42`
+i8	true	can't read "true" as `i8`	write decimal digits, as `str` does: `-42`
+i16	true	can't read "true" as `i16`	write decimal digits, as `str` does: `-42`
+i32	true	can't read "true" as `i32`	write decimal digits, as `str` does: `-42`
+i64	true	can't read "true" as `i64`	write decimal digits, as `str` does: `-42`
+u8	true	can't read "true" as `u8`	write decimal digits, as `str` does: `-42`
+u16	true	can't read "true" as `u16`	write decimal digits, as `str` does: `-42`
+u32	true	can't read "true" as `u32`	write decimal digits, as `str` does: `-42`
+u64	true	can't read "true" as `u64`	write decimal digits, as `str` does: `-42`
+f16	true	can't read "true" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	true	can't read "true" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	true	can't read "true" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	true	can't read "true" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	true	can't read "true" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	true	can't read "true" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+i4	false	can't read "false" as `i4`	write decimal digits, as `str` does: `-42`
+i8	false	can't read "false" as `i8`	write decimal digits, as `str` does: `-42`
+i16	false	can't read "false" as `i16`	write decimal digits, as `str` does: `-42`
+i32	false	can't read "false" as `i32`	write decimal digits, as `str` does: `-42`
+i64	false	can't read "false" as `i64`	write decimal digits, as `str` does: `-42`
+u8	false	can't read "false" as `u8`	write decimal digits, as `str` does: `-42`
+u16	false	can't read "false" as `u16`	write decimal digits, as `str` does: `-42`
+u32	false	can't read "false" as `u32`	write decimal digits, as `str` does: `-42`
+u64	false	can't read "false" as `u64`	write decimal digits, as `str` does: `-42`
+f16	false	can't read "false" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	false	can't read "false" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	false	can't read "false" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	false	can't read "false" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	false	can't read "false" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	false	can't read "false" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	True	can't read "True" as `bool`	a `bool` is `true` or `false`
+i4	True	can't read "True" as `i4`	write decimal digits, as `str` does: `-42`
+i8	True	can't read "True" as `i8`	write decimal digits, as `str` does: `-42`
+i16	True	can't read "True" as `i16`	write decimal digits, as `str` does: `-42`
+i32	True	can't read "True" as `i32`	write decimal digits, as `str` does: `-42`
+i64	True	can't read "True" as `i64`	write decimal digits, as `str` does: `-42`
+u8	True	can't read "True" as `u8`	write decimal digits, as `str` does: `-42`
+u16	True	can't read "True" as `u16`	write decimal digits, as `str` does: `-42`
+u32	True	can't read "True" as `u32`	write decimal digits, as `str` does: `-42`
+u64	True	can't read "True" as `u64`	write decimal digits, as `str` does: `-42`
+f16	True	can't read "True" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	True	can't read "True" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	True	can't read "True" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	True	can't read "True" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	True	can't read "True" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	True	can't read "True" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	tru	can't read "tru" as `bool`	a `bool` is `true` or `false`
+i4	tru	can't read "tru" as `i4`	write decimal digits, as `str` does: `-42`
+i8	tru	can't read "tru" as `i8`	write decimal digits, as `str` does: `-42`
+i16	tru	can't read "tru" as `i16`	write decimal digits, as `str` does: `-42`
+i32	tru	can't read "tru" as `i32`	write decimal digits, as `str` does: `-42`
+i64	tru	can't read "tru" as `i64`	write decimal digits, as `str` does: `-42`
+u8	tru	can't read "tru" as `u8`	write decimal digits, as `str` does: `-42`
+u16	tru	can't read "tru" as `u16`	write decimal digits, as `str` does: `-42`
+u32	tru	can't read "tru" as `u32`	write decimal digits, as `str` does: `-42`
+u64	tru	can't read "tru" as `u64`	write decimal digits, as `str` does: `-42`
+f16	tru	can't read "tru" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	tru	can't read "tru" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	tru	can't read "tru" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	tru	can't read "tru" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	tru	can't read "tru" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	tru	can't read "tru" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	truee	can't read "truee" as `bool`	a `bool` is `true` or `false`
+i4	truee	can't read "truee" as `i4`	write decimal digits, as `str` does: `-42`
+i8	truee	can't read "truee" as `i8`	write decimal digits, as `str` does: `-42`
+i16	truee	can't read "truee" as `i16`	write decimal digits, as `str` does: `-42`
+i32	truee	can't read "truee" as `i32`	write decimal digits, as `str` does: `-42`
+i64	truee	can't read "truee" as `i64`	write decimal digits, as `str` does: `-42`
+u8	truee	can't read "truee" as `u8`	write decimal digits, as `str` does: `-42`
+u16	truee	can't read "truee" as `u16`	write decimal digits, as `str` does: `-42`
+u32	truee	can't read "truee" as `u32`	write decimal digits, as `str` does: `-42`
+u64	truee	can't read "truee" as `u64`	write decimal digits, as `str` does: `-42`
+f16	truee	can't read "truee" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	truee	can't read "truee" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	truee	can't read "truee" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	truee	can't read "truee" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	truee	can't read "truee" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	truee	can't read "truee" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	-0	can't read "-0" as `bool`	a `bool` is `true` or `false`
+bool	+-0	can't read "+-0" as `bool`	a `bool` is `true` or `false`
+f16	+-0	can't read "+-0" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	+-0	can't read "+-0" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	+-0	can't read "+-0" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	+-0	can't read "+-0" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	+-0	can't read "+-0" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	+-0	can't read "+-0" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	-0.0	can't read "-0.0" as `bool`	a `bool` is `true` or `false`
+i4	-0.0	can't read "-0.0" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-0.0	can't read "-0.0" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-0.0	can't read "-0.0" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-0.0	can't read "-0.0" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-0.0	can't read "-0.0" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-0.0	can't read "-0.0" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-0.0	can't read "-0.0" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-0.0	can't read "-0.0" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-0.0	can't read "-0.0" as `u64`	write decimal digits, as `str` does: `-42`
+bool	-0e5	can't read "-0e5" as `bool`	a `bool` is `true` or `false`
+i4	-0e5	can't read "-0e5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-0e5	can't read "-0e5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-0e5	can't read "-0e5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-0e5	can't read "-0e5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-0e5	can't read "-0e5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-0e5	can't read "-0e5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-0e5	can't read "-0e5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-0e5	can't read "-0e5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-0e5	can't read "-0e5" as `u64`	write decimal digits, as `str` does: `-42`
+bool	0e999999999999999999999	can't read "0e999999999999999999999" as `bool`	a `bool` is `true` or `false`
+i4	0e999999999999999999999	can't read "0e999999999999999999999" as `i4`	write decimal digits, as `str` does: `-42`
+i8	0e999999999999999999999	can't read "0e999999999999999999999" as `i8`	write decimal digits, as `str` does: `-42`
+i16	0e999999999999999999999	can't read "0e999999999999999999999" as `i16`	write decimal digits, as `str` does: `-42`
+i32	0e999999999999999999999	can't read "0e999999999999999999999" as `i32`	write decimal digits, as `str` does: `-42`
+i64	0e999999999999999999999	can't read "0e999999999999999999999" as `i64`	write decimal digits, as `str` does: `-42`
+u8	0e999999999999999999999	can't read "0e999999999999999999999" as `u8`	write decimal digits, as `str` does: `-42`
+u16	0e999999999999999999999	can't read "0e999999999999999999999" as `u16`	write decimal digits, as `str` does: `-42`
+u32	0e999999999999999999999	can't read "0e999999999999999999999" as `u32`	write decimal digits, as `str` does: `-42`
+u64	0e999999999999999999999	can't read "0e999999999999999999999" as `u64`	write decimal digits, as `str` does: `-42`
+bool	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `bool`	a `bool` is `true` or `false`
+i4	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-1e-999999999999999999999	can't read "-1e-999999999999999999999" as `u64`	write decimal digits, as `str` does: `-42`
+bool	1e999999999999999999999	can't read "1e999999999999999999999" as `bool`	a `bool` is `true` or `false`
+i4	1e999999999999999999999	can't read "1e999999999999999999999" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1e999999999999999999999	can't read "1e999999999999999999999" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1e999999999999999999999	can't read "1e999999999999999999999" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1e999999999999999999999	can't read "1e999999999999999999999" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1e999999999999999999999	can't read "1e999999999999999999999" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1e999999999999999999999	can't read "1e999999999999999999999" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1e999999999999999999999	can't read "1e999999999999999999999" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1e999999999999999999999	can't read "1e999999999999999999999" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1e999999999999999999999	can't read "1e999999999999999999999" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1e999999999999999999999	"1e999999999999999999999" doesn't fit `f16`, whose largest finite value is 65504	
+bf16	1e999999999999999999999	"1e999999999999999999999" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f32	1e999999999999999999999	"1e999999999999999999999" doesn't fit `f32`, whose largest finite value is 3.4028235e38	
+f64	1e999999999999999999999	"1e999999999999999999999" doesn't fit `f64`, whose largest finite value is 1.7976931348623157e308	
+f8e4m3	1e999999999999999999999	"1e999999999999999999999" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	1e999999999999999999999	"1e999999999999999999999" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+i64	00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000	can't read "0000000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i64	100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e-2000	can't read "1000000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i64	0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001e2000	can't read "0.00000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i64	9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+bf16	9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f64	9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `f64`, whose largest finite value is 1.7976931348623157e308	
+f8e4m3	9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `f8e4m3`, whose largest finite value is 448	
+bool	infi	can't read "infi" as `bool`	a `bool` is `true` or `false`
+i4	infi	can't read "infi" as `i4`	write decimal digits, as `str` does: `-42`
+i8	infi	can't read "infi" as `i8`	write decimal digits, as `str` does: `-42`
+i16	infi	can't read "infi" as `i16`	write decimal digits, as `str` does: `-42`
+i32	infi	can't read "infi" as `i32`	write decimal digits, as `str` does: `-42`
+i64	infi	can't read "infi" as `i64`	write decimal digits, as `str` does: `-42`
+u8	infi	can't read "infi" as `u8`	write decimal digits, as `str` does: `-42`
+u16	infi	can't read "infi" as `u16`	write decimal digits, as `str` does: `-42`
+u32	infi	can't read "infi" as `u32`	write decimal digits, as `str` does: `-42`
+u64	infi	can't read "infi" as `u64`	write decimal digits, as `str` does: `-42`
+f16	infi	can't read "infi" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	infi	can't read "infi" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	infi	can't read "infi" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	infi	can't read "infi" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	infi	can't read "infi" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	infi	can't read "infi" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	infinity	can't read "infinity" as `bool`	a `bool` is `true` or `false`
+i4	infinity	can't read "infinity" as `i4`	write decimal digits, as `str` does: `-42`
+i8	infinity	can't read "infinity" as `i8`	write decimal digits, as `str` does: `-42`
+i16	infinity	can't read "infinity" as `i16`	write decimal digits, as `str` does: `-42`
+i32	infinity	can't read "infinity" as `i32`	write decimal digits, as `str` does: `-42`
+i64	infinity	can't read "infinity" as `i64`	write decimal digits, as `str` does: `-42`
+u8	infinity	can't read "infinity" as `u8`	write decimal digits, as `str` does: `-42`
+u16	infinity	can't read "infinity" as `u16`	write decimal digits, as `str` does: `-42`
+u32	infinity	can't read "infinity" as `u32`	write decimal digits, as `str` does: `-42`
+u64	infinity	can't read "infinity" as `u64`	write decimal digits, as `str` does: `-42`
+f16	infinity	can't read "infinity" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	infinity	can't read "infinity" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	infinity	can't read "infinity" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	infinity	can't read "infinity" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	infinity	can't read "infinity" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	infinity	can't read "infinity" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1_0	can't read "1_0" as `bool`	a `bool` is `true` or `false`
+i4	1_0	can't read "1_0" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1_0	can't read "1_0" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1_0	can't read "1_0" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1_0	can't read "1_0" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1_0	can't read "1_0" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1_0	can't read "1_0" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1_0	can't read "1_0" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1_0	can't read "1_0" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1_0	can't read "1_0" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1_0	can't read "1_0" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1_0	can't read "1_0" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1_0	can't read "1_0" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1_0	can't read "1_0" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1_0	can't read "1_0" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1_0	can't read "1_0" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	٣	can't read "٣" as `bool`	a `bool` is `true` or `false`
+i4	٣	can't read "٣" as `i4`	write decimal digits, as `str` does: `-42`
+i8	٣	can't read "٣" as `i8`	write decimal digits, as `str` does: `-42`
+i16	٣	can't read "٣" as `i16`	write decimal digits, as `str` does: `-42`
+i32	٣	can't read "٣" as `i32`	write decimal digits, as `str` does: `-42`
+i64	٣	can't read "٣" as `i64`	write decimal digits, as `str` does: `-42`
+u8	٣	can't read "٣" as `u8`	write decimal digits, as `str` does: `-42`
+u16	٣	can't read "٣" as `u16`	write decimal digits, as `str` does: `-42`
+u32	٣	can't read "٣" as `u32`	write decimal digits, as `str` does: `-42`
+u64	٣	can't read "٣" as `u64`	write decimal digits, as `str` does: `-42`
+f16	٣	can't read "٣" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	٣	can't read "٣" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	٣	can't read "٣" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	٣	can't read "٣" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	٣	can't read "٣" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	٣	can't read "٣" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `bool`	a `bool` is `true` or `false`
+i4	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `i4`	write decimal digits, as `str` does: `-42`
+i8	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `i8`	write decimal digits, as `str` does: `-42`
+i16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `i16`	write decimal digits, as `str` does: `-42`
+i32	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `i32`	write decimal digits, as `str` does: `-42`
+i64	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `i64`	write decimal digits, as `str` does: `-42`
+u8	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `u8`	write decimal digits, as `str` does: `-42`
+u16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `u16`	write decimal digits, as `str` does: `-42`
+u32	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `u32`	write decimal digits, as `str` does: `-42`
+u64	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `u64`	write decimal digits, as `str` does: `-42`
+f16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `bool`	a `bool` is `true` or `false`
+i4	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `i4`	write decimal digits, as `str` does: `-42`
+i8	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `i8`	write decimal digits, as `str` does: `-42`
+i16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `i16`	write decimal digits, as `str` does: `-42`
+i32	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `i32`	write decimal digits, as `str` does: `-42`
+i64	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `i64`	write decimal digits, as `str` does: `-42`
+u8	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `u8`	write decimal digits, as `str` does: `-42`
+u16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `u16`	write decimal digits, as `str` does: `-42`
+u32	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `u32`	write decimal digits, as `str` does: `-42`
+u64	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `u64`	write decimal digits, as `str` does: `-42`
+f16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	can't read "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `bool`	a `bool` is `true` or `false`
+i4	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `i4`	write decimal digits, as `str` does: `-42`
+i8	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `i8`	write decimal digits, as `str` does: `-42`
+i16	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `i16`	write decimal digits, as `str` does: `-42`
+i32	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `i32`	write decimal digits, as `str` does: `-42`
+i64	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `i64`	write decimal digits, as `str` does: `-42`
+u8	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `u8`	write decimal digits, as `str` does: `-42`
+u16	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `u16`	write decimal digits, as `str` does: `-42`
+u32	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `u32`	write decimal digits, as `str` does: `-42`
+u64	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `u64`	write decimal digits, as `str` does: `-42`
+f16	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	ääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `bool`	a `bool` is `true` or `false`
+i4	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i4`	write decimal digits, as `str` does: `-42`
+i8	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i8`	write decimal digits, as `str` does: `-42`
+i16	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i16`	write decimal digits, as `str` does: `-42`
+i32	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i32`	write decimal digits, as `str` does: `-42`
+i64	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i64`	write decimal digits, as `str` does: `-42`
+u8	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u8`	write decimal digits, as `str` does: `-42`
+u16	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u16`	write decimal digits, as `str` does: `-42`
+u32	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u32`	write decimal digits, as `str` does: `-42`
+u64	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u64`	write decimal digits, as `str` does: `-42`
+f16	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	äääääääääääääääääääääääääääääääääääääääää	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `bool`	a `bool` is `true` or `false`
+i4	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `i4`	write decimal digits, as `str` does: `-42`
+i8	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `i8`	write decimal digits, as `str` does: `-42`
+i16	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `i16`	write decimal digits, as `str` does: `-42`
+i32	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `i32`	write decimal digits, as `str` does: `-42`
+i64	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `i64`	write decimal digits, as `str` does: `-42`
+u8	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `u8`	write decimal digits, as `str` does: `-42`
+u16	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `u16`	write decimal digits, as `str` does: `-42`
+u32	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `u32`	write decimal digits, as `str` does: `-42`
+u64	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `u64`	write decimal digits, as `str` does: `-42`
+f16	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"	can't read "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"…" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	 1	can't read " 1" as `bool`	a `bool` is `true` or `false`
+i4	 1	can't read " 1" as `i4`	write decimal digits, as `str` does: `-42`
+i8	 1	can't read " 1" as `i8`	write decimal digits, as `str` does: `-42`
+i16	 1	can't read " 1" as `i16`	write decimal digits, as `str` does: `-42`
+i32	 1	can't read " 1" as `i32`	write decimal digits, as `str` does: `-42`
+i64	 1	can't read " 1" as `i64`	write decimal digits, as `str` does: `-42`
+u8	 1	can't read " 1" as `u8`	write decimal digits, as `str` does: `-42`
+u16	 1	can't read " 1" as `u16`	write decimal digits, as `str` does: `-42`
+u32	 1	can't read " 1" as `u32`	write decimal digits, as `str` does: `-42`
+u64	 1	can't read " 1" as `u64`	write decimal digits, as `str` does: `-42`
+f16	 1	can't read " 1" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	 1	can't read " 1" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	 1	can't read " 1" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	 1	can't read " 1" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	 1	can't read " 1" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	 1	can't read " 1" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1 	can't read "1 " as `bool`	a `bool` is `true` or `false`
+i4	1 	can't read "1 " as `i4`	write decimal digits, as `str` does: `-42`
+i8	1 	can't read "1 " as `i8`	write decimal digits, as `str` does: `-42`
+i16	1 	can't read "1 " as `i16`	write decimal digits, as `str` does: `-42`
+i32	1 	can't read "1 " as `i32`	write decimal digits, as `str` does: `-42`
+i64	1 	can't read "1 " as `i64`	write decimal digits, as `str` does: `-42`
+u8	1 	can't read "1 " as `u8`	write decimal digits, as `str` does: `-42`
+u16	1 	can't read "1 " as `u16`	write decimal digits, as `str` does: `-42`
+u32	1 	can't read "1 " as `u32`	write decimal digits, as `str` does: `-42`
+u64	1 	can't read "1 " as `u64`	write decimal digits, as `str` does: `-42`
+f16	1 	can't read "1 " as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1 	can't read "1 " as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1 	can't read "1 " as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1 	can't read "1 " as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1 	can't read "1 " as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1 	can't read "1 " as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	+-+5	can't read "+-+5" as `bool`	a `bool` is `true` or `false`
+i4	+-+5	can't read "+-+5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+-+5	can't read "+-+5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+-+5	can't read "+-+5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-+5	can't read "+-+5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-+5	can't read "+-+5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	+-+5	can't read "+-+5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+-+5	can't read "+-+5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+-+5	can't read "+-+5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+-+5	can't read "+-+5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	+-+5	can't read "+-+5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	+-+5	can't read "+-+5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	+-+5	can't read "+-+5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	+-+5	can't read "+-+5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	+-+5	can't read "+-+5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	+-+5	can't read "+-+5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1_000	can't read "1_000" as `bool`	a `bool` is `true` or `false`
+i4	1_000	can't read "1_000" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1_000	can't read "1_000" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1_000	can't read "1_000" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1_000	can't read "1_000" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1_000	can't read "1_000" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1_000	can't read "1_000" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1_000	can't read "1_000" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1_000	can't read "1_000" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1_000	can't read "1_000" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1_000	can't read "1_000" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1_000	can't read "1_000" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1_000	can't read "1_000" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1_000	can't read "1_000" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1_000	can't read "1_000" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1_000	can't read "1_000" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	0x10	can't read "0x10" as `bool`	a `bool` is `true` or `false`
+i4	0x10	can't read "0x10" as `i4`	write decimal digits, as `str` does: `-42`
+i8	0x10	can't read "0x10" as `i8`	write decimal digits, as `str` does: `-42`
+i16	0x10	can't read "0x10" as `i16`	write decimal digits, as `str` does: `-42`
+i32	0x10	can't read "0x10" as `i32`	write decimal digits, as `str` does: `-42`
+i64	0x10	can't read "0x10" as `i64`	write decimal digits, as `str` does: `-42`
+u8	0x10	can't read "0x10" as `u8`	write decimal digits, as `str` does: `-42`
+u16	0x10	can't read "0x10" as `u16`	write decimal digits, as `str` does: `-42`
+u32	0x10	can't read "0x10" as `u32`	write decimal digits, as `str` does: `-42`
+u64	0x10	can't read "0x10" as `u64`	write decimal digits, as `str` does: `-42`
+f16	0x10	can't read "0x10" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	0x10	can't read "0x10" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	0x10	can't read "0x10" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	0x10	can't read "0x10" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	0x10	can't read "0x10" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	0x10	can't read "0x10" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1.	can't read "1." as `bool`	a `bool` is `true` or `false`
+i4	1.	can't read "1." as `i4`	write decimal digits, as `str` does: `-42`
+i8	1.	can't read "1." as `i8`	write decimal digits, as `str` does: `-42`
+i16	1.	can't read "1." as `i16`	write decimal digits, as `str` does: `-42`
+i32	1.	can't read "1." as `i32`	write decimal digits, as `str` does: `-42`
+i64	1.	can't read "1." as `i64`	write decimal digits, as `str` does: `-42`
+u8	1.	can't read "1." as `u8`	write decimal digits, as `str` does: `-42`
+u16	1.	can't read "1." as `u16`	write decimal digits, as `str` does: `-42`
+u32	1.	can't read "1." as `u32`	write decimal digits, as `str` does: `-42`
+u64	1.	can't read "1." as `u64`	write decimal digits, as `str` does: `-42`
+f16	1.	can't read "1." as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1.	can't read "1." as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1.	can't read "1." as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1.	can't read "1." as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1.	can't read "1." as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1.	can't read "1." as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1.5.	can't read "1.5." as `bool`	a `bool` is `true` or `false`
+i4	1.5.	can't read "1.5." as `i4`	write decimal digits, as `str` does: `-42`
+i8	1.5.	can't read "1.5." as `i8`	write decimal digits, as `str` does: `-42`
+i16	1.5.	can't read "1.5." as `i16`	write decimal digits, as `str` does: `-42`
+i32	1.5.	can't read "1.5." as `i32`	write decimal digits, as `str` does: `-42`
+i64	1.5.	can't read "1.5." as `i64`	write decimal digits, as `str` does: `-42`
+u8	1.5.	can't read "1.5." as `u8`	write decimal digits, as `str` does: `-42`
+u16	1.5.	can't read "1.5." as `u16`	write decimal digits, as `str` does: `-42`
+u32	1.5.	can't read "1.5." as `u32`	write decimal digits, as `str` does: `-42`
+u64	1.5.	can't read "1.5." as `u64`	write decimal digits, as `str` does: `-42`
+f16	1.5.	can't read "1.5." as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1.5.	can't read "1.5." as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1.5.	can't read "1.5." as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1.5.	can't read "1.5." as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1.5.	can't read "1.5." as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1.5.	can't read "1.5." as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1e5.0	can't read "1e5.0" as `bool`	a `bool` is `true` or `false`
+i4	1e5.0	can't read "1e5.0" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1e5.0	can't read "1e5.0" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1e5.0	can't read "1e5.0" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1e5.0	can't read "1e5.0" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1e5.0	can't read "1e5.0" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1e5.0	can't read "1e5.0" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1e5.0	can't read "1e5.0" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1e5.0	can't read "1e5.0" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1e5.0	can't read "1e5.0" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1e5.0	can't read "1e5.0" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1e5.0	can't read "1e5.0" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1e5.0	can't read "1e5.0" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1e5.0	can't read "1e5.0" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1e5.0	can't read "1e5.0" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1e5.0	can't read "1e5.0" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	NaNN	can't read "NaNN" as `bool`	a `bool` is `true` or `false`
+i4	NaNN	can't read "NaNN" as `i4`	write decimal digits, as `str` does: `-42`
+i8	NaNN	can't read "NaNN" as `i8`	write decimal digits, as `str` does: `-42`
+i16	NaNN	can't read "NaNN" as `i16`	write decimal digits, as `str` does: `-42`
+i32	NaNN	can't read "NaNN" as `i32`	write decimal digits, as `str` does: `-42`
+i64	NaNN	can't read "NaNN" as `i64`	write decimal digits, as `str` does: `-42`
+u8	NaNN	can't read "NaNN" as `u8`	write decimal digits, as `str` does: `-42`
+u16	NaNN	can't read "NaNN" as `u16`	write decimal digits, as `str` does: `-42`
+u32	NaNN	can't read "NaNN" as `u32`	write decimal digits, as `str` does: `-42`
+u64	NaNN	can't read "NaNN" as `u64`	write decimal digits, as `str` does: `-42`
+f16	NaNN	can't read "NaNN" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	NaNN	can't read "NaNN" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	NaNN	can't read "NaNN" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	NaNN	can't read "NaNN" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	NaNN	can't read "NaNN" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	NaNN	can't read "NaNN" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	inff	can't read "inff" as `bool`	a `bool` is `true` or `false`
+i4	inff	can't read "inff" as `i4`	write decimal digits, as `str` does: `-42`
+i8	inff	can't read "inff" as `i8`	write decimal digits, as `str` does: `-42`
+i16	inff	can't read "inff" as `i16`	write decimal digits, as `str` does: `-42`
+i32	inff	can't read "inff" as `i32`	write decimal digits, as `str` does: `-42`
+i64	inff	can't read "inff" as `i64`	write decimal digits, as `str` does: `-42`
+u8	inff	can't read "inff" as `u8`	write decimal digits, as `str` does: `-42`
+u16	inff	can't read "inff" as `u16`	write decimal digits, as `str` does: `-42`
+u32	inff	can't read "inff" as `u32`	write decimal digits, as `str` does: `-42`
+u64	inff	can't read "inff" as `u64`	write decimal digits, as `str` does: `-42`
+f16	inff	can't read "inff" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	inff	can't read "inff" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	inff	can't read "inff" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	inff	can't read "inff" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	inff	can't read "inff" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	inff	can't read "inff" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	-in	can't read "-in" as `bool`	a `bool` is `true` or `false`
+i4	-in	can't read "-in" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-in	can't read "-in" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-in	can't read "-in" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-in	can't read "-in" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-in	can't read "-in" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-in	can't read "-in" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-in	can't read "-in" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-in	can't read "-in" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-in	can't read "-in" as `u64`	write decimal digits, as `str` does: `-42`
+f16	-in	can't read "-in" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	-in	can't read "-in" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	-in	can't read "-in" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	-in	can't read "-in" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	-in	can't read "-in" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	-in	can't read "-in" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	Inf	can't read "Inf" as `bool`	a `bool` is `true` or `false`
+i4	Inf	can't read "Inf" as `i4`	write decimal digits, as `str` does: `-42`
+i8	Inf	can't read "Inf" as `i8`	write decimal digits, as `str` does: `-42`
+i16	Inf	can't read "Inf" as `i16`	write decimal digits, as `str` does: `-42`
+i32	Inf	can't read "Inf" as `i32`	write decimal digits, as `str` does: `-42`
+i64	Inf	can't read "Inf" as `i64`	write decimal digits, as `str` does: `-42`
+u8	Inf	can't read "Inf" as `u8`	write decimal digits, as `str` does: `-42`
+u16	Inf	can't read "Inf" as `u16`	write decimal digits, as `str` does: `-42`
+u32	Inf	can't read "Inf" as `u32`	write decimal digits, as `str` does: `-42`
+u64	Inf	can't read "Inf" as `u64`	write decimal digits, as `str` does: `-42`
+f16	Inf	can't read "Inf" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	Inf	can't read "Inf" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	Inf	can't read "Inf" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	Inf	can't read "Inf" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	Inf	can't read "Inf" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	Inf	can't read "Inf" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	1,5	can't read "1,5" as `bool`	a `bool` is `true` or `false`
+i4	1,5	can't read "1,5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1,5	can't read "1,5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1,5	can't read "1,5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1,5	can't read "1,5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1,5	can't read "1,5" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1,5	can't read "1,5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1,5	can't read "1,5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1,5	can't read "1,5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1,5	can't read "1,5" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1,5	can't read "1,5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1,5	can't read "1,5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1,5	can't read "1,5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1,5	can't read "1,5" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1,5	can't read "1,5" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1,5	can't read "1,5" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	18446744073709551616	can't read "18446744073709551616" as `bool`	a `bool` is `true` or `false`
+i4	18446744073709551616	"18446744073709551616" doesn't fit `i4`, which holds -8 to 7	
+i8	18446744073709551616	"18446744073709551616" doesn't fit `i8`, which holds -128 to 127	
+i16	18446744073709551616	"18446744073709551616" doesn't fit `i16`, which holds -32768 to 32767	
+i32	18446744073709551616	"18446744073709551616" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i64	18446744073709551616	"18446744073709551616" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+u8	18446744073709551616	"18446744073709551616" doesn't fit `u8`, which holds 0 to 255	
+u16	18446744073709551616	"18446744073709551616" doesn't fit `u16`, which holds 0 to 65535	
+u32	18446744073709551616	"18446744073709551616" doesn't fit `u32`, which holds 0 to 4294967295	
+u64	18446744073709551616	"18446744073709551616" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+f16	18446744073709551616	"18446744073709551616" doesn't fit `f16`, whose largest finite value is 65504	
+f8e4m3	18446744073709551616	"18446744073709551616" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	18446744073709551616	"18446744073709551616" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	99999999999999999999999999999999999999999999999	can't read "9999999999999999999999999999999999999999…" as `bool`	a `bool` is `true` or `false`
+i4	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `i4`, which holds -8 to 7	
+i8	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `i8`, which holds -128 to 127	
+i16	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `i16`, which holds -32768 to 32767	
+i32	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i64	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+u8	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `u8`, which holds 0 to 255	
+u16	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `u16`, which holds 0 to 65535	
+u32	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `u32`, which holds 0 to 4294967295	
+u64	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+f16	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `f16`, whose largest finite value is 65504	
+bf16	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f32	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `f32`, whose largest finite value is 3.4028235e38	
+f8e4m3	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	99999999999999999999999999999999999999999999999	"9999999999999999999999999999999999999999…" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	-1	can't read "-1" as `bool`	a `bool` is `true` or `false`
+u8	-1	"-1" doesn't fit `u8`, which holds 0 to 255	
+u16	-1	"-1" doesn't fit `u16`, which holds 0 to 65535	
+u32	-1	"-1" doesn't fit `u32`, which holds 0 to 4294967295	
+u64	-1	"-1" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+bool	256	can't read "256" as `bool`	a `bool` is `true` or `false`
+i4	256	"256" doesn't fit `i4`, which holds -8 to 7	
+i8	256	"256" doesn't fit `i8`, which holds -128 to 127	
+u8	256	"256" doesn't fit `u8`, which holds 0 to 255	
+bool	1e309	can't read "1e309" as `bool`	a `bool` is `true` or `false`
+i4	1e309	can't read "1e309" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1e309	can't read "1e309" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1e309	can't read "1e309" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1e309	can't read "1e309" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1e309	can't read "1e309" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1e309	can't read "1e309" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1e309	can't read "1e309" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1e309	can't read "1e309" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1e309	can't read "1e309" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1e309	"1e309" doesn't fit `f16`, whose largest finite value is 65504	
+bf16	1e309	"1e309" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f32	1e309	"1e309" doesn't fit `f32`, whose largest finite value is 3.4028235e38	
+f64	1e309	"1e309" doesn't fit `f64`, whose largest finite value is 1.7976931348623157e308	
+f8e4m3	1e309	"1e309" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	1e309	"1e309" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	-1e99999999999999999999	can't read "-1e99999999999999999999" as `bool`	a `bool` is `true` or `false`
+i4	-1e99999999999999999999	can't read "-1e99999999999999999999" as `i4`	write decimal digits, as `str` does: `-42`
+i8	-1e99999999999999999999	can't read "-1e99999999999999999999" as `i8`	write decimal digits, as `str` does: `-42`
+i16	-1e99999999999999999999	can't read "-1e99999999999999999999" as `i16`	write decimal digits, as `str` does: `-42`
+i32	-1e99999999999999999999	can't read "-1e99999999999999999999" as `i32`	write decimal digits, as `str` does: `-42`
+i64	-1e99999999999999999999	can't read "-1e99999999999999999999" as `i64`	write decimal digits, as `str` does: `-42`
+u8	-1e99999999999999999999	can't read "-1e99999999999999999999" as `u8`	write decimal digits, as `str` does: `-42`
+u16	-1e99999999999999999999	can't read "-1e99999999999999999999" as `u16`	write decimal digits, as `str` does: `-42`
+u32	-1e99999999999999999999	can't read "-1e99999999999999999999" as `u32`	write decimal digits, as `str` does: `-42`
+u64	-1e99999999999999999999	can't read "-1e99999999999999999999" as `u64`	write decimal digits, as `str` does: `-42`
+f16	-1e99999999999999999999	"-1e99999999999999999999" doesn't fit `f16`, whose largest finite value is 65504	
+bf16	-1e99999999999999999999	"-1e99999999999999999999" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f32	-1e99999999999999999999	"-1e99999999999999999999" doesn't fit `f32`, whose largest finite value is 3.4028235e38	
+f64	-1e99999999999999999999	"-1e99999999999999999999" doesn't fit `f64`, whose largest finite value is 1.7976931348623157e308	
+f8e4m3	-1e99999999999999999999	"-1e99999999999999999999" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	-1e99999999999999999999	"-1e99999999999999999999" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	1.7976931348623159e308	can't read "1.7976931348623159e308" as `bool`	a `bool` is `true` or `false`
+i4	1.7976931348623159e308	can't read "1.7976931348623159e308" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1.7976931348623159e308	can't read "1.7976931348623159e308" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1.7976931348623159e308	can't read "1.7976931348623159e308" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1.7976931348623159e308	can't read "1.7976931348623159e308" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1.7976931348623159e308	can't read "1.7976931348623159e308" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1.7976931348623159e308	can't read "1.7976931348623159e308" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1.7976931348623159e308	can't read "1.7976931348623159e308" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1.7976931348623159e308	can't read "1.7976931348623159e308" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1.7976931348623159e308	can't read "1.7976931348623159e308" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1.7976931348623159e308	"1.7976931348623159e308" doesn't fit `f16`, whose largest finite value is 65504	
+bf16	1.7976931348623159e308	"1.7976931348623159e308" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f32	1.7976931348623159e308	"1.7976931348623159e308" doesn't fit `f32`, whose largest finite value is 3.4028235e38	
+f64	1.7976931348623159e308	"1.7976931348623159e308" doesn't fit `f64`, whose largest finite value is 1.7976931348623157e308	
+f8e4m3	1.7976931348623159e308	"1.7976931348623159e308" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	1.7976931348623159e308	"1.7976931348623159e308" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	3.4028236e38	can't read "3.4028236e38" as `bool`	a `bool` is `true` or `false`
+i4	3.4028236e38	can't read "3.4028236e38" as `i4`	write decimal digits, as `str` does: `-42`
+i8	3.4028236e38	can't read "3.4028236e38" as `i8`	write decimal digits, as `str` does: `-42`
+i16	3.4028236e38	can't read "3.4028236e38" as `i16`	write decimal digits, as `str` does: `-42`
+i32	3.4028236e38	can't read "3.4028236e38" as `i32`	write decimal digits, as `str` does: `-42`
+i64	3.4028236e38	can't read "3.4028236e38" as `i64`	write decimal digits, as `str` does: `-42`
+u8	3.4028236e38	can't read "3.4028236e38" as `u8`	write decimal digits, as `str` does: `-42`
+u16	3.4028236e38	can't read "3.4028236e38" as `u16`	write decimal digits, as `str` does: `-42`
+u32	3.4028236e38	can't read "3.4028236e38" as `u32`	write decimal digits, as `str` does: `-42`
+u64	3.4028236e38	can't read "3.4028236e38" as `u64`	write decimal digits, as `str` does: `-42`
+f16	3.4028236e38	"3.4028236e38" doesn't fit `f16`, whose largest finite value is 65504	
+bf16	3.4028236e38	"3.4028236e38" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f32	3.4028236e38	"3.4028236e38" doesn't fit `f32`, whose largest finite value is 3.4028235e38	
+f8e4m3	3.4028236e38	"3.4028236e38" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	3.4028236e38	"3.4028236e38" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	65520	can't read "65520" as `bool`	a `bool` is `true` or `false`
+i4	65520	"65520" doesn't fit `i4`, which holds -8 to 7	
+i8	65520	"65520" doesn't fit `i8`, which holds -128 to 127	
+i16	65520	"65520" doesn't fit `i16`, which holds -32768 to 32767	
+u8	65520	"65520" doesn't fit `u8`, which holds 0 to 255	
+f16	65520	"65520" doesn't fit `f16`, whose largest finite value is 65504	
+f8e4m3	65520	"65520" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	65520	"65520" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	465	can't read "465" as `bool`	a `bool` is `true` or `false`
+i4	465	"465" doesn't fit `i4`, which holds -8 to 7	
+i8	465	"465" doesn't fit `i8`, which holds -128 to 127	
+u8	465	"465" doesn't fit `u8`, which holds 0 to 255	
+f8e4m3	465	"465" doesn't fit `f8e4m3`, whose largest finite value is 448	
+bool	61440	can't read "61440" as `bool`	a `bool` is `true` or `false`
+i4	61440	"61440" doesn't fit `i4`, which holds -8 to 7	
+i8	61440	"61440" doesn't fit `i8`, which holds -128 to 127	
+i16	61440	"61440" doesn't fit `i16`, which holds -32768 to 32767	
+u8	61440	"61440" doesn't fit `u8`, which holds 0 to 255	
+f8e4m3	61440	"61440" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	61440	"61440" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	3.4e38	can't read "3.4e38" as `bool`	a `bool` is `true` or `false`
+i4	3.4e38	can't read "3.4e38" as `i4`	write decimal digits, as `str` does: `-42`
+i8	3.4e38	can't read "3.4e38" as `i8`	write decimal digits, as `str` does: `-42`
+i16	3.4e38	can't read "3.4e38" as `i16`	write decimal digits, as `str` does: `-42`
+i32	3.4e38	can't read "3.4e38" as `i32`	write decimal digits, as `str` does: `-42`
+i64	3.4e38	can't read "3.4e38" as `i64`	write decimal digits, as `str` does: `-42`
+u8	3.4e38	can't read "3.4e38" as `u8`	write decimal digits, as `str` does: `-42`
+u16	3.4e38	can't read "3.4e38" as `u16`	write decimal digits, as `str` does: `-42`
+u32	3.4e38	can't read "3.4e38" as `u32`	write decimal digits, as `str` does: `-42`
+u64	3.4e38	can't read "3.4e38" as `u64`	write decimal digits, as `str` does: `-42`
+f16	3.4e38	"3.4e38" doesn't fit `f16`, whose largest finite value is 65504	
+bf16	3.4e38	"3.4e38" doesn't fit `bf16`, whose largest finite value is 3.3895314e38	
+f8e4m3	3.4e38	"3.4e38" doesn't fit `f8e4m3`, whose largest finite value is 448	
+f8e5m2	3.4e38	"3.4e38" doesn't fit `f8e5m2`, whose largest finite value is 57344	
+bool	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `bool`	a `bool` is `true` or `false`
+i4	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `i4`	write decimal digits, as `str` does: `-42`
+i8	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `i8`	write decimal digits, as `str` does: `-42`
+i16	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `i16`	write decimal digits, as `str` does: `-42`
+i32	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `i32`	write decimal digits, as `str` does: `-42`
+i64	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `i64`	write decimal digits, as `str` does: `-42`
+u8	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `u8`	write decimal digits, as `str` does: `-42`
+u16	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `u16`	write decimal digits, as `str` does: `-42`
+u32	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `u32`	write decimal digits, as `str` does: `-42`
+u64	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `u64`	write decimal digits, as `str` does: `-42`
+f16	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	1234567890123456789012345678901234567890x	can't read "1234567890123456789012345678901234567890…" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bool	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `bool`	a `bool` is `true` or `false`
+i4	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i4`	write decimal digits, as `str` does: `-42`
+i8	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i8`	write decimal digits, as `str` does: `-42`
+i16	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i16`	write decimal digits, as `str` does: `-42`
+i32	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i32`	write decimal digits, as `str` does: `-42`
+i64	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `i64`	write decimal digits, as `str` does: `-42`
+u8	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u8`	write decimal digits, as `str` does: `-42`
+u16	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u16`	write decimal digits, as `str` does: `-42`
+u32	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u32`	write decimal digits, as `str` does: `-42`
+u64	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `u64`	write decimal digits, as `str` does: `-42`
+f16	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+bf16	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f32	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f64	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e4m3	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+f8e5m2	ääääääääääääääääääääääääääääääääääääääää🦀	can't read "ääääääääääääääääääääääääääääääääääääääää…" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
+i4	-9	"-9" doesn't fit `i4`, which holds -8 to 7	
+i4	-0000000000000000000000000000009	"-0000000000000000000000000000009" doesn't fit `i4`, which holds -8 to 7	
+i4	8	"8" doesn't fit `i4`, which holds -8 to 7	
+i4	+8	"+8" doesn't fit `i4`, which holds -8 to 7	
+i4	0000000000000000000000000000008	"0000000000000000000000000000008" doesn't fit `i4`, which holds -8 to 7	
+i4	70	"70" doesn't fit `i4`, which holds -8 to 7	
+i4	+70	"+70" doesn't fit `i4`, which holds -8 to 7	
+i4	00000000000000000000000000000070	"00000000000000000000000000000070" doesn't fit `i4`, which holds -8 to 7	
+i4	-80	"-80" doesn't fit `i4`, which holds -8 to 7	
+i4	-00000000000000000000000000000080	"-00000000000000000000000000000080" doesn't fit `i4`, which holds -8 to 7	
+i8	-129	"-129" doesn't fit `i8`, which holds -128 to 127	
+i8	-000000000000000000000000000000129	"-000000000000000000000000000000129" doesn't fit `i8`, which holds -128 to 127	
+i8	128	"128" doesn't fit `i8`, which holds -128 to 127	
+i8	+128	"+128" doesn't fit `i8`, which holds -128 to 127	
+i8	000000000000000000000000000000128	"000000000000000000000000000000128" doesn't fit `i8`, which holds -128 to 127	
+i8	1270	"1270" doesn't fit `i8`, which holds -128 to 127	
+i8	+1270	"+1270" doesn't fit `i8`, which holds -128 to 127	
+i8	0000000000000000000000000000001270	"0000000000000000000000000000001270" doesn't fit `i8`, which holds -128 to 127	
+i8	-1280	"-1280" doesn't fit `i8`, which holds -128 to 127	
+i8	-0000000000000000000000000000001280	"-0000000000000000000000000000001280" doesn't fit `i8`, which holds -128 to 127	
+i16	-32769	"-32769" doesn't fit `i16`, which holds -32768 to 32767	
+i16	-00000000000000000000000000000032769	"-00000000000000000000000000000032769" doesn't fit `i16`, which holds -32768 to 32767	
+i16	32768	"32768" doesn't fit `i16`, which holds -32768 to 32767	
+i16	+32768	"+32768" doesn't fit `i16`, which holds -32768 to 32767	
+i16	00000000000000000000000000000032768	"00000000000000000000000000000032768" doesn't fit `i16`, which holds -32768 to 32767	
+i16	327670	"327670" doesn't fit `i16`, which holds -32768 to 32767	
+i16	+327670	"+327670" doesn't fit `i16`, which holds -32768 to 32767	
+i16	000000000000000000000000000000327670	"000000000000000000000000000000327670" doesn't fit `i16`, which holds -32768 to 32767	
+i16	-327680	"-327680" doesn't fit `i16`, which holds -32768 to 32767	
+i16	-000000000000000000000000000000327680	"-000000000000000000000000000000327680" doesn't fit `i16`, which holds -32768 to 32767	
+i32	-2147483649	"-2147483649" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	-0000000000000000000000000000002147483649	"-000000000000000000000000000000214748364…" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	2147483648	"2147483648" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	+2147483648	"+2147483648" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	0000000000000000000000000000002147483648	"0000000000000000000000000000002147483648" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	21474836470	"21474836470" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	+21474836470	"+21474836470" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	00000000000000000000000000000021474836470	"0000000000000000000000000000002147483647…" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	-21474836480	"-21474836480" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i32	-00000000000000000000000000000021474836480	"-000000000000000000000000000000214748364…" doesn't fit `i32`, which holds -2147483648 to 2147483647	
+i64	-9223372036854775809	"-9223372036854775809" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	-0000000000000000000000000000009223372036854775809	"-000000000000000000000000000000922337203…" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	9223372036854775808	"9223372036854775808" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	+9223372036854775808	"+9223372036854775808" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	0000000000000000000000000000009223372036854775808	"0000000000000000000000000000009223372036…" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	92233720368547758070	"92233720368547758070" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	+92233720368547758070	"+92233720368547758070" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	00000000000000000000000000000092233720368547758070	"0000000000000000000000000000009223372036…" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	-92233720368547758080	"-92233720368547758080" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+i64	-00000000000000000000000000000092233720368547758080	"-000000000000000000000000000000922337203…" doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807	
+u8	-0000000000000000000000000000001	"-0000000000000000000000000000001" doesn't fit `u8`, which holds 0 to 255	
+u8	+256	"+256" doesn't fit `u8`, which holds 0 to 255	
+u8	000000000000000000000000000000256	"000000000000000000000000000000256" doesn't fit `u8`, which holds 0 to 255	
+u8	2550	"2550" doesn't fit `u8`, which holds 0 to 255	
+u8	+2550	"+2550" doesn't fit `u8`, which holds 0 to 255	
+u8	0000000000000000000000000000002550	"0000000000000000000000000000002550" doesn't fit `u8`, which holds 0 to 255	
+u16	-0000000000000000000000000000001	"-0000000000000000000000000000001" doesn't fit `u16`, which holds 0 to 65535	
+u16	65536	"65536" doesn't fit `u16`, which holds 0 to 65535	
+u16	+65536	"+65536" doesn't fit `u16`, which holds 0 to 65535	
+u16	00000000000000000000000000000065536	"00000000000000000000000000000065536" doesn't fit `u16`, which holds 0 to 65535	
+u16	655350	"655350" doesn't fit `u16`, which holds 0 to 65535	
+u16	+655350	"+655350" doesn't fit `u16`, which holds 0 to 65535	
+u16	000000000000000000000000000000655350	"000000000000000000000000000000655350" doesn't fit `u16`, which holds 0 to 65535	
+u32	-0000000000000000000000000000001	"-0000000000000000000000000000001" doesn't fit `u32`, which holds 0 to 4294967295	
+u32	4294967296	"4294967296" doesn't fit `u32`, which holds 0 to 4294967295	
+u32	+4294967296	"+4294967296" doesn't fit `u32`, which holds 0 to 4294967295	
+u32	0000000000000000000000000000004294967296	"0000000000000000000000000000004294967296" doesn't fit `u32`, which holds 0 to 4294967295	
+u32	42949672950	"42949672950" doesn't fit `u32`, which holds 0 to 4294967295	
+u32	+42949672950	"+42949672950" doesn't fit `u32`, which holds 0 to 4294967295	
+u32	00000000000000000000000000000042949672950	"0000000000000000000000000000004294967295…" doesn't fit `u32`, which holds 0 to 4294967295	
+u64	-0000000000000000000000000000001	"-0000000000000000000000000000001" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+u64	+18446744073709551616	"+18446744073709551616" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+u64	00000000000000000000000000000018446744073709551616	"0000000000000000000000000000001844674407…" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+u64	184467440737095516150	"184467440737095516150" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+u64	+184467440737095516150	"+184467440737095516150" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+u64	000000000000000000000000000000184467440737095516150	"0000000000000000000000000000001844674407…" doesn't fit `u64`, which holds 0 to 18446744073709551615	

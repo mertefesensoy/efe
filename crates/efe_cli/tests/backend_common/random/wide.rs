@@ -138,6 +138,7 @@ fn deals() -> Vec<Deal> {
         }
     }
     out.extend([F32, F64].map(|ty| Deal::Adapt(ty, Real)));
+    out.extend([F32, F64].map(|ty| Deal::Value(Form::From(U64), ty)));
     out.push(Deal::Adapt(Real, Whole));
     for ty in [Bool, Str, Unit] {
         out.extend([Deal::Value(Form::If, ty), Deal::Global(ty)]);
@@ -634,7 +635,8 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
         open(format!("{text}{}", ty.suffix()))
     }
 
-    /// For the ops whose faults show with a few floats only: a 0, and for `%` two numbers that are far apart.
+    /// For the ops whose faults show with a few numbers only: a 0, one between -1 and -0.5, two that are
+    /// far apart for `%`, and a `u64` just above the middle of two floats.
     pub(super) fn special(&mut self, form: Form, ty: Ty) -> Option<Text> {
         if self.wide.is_none() || !ty.is_float() || self.dice.percent(50) {
             return None;
@@ -646,6 +648,17 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                 let a = self.dice.pick(&["1e9", "-1e16", "3e30", "123456789.5"]);
                 let b = self.dice.pick(&["3.0", "0.7", "-1e-3", "7e-9"]);
                 Some(open(format!("({zero} + {a}{suffix}) % {b}{suffix}")))
+            }
+            Form::Maths("ceil") => Some(whole(format!("ceil(-({zero} + 0.75{suffix}))"))),
+            // The last bit decides, and the backend halves a number from 2^63 on before it converts it.
+            Form::From(U64) if !ty.is_untyped() => {
+                let bit = if ty == F32 { 39 } else { 10 };
+                let of = (1_u64 << 63) + (1 << bit) + 1;
+                Some(whole(format!(
+                    "{}({of}_u64 + {})",
+                    ty.name(),
+                    self.zero(U64)
+                )))
             }
             _ => None,
         }

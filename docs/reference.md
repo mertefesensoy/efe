@@ -1769,10 +1769,10 @@ those 300 steps took 35 seconds, and the MNIST example took 6.4 seconds and not 
 The milestone is a training loss at most 2.309 nats (1.0 below the
 entropy) and a held-out loss at most 2.409 (0.9 below). The expected result
 is seed 0's, 1.9564474 and 2.104634. The run is deterministic on every system,
-so a change that moves them is a change to explain. **All numbers of this part
-were measured before 2027-01-01,** on Windows, when Efe still used the system's
-`exp` and `tanh`. Efe's own functions can differ from those in the last bit, so the last
-digits and the sampled passage may be others now. Seed 0 wrote:
+so a change that moves them is a change to explain. On 2027-01-01 seed 0 gave
+the same output, byte for byte, on Windows, Linux and macOS. On Windows all three
+seeds gave the same output before and after the change to Efe's own `exp` and `tanh`,
+here and for MNIST. Seed 0 writes:
 
 ```text
 e:
