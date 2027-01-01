@@ -80,13 +80,13 @@ pub fn code(xs: u64, i: u64) -> u64 {
 
 /// Its payload, with a count of its own if it is an object.
 pub fn payload(xs: u64, i: u64) -> u64 {
-    let p = at(xs, raw.load32(xs + 4), i);
+    let p = word(xs, raw.load32(xs + 4), i);
     if raw.load32(xs + 4) == 0 { raw.keep(p); }
     p
 }
 
-/// The payload as the list has it.
-fn at(xs: u64, tag: u64, i: u64) -> u64 {
+/// The payload as the list has it, without a count of its own.
+pub fn word(xs: u64, tag: u64, i: u64) -> u64 {
     let step = widths.step(tag);
     if step == 8 { return raw.load64(xs + 32 + i * 8); }
     if step == 1 { return widths.word(tag, raw.load8(xs + 32 + i)); }
@@ -220,7 +220,7 @@ pub fn remove(xs: u64, i_code: u64, i: u64) -> u64 {
     let tag = raw.load32(p + 4);
     let step = widths.step(tag);
     let n = raw.load64(p + 16) - 1;
-    let old = at(p, tag, i);
+    let old = word(p, tag, i);
     raw.copy(p + 32 + i * step, p + 32 + i * step + step, (n - i) * step);
     raw.store64(p + 16, n);
     if tag == 0 { raw.drop(old); }
@@ -232,7 +232,7 @@ pub fn set(xs: u64, i_code: u64, i: u64, code: u64, payload: u64) -> u64 {
     within(xs, i_code, i, raw.load64(xs + 16));
     let p = open(xs, raw.load64(xs + 16), code, payload);
     let tag = raw.load32(p + 4);
-    let old = at(p, tag, i);
+    let old = word(p, tag, i);
     put(p, tag, i, code, payload);
     if tag == 0 && old != 0 { raw.drop(old); }
     p

@@ -18,7 +18,8 @@ pub fn below(code: u64, i: u64) -> bool {
     wide.below(sign(code), i)
 }
 
-fn number(code: u64, i: u64) {
+/// Writes a whole number by its code and its payload.
+pub fn number(code: u64, i: u64) {
     if below(code, i) {
         output.byte(45);
     }

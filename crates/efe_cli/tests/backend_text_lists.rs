@@ -57,8 +57,8 @@ fn main() {
         let bytes = 32 + if step == 0 { 0 } else { most * step };
         assert!(bytes <= 1 << 47 && (step == 0 || bytes + step > 1 << 47));
         writeln!(want, "{tag} {step} {most} {bytes}").unwrap();
-        let sizes = (2..=32).map(|k| k * 16);
-        let larger = (0..11).flat_map(|e| (5..=8).map(move |k| (k * 128) << e));
+        let sizes = (2..=32_u64).map(|k| k * 16);
+        let larger = (0..11).flat_map(|e| (5..=8_u64).map(move |k| (k * 128) << e));
         for room in sizes.chain(larger) {
             let fits = (room - 32).checked_div(step).unwrap_or(most);
             writeln!(want, "{fits}").unwrap();
