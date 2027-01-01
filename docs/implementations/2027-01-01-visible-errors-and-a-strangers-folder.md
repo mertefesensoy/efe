@@ -26,12 +26,18 @@ Three gaps, the first two from the threat model:
 | `crates/efe_lexer/src/render.rs` | Message, label, hint and source line are visible. Padding and carets count the width of the visible form |
 | `crates/efe_interp/src/error.rs` | The path in `-->` and in `called from` is visible |
 | `crates/efe_interp/src/value.rs`, `interp.rs`, `ops.rs` | `idiv_as_float` takes a type or none, with words for none |
+| `crates/efe_lexer/src/quote.rs` | New. `one_line`: a quoted piece of the source on one line |
+| `crates/efe_check/src/` (six files), `crates/efe_parser/src/parser/exprs.rs` | Messages and hints quote the source through `one_line` |
+| `compiler/ir_check.efe` | The name and the text of an IR file are visible in its errors |
 | `crates/efe_cli/src/main.rs` | `shown` for every printed path. `source_at`: an output that is a source file |
-| `crates/efe_cli/src/modules.rs` | Visible names and paths. `read_module` refuses an import that isn't an ordinary file. `path_of`: the real path of a module |
+| `crates/efe_cli/src/modules.rs` | Visible names and paths. `read_module` refuses an import that isn't an ordinary file or has more than 64 MiB. `path_of`: the real path of a module |
 | `crates/efe_cli/src/native.rs` | Visible paths, options and reasons. The question about source files is now that of `main.rs` |
 | `runtime/report.efe` | The same rule for native programs, with the widths |
 | `runtime/fail.efe` | The words and the hint for a division without a type |
 | `crates/efe_cli/tests/hidden.rs`, `backend_run_hidden.rs`, `strangers_folder.rs` | New tests |
+| `crates/efe_cli/tests/hidden_places.rs`, `backend_run_hidden_places.rs`, `strangers_paths.rs` | New tests, from an independent check of this work |
+| `crates/efe_cli/tests/ir_reader.rs` | A file name with hidden characters |
+| `.github/workflows/ci.yml`, `.github/native-tests.sh` | The four files about names and paths run with their slow tests, and on Windows with each push |
 | `crates/efe_cli/tests/backend_run.rs`, `build.rs` | The new words, and the new size and hash of `primes.exe` |
 | `docs/security/threat-model.md` | Three holes became protections |
 
@@ -47,6 +53,11 @@ line stays, because the caret line has one in the same place. In a path, a name 
 | U+061C, U+200E, U+200F | Marks of direction |
 | U+202A to U+202E, U+2066 to U+2069 | Turning the direction, and its end |
 
+**Pieces of the source in a hint.** Some hints quote an expression, as in ``keep it: `a = push(a, 2)` ``. If it goes over several lines, its line
+ends and tabs are nothing that somebody has hidden. So `one_line` puts the piece on one line before it goes into the words. A piece with a comment, or
+with more than 60 characters after that, becomes `…`. A hidden character in the piece stays, and the renderer shows it. The checker has one
+function, `text`, that quotes, and it always goes through `one_line`.
+
 **Paths stay data until they are printed.** The same path is opened, compared and given to the build tool. So it is made visible only in the
 message.
 
@@ -54,8 +65,9 @@ message.
 Nothing there can fail a check or call itself: every read is below the length of the text, and a letter that is cut at the end counts
 with the bytes that there are. The tables and the backend didn't change.
 
-**Ordinary files.** `read_module` asks `std::fs::metadata` before it opens the file. That follows links. What exists and is neither a file
-nor a folder is refused. The question has to come first, since opening a pipe already waits. A missing file and a folder keep their
+**What an import may be.** `read_module` asks `std::fs::metadata` before it opens the file. That follows links. What is neither a file nor a folder
+is refused, and so is a file about which the system gives no answer. The question has to come first, since opening a pipe already waits. Then it reads at
+most 64 MiB and one byte. It doesn't trust the size that the system names, because files in `/proc` have none. A missing file and a folder keep their
 own messages. Only imports are asked. The file that the command names is read as in 0.1.0.
 
 **An output that is a source.** `source_at` compares real paths, after following links, of the output and of each file of the program. `efe ir`
@@ -79,14 +91,19 @@ position behind the end of the line has the width 1.
   nothing hidden in them.
 - **The first file may be a pipe or a device.** `efe run /dev/stdin` and `efe run <(…)` of a shell work in 0.1.0, and whoever types the
   command names the file. An earlier state of this branch refused them too, and was changed back.
+- **Not in `visible`:** a line end in a path or in a text at run time is something that nobody expects, so there it is still shown as `\u{a}`. Only
+  the places that quote the source know that a line end is harmless.
+- **64 MiB for an import** is far more than anybody writes by hand, and small enough to fit into memory. Programs that write Efe can go over it, and
+  then the message says so.
+- **`ir_check.efe` uses the longer list** of invisible characters that the IR reader already has, and not a third list.
 - **Not changed:** what a program prints, and the text of an `Err` that `main` returns. Programs put line ends into it on purpose.
 
 ## 6. Verification
 
 ```bash
 cargo test --release -p efe_lexer --lib
-cargo test --release -p efe_cli --test hidden --test strangers_folder
-cargo test --release -p efe_cli --test backend_run_hidden        # on Windows
+cargo test --release -p efe_cli --test hidden --test hidden_places --test strangers_folder --test strangers_paths -- --include-ignored
+cargo test --release -p efe_cli --test 'backend_run_hidden*' -- --include-ignored   # on Windows
 cargo test --release -p efe_cli --test backend_run a_division_becomes_no_float   # on Windows
 ```
 
@@ -105,7 +122,9 @@ cargo test --release -p efe_cli --test backend_run a_division_becomes_no_float  
   form, but no test reaches them.
 - A panic of Rust prints its own text, past all of this.
 - The old behaviour of `efe build` in a folder whose name isn't valid UTF-8, as said above, was only read.
-- An ordinary file may still be as large as it likes.
+- On Windows, that the system gives no answer for `NUL` was seen with a small script, and that Efe then refuses it was only read. `CON` was only read.
+- A file that the system calls ordinary can still wait while it is read, such as `/proc/kmsg` on Linux. This was only read.
+- On macOS, `efe ir /dev/stdin -o app.efe < app.efe` still replaces the source. It was seen in a run of the independent check.
 - The first file can still be a pipe that nobody writes to, or `/dev/zero`. No test tries that, since the command would not end.
 
 ## 7. Related Docs
