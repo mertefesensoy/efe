@@ -109,7 +109,7 @@ fn nodes() -> str {
             + f\"  .quad {if k < 20 { k } else { 0 }}, 0, 0\\n\";
     }
     for k in 0..24 {
-        out = out + label(k + 24) + f\":\\n  .long 0, 6\\n  .quad type.0\\n  .long {flags(k) + 8}, 1\\n  .quad 0, \" + label(k)
+        out = out + label(k + 24) + f\":\\n  .long 0, 6\\n  .quad type.0\\n  .long {flags(k) + 8}, 1\\n  .quad 0\\n  .quad \" + label(k)
             + \"\\n  .quad 0\\n\";
     }
     for k in 0..24 {
