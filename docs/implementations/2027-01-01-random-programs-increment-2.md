@@ -30,8 +30,8 @@ types and more forms. What only the second kind has stands in `wide.rs`.
 **What a program has to have is dealt.** `deals()` lists each form with each type, `faults()` each error. The seeds n and n + 1 share both lists: an even seed gets the even entries, and an
 odd seed the odd ones. A form is the first thing in a function that case 0 runs, before anything could leave the function, so it is compiled and it runs. An error has a case of its own. Around them chance decides.
 
-**Some values are dealt too,** because chance seldom finds them: a number that is outside of a type by exactly 1, `-(0.0)`, `ceil` of a number between -1 and 0, `%` of two floats that are far apart, and `>>` of a number below 0
-without a type. The first run with planted faults didn't find these.
+**Some values are dealt too,** because chance seldom finds them: a number that is outside of a type by exactly 1, `-(0.0)`, `ceil` of a number between -1 and -0.5, `%` of two floats that are far apart, `>>` of a number below 0
+without a type, and a `u64` just above the middle of two floats. Runs with planted faults didn't find these before.
 
 **The tests don't trust the lists.** `forms.efe` reads the IR of two programs and compares it with `PROGRAM_OPS` and `PROGRAM_TYPES` in `covered.efe`. `ERRORS` in `backend_text_random.rs` names a message for each report of
 `runtime/fail.efe`. So a form that somebody adds to the backend and not to the generator fails a test.
@@ -41,7 +41,7 @@ without a type. The first run with planted faults didn't find these.
 **An error is planned with its text.** The generator knows how each message starts and what else it has. The interpreter has to give that message, and then the native program has to give the same bytes.
 
 **If a case differs,** `shrink` looks for a small program that differs in the same way: the same two statuses, and the same of stdout and stderr. It drops what nothing names and half of a block at once, then a quarter and so on, then single statements, and then it puts a part of an
-expression in place of the whole. What the checker refuses is never run. It stops after four minutes at the latest.
+expression in place of the whole. It starts inside of `main`, which calls the functions of every case. What the checker refuses is never run. It stops after four minutes at the latest.
 
 **If Windows had to end a program,** the log on GitHub gets the seed, the case and the status, and no program. Such a program may show a fault in security, and the log is public.
 
@@ -70,7 +70,35 @@ Where nothing may fail, each operand is brought into a range from which the op c
 
 ## 6. Verification
 
-RESULTS
+```
+cargo test --release -p efe_cli --test backend_text_random                       # every system
+cargo test --release -p efe_cli --test backend_run_random                        # Windows: the seeds 1 and 2
+EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run_random     # others
+```
+
+All of it ran on GitHub, with Rust 1.95 in release. Nothing was built on a laptop.
+
+FINAL
+
+### Runs that were red
+
+None of them showed a fault of the product. Each one showed a fault of these tests.
+
+| Run | What it showed | What changed |
+|---|---|---|
+| 53147054779 | Two tests: the hashes weren't pinned yet, and `ERRORS` had 2147483648 where `2 ** 32` in an `i32` names 4294967296 | The hashes, and the number in the test. 4294967296 is the right result of the power |
+| 53152796588 | The hashes of a changed generator, a clippy warning, and the small program was too long: empty lines and a statement over two lines stayed | The search joins such a statement and drops empty lines |
+| 53153911704 | Only the hashes of a changed generator | The hashes |
+| 53158802829 | It didn't compile: `ERRORS` had 52 entries and its type said 51 | The number |
+| 53159268901 | The hashes, and the small program was too long. The only `^` stood in an argument of another type than its `let`, so nothing shorter passed the checker | The search also drops the type of the `let` |
+| 53169441013 | A new check of the search itself: it cut `f(b, c ^ d)` into `b`, `c` and `d`, and never tried `c ^ d` | It tries each argument as a whole too |
+| 53178037383 | Only the hashes of a changed generator | The hashes |
+
+### Not checked
+
+- The sizes of the types and limits are those of x86-64 on Windows. Nothing ran on another processor.
+- A fault that the interpreter and the native program share stays hidden, except for the text of an error.
+- The random programs have no texts that are joined, no lists, no tensors and no objects. These are not in increment 2.
 
 ## 7. Related Docs
 
