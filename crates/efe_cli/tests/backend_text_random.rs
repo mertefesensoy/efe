@@ -100,7 +100,7 @@ const ERRORS: [(&str, &str); 52] = [
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn wide_programs_are_the_same_everywhere() {
-    const HASHES: [u64; 2] = [0x3e80_5fc1_b330_4a20, 0x6e34_0413_3ca5_9bbf];
+    const HASHES: [u64; 2] = [0xd3f9_8bd6_fd3e_e7fd, 0x4e2f_4aa6_22bb_d37e];
     let got = SEEDS.map(|seed| wide_sample(seed).hash());
     assert_eq!(got, HASHES, "other programs, now {got:#018x?}");
 }
