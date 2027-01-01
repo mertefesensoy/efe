@@ -340,6 +340,58 @@ fn main(args: list[str]) {{
     }
 }
 
+/// Powers that random arguments rarely reach: results at both ends of the range, bases next to 1 with
+/// very large exponents, and the exponents where odd and even end.
+#[test]
+fn powers_at_the_ends_give_the_bits_of_the_efe_files() {
+    let mut body = String::new();
+    for (t, results, near_one, odd) in [
+        (
+            "f64",
+            [(-746.0, -707.0), (708.5, 710.5)],
+            "f64_from_bits((0x3FF0000000000000 - 32) + (random(N, i) & 63))",
+            "f64_from_bits(0x4330000000000000 | (random(N, i + 1) >> 12))",
+        ),
+        (
+            "f32",
+            [(-104.5, -87.0), (88.0, 89.5)],
+            "f32_from_bits(u32((0x3F800000 - 32) + (random(N, i) & 63)))",
+            "f32_from_bits(u32(0x4B000000 | (random(N, i + 1) >> 41)))",
+        ),
+    ] {
+        for (low, high) in results {
+            let _ = writeln!(
+                body,
+                "        {{
+            let x = between(random(N, i), 1.5, 1000.0);
+            let y = between(random(N, i + 1000), {low:?}, {high:?}) / log(x);
+            pow_{t}({t}(x), {t}(y));
+            pow_{t}({t}(1.0 / x), {t}(-y));
+        }}"
+            );
+        }
+        let large = if t == "f64" {
+            "1e13, 1e20"
+        } else {
+            "1e6, 1e11"
+        };
+        let _ = writeln!(
+            body,
+            "        pow_{t}({near_one}, {t}(between(random(N, i + 2), {large})));
+        pow_{t}(-{near_one}, {odd});
+        pow_{t}(-{near_one}, -{odd});"
+        );
+    }
+    let entry = format!(
+        "{TOOLS}{}fn main(args: list[str]) {{\n    for i in 0..{ROUNDS} {{\n{}    }}\n}}\n",
+        comparisons(),
+        body.replace("random(N,", &format!("random({N},"))
+    );
+    let counts = compared(&run(&compile(true, &entry), &[], 0));
+    assert_eq!(counts.len(), 2, "{counts:?}");
+    assert!(counts.values().all(|n| *n == 7 * ROUNDS * N), "{counts:?}");
+}
+
 /// The files as they are, one number at a time. This is what a native program runs.
 #[test]
 fn the_scalar_form_gives_the_same_bits() {
@@ -706,10 +758,10 @@ fn every_system_prints_the_same() {
 /// The sources of every crate, without their unit tests.
 #[test]
 fn nothing_calls_the_platforms_math_library() {
-    const CALLS: [&str; 24] = [
+    const CALLS: [&str; 27] = [
         "exp", "exp2", "exp_m1", "ln", "ln_1p", "log", "log2", "log10", "sin", "cos", "tan",
         "sin_cos", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "powf", "powi", "cbrt",
-        "hypot", "mul_add",
+        "hypot", "mul_add", "asinh", "acosh", "atanh",
     ];
     let crates = std::fs::read_dir(root().join("crates")).expect("read the crates");
     let mut folders: Vec<PathBuf> = crates
@@ -739,12 +791,11 @@ fn nothing_calls_the_platforms_math_library() {
                 let line = line.split("//").next().unwrap_or_default();
                 for call in CALLS {
                     let method = line.contains(&format!(".{call}("));
-                    let named = ["f32", "f64"].iter().any(|t| {
-                        let path = format!("{t}::{call}");
-                        line.split(&path).skip(1).any(|rest| {
-                            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
-                        })
-                    });
+                    // `f64::exp`, and `<f64>::exp` too. `math::exp64` goes on with a digit.
+                    let named = line
+                        .split(&format!("::{call}"))
+                        .skip(1)
+                        .any(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
                     if method || named {
                         let _ = writeln!(found, "{}:{}: {line}", path.display(), n + 1);
                     }

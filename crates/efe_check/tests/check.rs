@@ -924,6 +924,22 @@ fn a_narrow_literal_beside_the_overflow_midpoint_is_judged_exactly() {
     one_error("let B: bf16 = 339617752923046005526922703901628039168;");
 }
 
+/// A constant is an `f64` first. The limit is the middle between the type's largest number and the
+/// next step, and on the middle the even one decides: only 464 goes back, to 448.
+#[test]
+fn a_constant_beside_the_overflow_midpoint_is_judged_by_its_value() {
+    for (t, fits, too_large) in [
+        ("f16", "65519.99999999999", "65520.0"),
+        ("bf16", "3.3961775292304e38", "3.3961775292305e38"),
+        ("f8e5m2", "61439.99999999999", "61440.0"),
+        ("f8e4m3", "464.0", "464.0000000000001"),
+    ] {
+        let program = |c: &str| format!("let C = {c};\nfn f(x: {t}) -> {t} {{ x + C }}");
+        clean(&program(fits));
+        one_error(&program(too_large));
+    }
+}
+
 #[test]
 fn a_literal_must_stay_within_its_float_types_finite_range() {
     // Decision 79: beyond the largest finite value is an error naming it.
