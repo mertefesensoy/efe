@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        part: [1, 9, 31]
+        part: [1, 9, 23, 40]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +49,7 @@ jobs:
             elif grep -q "Windows ended the native program" out.txt; then echo "FAULT $k found by running, a crash: $what"
             else echo "FAULT $k breaks the build or a check: $what"; fi
             git checkout -q -- compiler runtime
-            cat search.log
+            cat search.log; grep -n -A45 "efe, smaller" out.txt | head -60
           done
   linux:
     runs-on: ubuntu-latest
@@ -61,7 +61,7 @@ jobs:
       - run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
           rustup default "$RUST_VERSION"
-      - run: cargo clippy --locked -p efe_cli --test backend_text_random --test backend_text -- -D warnings || true
+      - run: cargo clippy --locked -p efe_cli --test backend_text_random --test backend_text -- -D warnings
       - id: build
         run: cargo test --release --locked -p efe_cli --test backend_text_random --test backend_text --no-run
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}

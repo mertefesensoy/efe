@@ -167,36 +167,41 @@ fn shows_nan(f: &Lowered) -> bool {
     found && !f.name.ends_with("bits32") && !f.name.ends_with("bits64")
 }
 
-/// The files without the functions and globals that nothing names.
+/// The files without the functions and globals that `main` can't get to. Some call each other in a circle,
+/// so it isn't enough to look for names that stand nowhere else.
 fn unused(mut files: Files) -> Files {
-    loop {
-        let before = files.clone();
-        for file in [0, 1] {
-            for unit in top(&files.0[file]).into_iter().rev() {
-                let first = files.0[file][unit.start].as_str();
-                let first = first.strip_prefix("pub ").unwrap_or(first);
-                let name = first
-                    .strip_prefix("fn ")
-                    .or(first.strip_prefix("let "))
-                    .map(|rest| word(rest).to_owned());
-                let Some(name) = name.filter(|n| n != "main") else {
-                    continue;
-                };
-                let named = files.0.iter().enumerate().any(|(f, lines)| {
-                    lines
-                        .iter()
-                        .enumerate()
-                        .any(|(n, line)| !(f == file && unit.contains(&n)) && has(line, &name))
-                });
-                if !named {
-                    files.0[file].drain(unit);
-                }
+    // Each function and global: its file, its lines, and whether something that stays names it.
+    let mut all: Vec<(usize, Range<usize>, String, bool)> = Vec::new();
+    for file in [0, 1] {
+        for unit in top(&files.0[file]) {
+            let first = files.0[file][unit.start].as_str();
+            let first = first.strip_prefix("pub ").unwrap_or(first);
+            let name = first.strip_prefix("fn ").or(first.strip_prefix("let "));
+            if let Some(name) = name.map(word) {
+                all.push((file, unit, name.to_owned(), name == "main"));
             }
         }
-        if files == before {
-            return files;
+    }
+    let mut todo: Vec<usize> = (0..all.len()).filter(|&n| all[n].3).collect();
+    if todo.is_empty() {
+        return files;
+    }
+    while let Some(n) = todo.pop() {
+        let lines = files.0[all[n].0][all[n].1.clone()].iter();
+        let words: HashSet<&str> = lines
+            .flat_map(|l| l.split(|c: char| !(c.is_alphanumeric() || c == '_')))
+            .collect();
+        for (k, other) in all.iter_mut().enumerate() {
+            if !other.3 && words.contains(other.2.as_str()) {
+                other.3 = true;
+                todo.push(k);
+            }
         }
     }
+    for (file, unit, _, _) in all.into_iter().rev().filter(|u| !u.3) {
+        files.0[file].drain(unit);
+    }
+    files
 }
 
 struct Work<'a> {
@@ -430,12 +435,6 @@ fn word(text: &str) -> &str {
     &text[..end.unwrap_or(text.len())]
 }
 
-/// Whether a line has this name as a whole word.
-fn has(line: &str, name: &str) -> bool {
-    line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|w| w == name)
-}
-
 // ----- Parts of a line -----
 
 /// The line with one expression less, the shortest first. Most of these aren't even a program.
@@ -586,11 +585,10 @@ fn pieces(text: &str) -> Vec<&str> {
 /// What the tests of this file check, for `backend_text_random.rs`.
 pub fn check_lines() {
     assert_eq!(opens("print(\"{\"); if a {"), 1);
-    assert!(has("x = v1 + 2;", "v1") && !has("x = v10 + 2;", "v1"));
     let text = "let a = b /\n        c; // why\n\nd;\n";
     assert_eq!(tidy(text, true), ["let a = b / c;", "d;"]);
     assert_eq!(tidy(text, false), ["let a = b /", "        c;", "d;"]);
-    let main = "fn which() -> i64 { 1 }\nfn a() { }\nfn b() { }\nfn main() {\nlet c = which();\n\
+    let main = "fn which() -> i64 { 1 }\nfn a() { d(); }\nfn d() { a(); }\nfn b() { }\nfn main() {\nlet c = which();\n\
                 if c == 0_i64 {\na();\n}\nif c == 1_i64 {\nb();\n}\nif c == 10_i64 {\na();\n}\n}";
     let one = one_case(&Files([tidy(main, true), Vec::new()])).0[0].join(" ");
     let want =
