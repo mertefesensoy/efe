@@ -673,6 +673,9 @@ Four things follow:
   part of the backend's tests. A model of these rules went through it first
   ([section 13](#13-what-was-checked)).
 
+**The result of `const` on a `str` needs no keep and no drop,** because its count of 0 never changes. Once it is in a variable, an
+argument or a result, it is a `str` like any other, since nobody knows there that it was a constant.
+
 A home whose value moved out or was dropped keeps its old bits. The held set says that nobody reads
 them. A **field or item** that moved out holds 0, because its object is still there and may be freed
 before it is refilled. What may meet this 0 stands [below](#a-part-that-moved-out).
@@ -3229,7 +3232,7 @@ of increment 1, and agree with it for its types:
 |---|---|---|---|
 | **1. The runtime's objects** | `count.efe`, the one file that prints a change of a count; the allocator, joining, slices and the text of a value in the tables of `calls.efe`; the block for UTF-16 and the stubs for a console | Increment 2 | Everything of increments 1 and 2 as before. `primes.exe` grows, because each program then carries the allocator |
 | **2. Who holds what** | The held set of each point; one row for each op that says what it takes and borrows, and an op without a row stops the backend; moves at a last use | Step 1 | The checker of [section 6](#who-holds-what-at-every-op), which doesn't know the held sets, on the IR of every test. No golden changes, since no program so far has an object |
-| **3. Texts that live** | `str` in homes, variables, arguments, results and globals; `add`, `len`, `index`, slices, comparisons, string patterns; +8 of a constant text | Step 2 | The first net of section 6, on all tests. At exit no object is left. Appending 200,000 times takes about twice as long as 100,000. Goldens with a constant text change, for +8 only |
+| **3. Texts that live** | `str` in homes, variables, arguments, results and globals; `add`, `len`, `index`, slices, comparisons, string patterns; +8 of a constant text | Step 2 | The first net of section 6, on all tests. At exit no object is left. Appending 200,000 times takes about twice as long as 100,000. Two things change in goldens: +8 of a constant text, and functions that have a `str` which isn't a constant get the code that counts it, such as the drop of a parameter. The record lists each changed golden with its reason |
 | **4. Making and reading text** | `format`, `convert` to `str`, `parse` for all types, `to_bits` of the narrow floats | Step 3 | Each form and each limit against the interpreter, and random ones in each run. A part of an f-string that calls a function with an f-string of its own |
 | **5. Ranges with an object, and the console** | A `let mut` with a range, one that an `if` or a `match` gives, one in a global; `write_letters` and what goes with it | Step 3 | `let mut r = 0..3; for i in r { r = 5..9; print(i); }` prints 0, 1 and 2. The programs on a console of [section 11](#startup-and-exit) |
 
