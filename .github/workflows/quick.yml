@@ -52,6 +52,9 @@ jobs:
       - name: The slow tests of the backend's text, and what efe build covers
         if: ${{ !cancelled() }}
         run: cargo test --release --locked -p efe_cli --no-fail-fast --test 'backend_text*' --test docs -- --ignored
+      - name: Which programs can be built
+        if: always()
+        run: cargo test --release --locked -p efe_cli --test docs the_readmes -- --ignored --nocapture 2>&1 | grep 'built:' | sort || true
       # Somebody who can't build has no other way to see what an expected file would be now. It is
       # only a proposal: each line of it has to be right for a reason before it goes into the repository.
       - name: What the expected files would be now
@@ -69,6 +72,20 @@ jobs:
         with:
           name: expected
           path: expected.patch
+          retention-days: 7
+      - if: ${{ !cancelled() }}
+        run: |
+          cargo build --release --locked -p efe_cli
+          git show HEAD:crates/efe_cli/tests/backend_files/tools/steps.efe | sed 's/    for text in args {/    for path in args {\n        let text = match read_text(path) { Result.Ok(v) => v, Result.Err(e) => { print(e); return; } };/' > compiler/steps_try.efe
+          mkdir -p made && cp crates/efe_ir/tests/{programs,modules,snapshots}/*.ir made
+          for f in compiler/build.efe crates/efe_cli/tests/backend_files/holds.efe examples/*.efe; do target/release/efe ir $f > made/$(basename $f .efe).ir; done
+          time target/release/efe run compiler/steps_try.efe -- made/*.ir > made/steps.txt
+          ls made/*.ir > made/files.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: made
+          path: made
           retention-days: 7
 
   # The tests that start a real .exe. .github/native-tests.sh says which, and splits them.
@@ -105,3 +122,53 @@ jobs:
       - name: clippy
         if: ${{ !cancelled() && matrix.part == 2 }}
         run: cargo clippy --locked -p efe_cli --all-targets -- -D warnings
+
+  other:
+    name: native tests ${{ matrix.part }} of 2, the other encoding
+    runs-on: windows-latest
+    permissions:
+      contents: read # to check out the repository
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust with clippy
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          rustup default "$RUST_VERSION"
+      - run: cargo build --release --locked -p efe_cli
+      - name: Run this part of the tests
+        env:
+          EFE_COUNTS: other
+        run: bash .github/native-tests.sh ${{ matrix.part }} 2
+      - name: The time of appending
+        if: always() && matrix.part == 1
+        run: cargo test --release --locked -p efe_cli --test backend_run_held appending -- --include-ignored --nocapture
+
+  many:
+    name: many random programs ${{ matrix.seeds }}
+    runs-on: windows-latest
+    permissions:
+      contents: read # to check out the repository
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        seeds: ['13..53', '53..93', '93..133', '133..173', '173..213']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Run them
+        env:
+          EFE_SEEDS: ${{ matrix.seeds }}
+        run: cargo test --release --locked -p efe_cli --test backend_run_held random_holders -- --include-ignored --nocapture

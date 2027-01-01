@@ -5,13 +5,11 @@
 
 mod backend_common;
 
-use std::collections::hash_map::RandomState;
 use std::fmt::Write;
-use std::hash::{BuildHasher, Hasher};
 
 use backend_common::native::{Cases, agrees_twice};
 use backend_common::random::Dice;
-use backend_common::{file, program, text};
+use backend_common::{Program, file, program, text};
 
 /// The whole types with their limits.
 const WHOLE: [(&str, &str, &str); 9] = [
@@ -232,16 +230,23 @@ fn parse_of_each_type() {
     assert!(stopped >= 58, "{stopped}");
 }
 
-/// Random numbers, widths and specs, others in each run. A test that fails shows its seed, and `EFE_SEED=…` takes it
-/// again.
+/// Random numbers, widths and specs, the same in each run. `EFE_SEED=5` takes the seed 5 in place of these.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn random_formats() {
-    let seed = std::env::var("EFE_SEED").map_or_else(
-        |_| RandomState::new().build_hasher().finish(),
-        |s| s.parse().expect("EFE_SEED is a number"),
+    let chosen = std::env::var("EFE_SEED");
+    let seeds = chosen.map_or_else(
+        |_| vec![1, 2],
+        |s| vec![s.parse().expect("EFE_SEED is a number")],
     );
-    println!("EFE_SEED={seed}");
+    for seed in seeds {
+        // The folder has the name, so a failure says which seed it was.
+        agrees_twice(&format!("formats_random_{seed}"), &random_program(seed));
+    }
+}
+
+/// A program that formats 600 random values.
+fn random_program(seed: u64) -> Program {
     let mut dice = Dice(seed);
     let mut all = Vec::new();
     for _ in 0..600 {
@@ -274,5 +279,5 @@ fn random_formats() {
         };
         all.push(format!("    let v = parse_{ty}(\"{value}\"); print(f\"{{v:{side}{zero}{width}{last}}}\", str(v));"));
     }
-    agrees_twice("formats_random", &program(&lines(&all)));
+    program(&lines(&all))
 }
