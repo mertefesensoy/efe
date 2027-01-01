@@ -469,7 +469,12 @@ pub fn within32(x: f32, low: f32, high: f32) -> f32 { if x > low && x < high { x
 pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x } else { low + 1.5 } }
 ";
         let some = |value: &str, ty: Ty| {
-            let other = if ty.is_float() { "1.5" } else { "1" };
+            // The checker knows a value if both sides are the same.
+            let other = match (ty.is_float(), value) {
+                (true, _) => "1.5",
+                (false, "1") => "2",
+                _ => "1",
+            };
             format!("if yes(1) {{ {value} }} else {{ {other} }}")
         };
         // The zeros are no variables, or half of all numbers would be 0. Nor is what `/` has made,
