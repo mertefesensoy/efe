@@ -52,7 +52,7 @@ own because only a job that may write sees drafts, and `check` runs scripts of t
 
 **Proof of origin.** `actions/attest` takes the SHA-256 of each file in `release-files/` and signs a statement: this workflow, this commit, this
 tag. For that it gets a certificate that lasts some minutes, so there is no key to keep or to lose. The statement goes to the repository at GitHub. Sigstore's public log gets its
-hash and the certificate, which names the workflow, the commit, the tag and the run (read: a real entry, of jq 1.8.2).
+hash and the certificate, which names the workflow, the commit, the tag and the run (read: a real entry, of jq 1.8.2, and the built code of the action, which asks for that kind of entry).
 
 - **`attest` is a job of its own,** because every step of a job can use its rights. It checks out nothing and runs nothing of ours.
 - **`draft` checks the proofs with the command from the documents,** on the files that it is about to upload. So what users are told to run has worked
@@ -102,6 +102,9 @@ All on GitHub's machines. Nothing was built on a laptop.
 - **The headers** of a built `primes.exe` and of the four `efe` were read in the first rehearsal. `primes.exe` has `0x8160`, no section that can be both
   written and run, and imports only `kernel32.dll`.
 - **Two habits of `efe`** were tried there too: a build replaces an older `.exe`, and an import follows a link.
+- **More ways in** were tried by an independent check, each once, on Linux, on 2027-01-01. They are the lines of the threat model that say "Run on Linux": an ESC in a line and in the name of a file,
+  U+202E and U+200B, an error that shows a line of the file behind a link, an import that is a pipe or leads to `/dev/zero`, what `--keep` and `efe ir … -o` overwrite, and lines
+  of the source in a built `.exe`. The same check gave a signed file of jq 1.8.2 another name, and it passed.
 
 **Not checked:**
 
