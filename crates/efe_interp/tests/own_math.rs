@@ -703,7 +703,7 @@ fn every_system_prints_the_same() {
     );
 }
 
-/// The sources of the crates that compute for a program, without their unit tests.
+/// The sources of every crate, without their unit tests.
 #[test]
 fn nothing_calls_the_platforms_math_library() {
     const CALLS: [&str; 24] = [
@@ -711,10 +711,12 @@ fn nothing_calls_the_platforms_math_library() {
         "sin_cos", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "powf", "powi", "cbrt",
         "hypot", "mul_add",
     ];
-    let mut folders: Vec<PathBuf> = ["efe_check", "efe_interp", "efe_ir", "efe_cli", "efe_lexer"]
-        .iter()
-        .map(|c| root().join("crates").join(c).join("src"))
+    let crates = std::fs::read_dir(root().join("crates")).expect("read the crates");
+    let mut folders: Vec<PathBuf> = crates
+        .map(|c| c.expect("a crate").path().join("src"))
+        .filter(|src| src.is_dir())
         .collect();
+    assert!(folders.len() >= 7, "{folders:?}");
     let (mut files, mut found) = (0, String::new());
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).expect("read a folder") {

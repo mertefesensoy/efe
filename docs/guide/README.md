@@ -15,6 +15,7 @@ used a terminal before. Each page builds on the ones before it, so read them in 
 10. **[Read an error message](error-messages.md):** what each part of it tells you
 
 Install Efe first, as in [Get started](../../README.md#get-started). Every program in the guide is complete: save it, run it, and
-you see exactly the output that stands below it.
+you see the output that stands below it. With version 0.1.0 the last digits of a number can differ in a few places, from system to
+system. Since then they are the same everywhere.
 
 After the guide, look at [the examples](../examples.md). Every rule of the language is in [the reference](../reference.md).
