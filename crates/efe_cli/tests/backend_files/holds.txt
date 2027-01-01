@@ -191,9 +191,9 @@ fn @ranges() {
 
 fn @both(%a: unknown, %b: unknown) -> unknown {
   %0 = and_then %a : unknown {
-    # b, drops v0 after, drops v1 leaving
+    # b, drops v0 v1 leaving
     yield %b
-    # m
+    # m, drops v0 after
   }
   return %0
     # m
