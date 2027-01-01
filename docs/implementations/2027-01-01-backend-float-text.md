@@ -91,7 +91,12 @@ To run it: `cargo test --release -p efe_cli --test backend_run_floats --test bac
 the type `f32`. The IR reader refused that, with "the argument for `a` of `@f` doesn't fit its type" (`compiler/ir/check.efe`), before the backend saw it. So that text was never a valid
 program, and the backend made nothing wrong. `refuses_conversions_that_no_program_has` has the same refusal in a program where only a `print` reads the result, which takes every type.
 
-OPEN: the two programs.
+**`main` builds 9 of the 37 programs, and built 7 before.** Both new ones are in `docs/guide/variables-and-types.md`:
+
+- the one with the operators, which starts with `print(7 + 2, 7 - 2, 7 * 2);` and prints `7.0 / 2.0`
+- the one with `let price: f32 = 2.5;`, which prints `f32(count) * price` and `price * 2`
+
+The other seven have no float: `first-program.md`, three in `functions.md`, `eggs.efe` in `modules.md`, the `steps` in `variables-and-types.md`, and `examples/primes.efe`.
 
 ## 7. What is left
 
