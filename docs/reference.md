@@ -1557,9 +1557,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   unbiased and uses integers only, so its draws are the same on every
   system. `sample(logits, temperature: t)` draws each row's index with
   probability `softmax(logits / t)`, from one 53-bit uniform per row. One
-  seed gives the same numbers on one platform every time; `normal` and
-  `sample` use the platform's `ln`, `exp`, `cos` and `sin`, which can differ
-  in the last bit between systems.
+  seed gives the same numbers on every system: `normal` and `sample` use
+  Efe's own `log`, `exp`, `cos` and `sin`.
 - **`sample`'s errors.** A NaN or `+inf` logit, a row with no finite logit,
   and a temperature that isn't finite and above 0 are errors (for the most
   likely index, use `argmax`). A `-inf` logit is an index that can't be
@@ -1769,10 +1768,11 @@ those 300 steps took 35 seconds, and the MNIST example took 6.4 seconds and not 
 
 The milestone is a training loss at most 2.309 nats (1.0 below the
 entropy) and a held-out loss at most 2.409 (0.9 below). The expected result
-is seed 0's, 1.9564474 and 2.104634, on this machine: the run is
-deterministic on one platform, so a change that moves them is a change to
-explain. Another system's `exp` and `tanh` may differ in the last bit, which
-can move the last digits and change the sampled passage. Seed 0 writes:
+is seed 0's, 1.9564474 and 2.104634. The run is deterministic on every system,
+so a change that moves them is a change to explain. On 2027-01-01 seed 0 gave
+the same output, byte for byte, on Windows, Linux and macOS. On Windows all three
+seeds gave the same output before and after the change to Efe's own `exp` and `tanh`,
+here and for MNIST. Seed 0 writes:
 
 ```text
 e:
@@ -2959,8 +2959,8 @@ The following are deliberately left out of v1:
   a runtime error with exit status 3.
 - **The documents' test** in `crates/efe_cli/tests/docs.rs` checks and runs
   every complete program of the README and the guide, and every example that
-  needs no data, and compares the output with what the page shows. Only the
-  last digits of a computed float may differ. An `efe` block without
+  needs no data, and compares the output with what the page shows. It
+  has to be exactly the same. An `efe` block without
   `fn main()` has to start with its file name, as in `// rooms.efe`: later
   programs of the page import it. It also compares the README's translations
   with it: their headings, blocks and examples, but not their sentences.

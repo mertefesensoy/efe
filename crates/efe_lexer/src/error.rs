@@ -106,7 +106,7 @@ pub enum LexErrorKind {
     /// A `{` in an `f"…"` string with no `}` before the string or its line
     /// ends, as in `f"{x"`. Points at the `{`.
     UnclosedInterpolation,
-    /// A `{}` in an `f"…"` string with no value in it.
+    /// A `{}` in an `f"…"` string with no value in it, or with only a comment.
     EmptyInterpolation,
     /// A `}` alone in the text of an `f"…"` string; a literal one is `}}`.
     LoneCloseBrace,

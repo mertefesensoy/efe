@@ -7,8 +7,8 @@
 //! and the training accuracy 100%. Measured headroom (Windows, rustc
 //! 1.95.0, seeds 0 to 49): the worst ratio was 0.011, 9× under the
 //! threshold, and the median 0.0013; every seed reached 100%. The test runs
-//! seeds 0 to 4. `exp` and `ln` may differ in the last bit between systems,
-//! so it asserts thresholds only, never exact losses.
+//! seeds 0 to 4. It asserts thresholds only, never exact losses: what counts
+//! here is that the model learns.
 
 use std::process::Command;
 

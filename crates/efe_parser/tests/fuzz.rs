@@ -280,6 +280,21 @@ fn fuzz_mutated_sample() {
     });
 }
 
+/// What the guided fuzzing found once, in `fuzz/found`, never breaks a rule again.
+#[test]
+fn everything_the_fuzzer_found_keeps_the_rules() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/found");
+    let mut files = 0;
+    for entry in std::fs::read_dir(folder).expect("fuzz/found") {
+        let path = entry.expect("an entry").path();
+        let src = std::fs::read_to_string(&path).expect("a text");
+        println!("{}", path.display());
+        check(&src);
+        files += 1;
+    }
+    assert!(files > 0, "fuzz/found is empty");
+}
+
 #[test]
 fn parse_tokens_survives_any_token_slice() {
     let a = "fn f(x) { x + 1 }\nlet y = [1, 2];\n";

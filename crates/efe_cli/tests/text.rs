@@ -18,9 +18,8 @@
 //! Measured headroom (Windows, rustc 1.95.0, seeds 0 to 199; rerun with
 //! `EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`,
 //! which prints a line per seed): see [`MAX_LOSS`] and [`MIN_PHRASES`]. The
-//! test runs seeds 0 to 4, as concurrent processes. `exp` and `ln` may differ
-//! in the last bit between systems, so it asserts thresholds only, never
-//! exact losses or text.
+//! test runs seeds 0 to 4, as concurrent processes. It asserts thresholds
+//! only, never exact losses or text: what counts here is that the model learns.
 
 use std::process::{Command, Output};
 

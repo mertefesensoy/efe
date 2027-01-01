@@ -6,6 +6,9 @@
 //! their own, and `norm` of a layer was expanded when the program was
 //! lowered.
 //!
+//! - `exp`, `log`, `sin`, `cos` and `tanh`, here and in what is built on them,
+//!   are [`efe_check::math`]'s and not the platform's, so every system gives the
+//!   same bits.
 //! - `gelu` is the tanh approximation (C17), as in GPT-2 and PyTorch's
 //!   `approximate="tanh"`: `0.5 x (1 + tanh(sqrt(2/π) (x + 0.044715 x³)))`.
 //!   `std` has no `erf`.
@@ -19,6 +22,7 @@
 //! - `load_bytes` and `print_text`'s decoding live in [`crate::text`];
 //!   `print_text` itself writes to the output, so the interpreter runs it.
 
+use efe_check::math;
 use efe_ir::{Builtin, BuiltinOpt};
 use efe_parser::{Dtype, ElemType};
 
@@ -77,12 +81,12 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         _ => {}
     }
     let out = match c.func {
-        Builtin::Exp => map_float(t(0)?, name, f32::exp, f64::exp)?,
-        Builtin::Log => map_float(t(0)?, name, f32::ln, f64::ln)?,
+        Builtin::Exp => map_float(t(0)?, name, math::exp32, math::exp64)?,
+        Builtin::Log => map_float(t(0)?, name, math::log32, math::log64)?,
         Builtin::Sqrt => map_float(t(0)?, name, f32::sqrt, f64::sqrt)?,
-        Builtin::Sin => map_float(t(0)?, name, f32::sin, f64::sin)?,
-        Builtin::Cos => map_float(t(0)?, name, f32::cos, f64::cos)?,
-        Builtin::Tanh => map_float(t(0)?, name, f32::tanh, f64::tanh)?,
+        Builtin::Sin => map_float(t(0)?, name, math::sin32, math::sin64)?,
+        Builtin::Cos => map_float(t(0)?, name, math::cos32, math::cos64)?,
+        Builtin::Tanh => map_float(t(0)?, name, math::tanh32, math::tanh64)?,
         Builtin::Relu => map_float(
             t(0)?,
             name,
@@ -95,8 +99,8 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         Builtin::Sigmoid => map_float(
             t(0)?,
             name,
-            |x| 1.0 / (1.0 + (-x).exp()),
-            |x| 1.0 / (1.0 + (-x).exp()),
+            |x| 1.0 / (1.0 + math::exp32(-x)),
+            |x| 1.0 / (1.0 + math::exp64(-x)),
         )?,
         Builtin::Abs => abs(t(0)?)?,
         Builtin::Round => round_like(t(0)?, name, f32::round_ties_even, f64::round_ties_even)?,
@@ -451,7 +455,7 @@ pub fn sample(x: &Tensor, t: f64, rng: &mut Rng) -> Result<Tensor, Fail> {
             )));
         }
         weights.clear();
-        weights.extend(row.map(|l| ((l - m) / t).exp()));
+        weights.extend(row.map(|l| math::exp64((l - m) / t)));
         let total: f64 = weights.iter().sum();
         let target = rng.unit(true) * total;
         let mut acc = 0.0;
@@ -481,8 +485,8 @@ fn float_result(dtype: Option<ElemType>) -> (ElemType, bool) {
 fn map_float(
     x: &Tensor,
     name: &str,
-    f32fn: fn(f32) -> f32,
-    f64fn: fn(f64) -> f64,
+    f32fn: impl Fn(f32) -> f32,
+    f64fn: impl Fn(f64) -> f64,
 ) -> Result<Tensor, Fail> {
     let data = match x.dtype() {
         ElemType::Num(Dtype::F64) => Data::F64(x.values_f64().iter().map(|v| f64fn(*v)).collect()),
@@ -502,14 +506,17 @@ fn map_float(
     Ok(t)
 }
 
+/// Inlined, as `tanh32` in it is: see `efe_check::math`.
+#[inline(always)]
 fn gelu32(x: f32) -> f32 {
     let c = (2.0 / std::f32::consts::PI).sqrt();
-    0.5 * x * (1.0 + (c * (x + 0.044_715 * x * x * x)).tanh())
+    0.5 * x * (1.0 + math::tanh32(c * (x + 0.044_715 * x * x * x)))
 }
 
+#[inline(always)]
 fn gelu64(x: f64) -> f64 {
     let c = (2.0 / std::f64::consts::PI).sqrt();
-    0.5 * x * (1.0 + (c * (x + 0.044_715 * x * x * x)).tanh())
+    0.5 * x * (1.0 + math::tanh64(c * (x + 0.044_715 * x * x * x)))
 }
 
 fn abs(x: &Tensor) -> Result<Tensor, Fail> {
@@ -754,9 +761,12 @@ fn softmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
                 let m = (0..n)
                     .map(|k| v[at(o, k, i)])
                     .fold(f64::NEG_INFINITY, f64::max);
-                let s: f64 = (0..n).map(|k| (v[at(o, k, i)] - m).exp()).sum();
                 for k in 0..n {
-                    out[at(o, k, i)] = (v[at(o, k, i)] - m).exp() / s;
+                    out[at(o, k, i)] = math::exp64(v[at(o, k, i)] - m);
+                }
+                let s: f64 = (0..n).map(|k| out[at(o, k, i)]).sum();
+                for k in 0..n {
+                    out[at(o, k, i)] /= s;
                 }
             }
         }
@@ -769,9 +779,12 @@ fn softmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
                 let m = (0..n)
                     .map(|k| v[at(o, k, i)])
                     .fold(f32::NEG_INFINITY, f32::max);
-                let s: f32 = (0..n).map(|k| (v[at(o, k, i)] - m).exp()).sum();
                 for k in 0..n {
-                    out[at(o, k, i)] = (v[at(o, k, i)] - m).exp() / s;
+                    out[at(o, k, i)] = math::exp32(v[at(o, k, i)] - m);
+                }
+                let s: f32 = (0..n).map(|k| out[at(o, k, i)]).sum();
+                for k in 0..n {
+                    out[at(o, k, i)] /= s;
                 }
             }
         }
@@ -837,7 +850,7 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
         for (p, &t) in ts.iter().enumerate() {
             let row32: Vec<f32> = v[p * c..(p + 1) * c].iter().map(|x| *x as f32).collect();
             let m = row32.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let lse = m + row32.iter().map(|x| (x - m).exp()).sum::<f32>().ln();
+            let lse = m + math::log32(row32.iter().map(|x| math::exp32(x - m)).sum());
             total32 += lse - row32[t];
         }
         total32 / positions as f32
@@ -848,7 +861,7 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
 /// `logsumexp(row) - row[t]`, in `f64`.
 fn row_loss(row: &[f64], t: usize) -> f64 {
     let m = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    m + row.iter().map(|x| (x - m).exp()).sum::<f64>().ln() - row[t]
+    m + math::log64(row.iter().map(|x| math::exp64(x - m)).sum()) - row[t]
 }
 
 /// `cross_entropy` of `f64` logits (`P` rows of `c`) before its result is
@@ -869,7 +882,7 @@ pub(crate) fn cross_entropy_grad(logits: &[f64], targets: &[usize], c: usize, g:
     for q in 0..p {
         let row = &logits[q * c..(q + 1) * c];
         let m = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let e: Vec<f64> = row.iter().map(|x| (x - m).exp()).collect();
+        let e: Vec<f64> = row.iter().map(|x| math::exp64(x - m)).collect();
         let s: f64 = e.iter().sum();
         for k in 0..c {
             let onehot = if k == targets[q] { 1.0 } else { 0.0 };

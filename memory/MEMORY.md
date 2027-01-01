@@ -18,15 +18,15 @@ programming language. The name is settled and final (decision 89): write
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
 **Next action:** the rest of the native backend, in waves (decision 373). Wave 1 is being worked on: step 6 of
-increment 2, random programs (row 14); row 16, the interpreter's switch to the math functions; the
+increment 2, random programs (row 14); the
 assembler's last forms; the runtime for increment 3; the memory rules checked again; and release trust, item 7 of the roadmap.
 Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of its order in
 `docs/self-hosting/compiler.md` is the website, for which the owner brings the design. A problem that makes a downloaded
 file fail, print something wrong or endanger a user is still fixed. The next release follows `release/README.md`.
-**The independent toolchain:** rows 1 to 13 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
+**The independent toolchain:** rows 1 to 13, 15 and 16 are done: the documents, the fix of F19, packed `list[u8]`, the
 executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's other
 instructions with AVX2 and F16C, steps 1 to 5 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
-a type; `f32` and `f64`; their text), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 9 of the 37 programs of the READMEs'
+a type; `f32` and `f64`; their text), and the math functions in `runtime/math`, which the interpreter uses too, in a Rust port. `efe build` can build 9 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each wave is one draft PR into `main` (decision 373). The next free decision
 number is 381. 344 to 346 are reserved for the toolchain's next PRs.
 
@@ -992,7 +992,8 @@ runs (2026-12-17):
      0's run with the final settings (bf16): training 1.9564474, held-out
      2.104634 (Windows, this machine). The run is deterministic on one
      platform (another system's `exp` and `tanh` may differ in the last
-     bit), so any change that moves them here must be explained in its pull
+     bit; since 2027-01-01 it is the same on every system, and these numbers
+     stayed the same), so any change that moves them here must be explained in its pull
      request, as with MNIST's 94.95%.
 104. **All 22 Stage 4 building choices are accepted** (2026-12-17; record
      section 5), among them: `randint` is half-open with `i64` values;
@@ -2581,7 +2582,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 363. **Decision 362 is lifted for two pieces of work only,** the owner, 2026-12-28: step 2 of the backend's increment 2
      (row 10: `match`, `for` and the block counter), and the math functions (row 15). Each is a pull request of its own,
      and they are made side by side. Everything else of 362 still holds, and step 3 waits for the owner. The interpreter
-     doesn't switch to the math functions yet: that is row 16.
+     didn't switch to the math functions then: that is row 16, done on 2027-01-01.
 364. **Where main can do more than the version to download, a text says both, and the download comes first,** the owner,
      2026-12-28. The four READMEs name how many of their programs 0.1.0 can build, and then how many main can. The same
      holds for every other place on main that says what `efe build` covers, such as the guide and `docs/reference.md`: a
@@ -2828,8 +2829,9 @@ constants as patterns, unreachable arms, and the example.
   markers, and keep anything the test must change inside them.
 - **The expected Tiny Shakespeare result** is seed 0's training 1.9564474
   and held-out 2.104634 (decision 103), on Windows. The run is
-  deterministic on one platform: a change that moves them there must be
-  explained in its pull request.
+  deterministic on every system since 2027-01-01, and seed 0 gives these
+  numbers on all three: a change that moves them must be explained in its
+  pull request.
 - **CI text test headroom** is remeasured with
   `EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`
   (a line per seed, about 4.5 minutes). Its phrase has ten distinct bytes on
@@ -2844,8 +2846,8 @@ constants as patterns, unreachable arms, and the example.
   overcommitting OS may grant terabytes lazily.
 - **Interpreter tests** assert exact printed output only where the value is
   exact everywhere (`exp(0)`, `sqrt(4)`, uniform draws); transcendental
-  results are compared with a tolerance, since the platform's math library
-  may differ in the last bit.
+  results were compared with a tolerance, since the platform's math library
+  could differ in the last bit. Since 2027-01-01 they have the same bits everywhere, so a new test may compare them exactly.
 - **Readable sizes.** The checker's `readable_in` and the IR's `source_in`
   must agree: a size is readable as a whole dimension of a tensor, or of a
   struct whose dimension its fields carry. Change both together; the

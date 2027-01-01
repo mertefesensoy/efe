@@ -520,7 +520,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// The expression of a closed hole, from `expr_start` to `end`: an error
-    /// if it is empty, and its own lexer errors, placed in the source.
+    /// if it is empty or holds only a comment, and its own lexer errors, placed in the source.
     fn check_hole(&mut self, open: Mark, expr_start: Mark, end: usize) -> bool {
         let text = self.slice(expr_start.pos, end);
         if text.trim().is_empty() {
@@ -528,6 +528,11 @@ impl<'a> Lexer<'a> {
             return false;
         }
         let inner = crate::lex(text);
+        // Only a comment, as in `{// x}`: there is no token but the end.
+        if inner.errors.is_empty() && inner.tokens.len() <= 1 {
+            self.error(LexErrorKind::EmptyInterpolation, open);
+            return false;
+        }
         let mut ok = true;
         for e in inner.errors {
             ok = false;

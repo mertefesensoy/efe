@@ -9,7 +9,9 @@ GitHub's machines test Efe and build its releases. This page says what they may 
 - **Every workflow starts without rights:** `permissions: {}`. Each job names its own, each with a reason.
 - **No checkout leaves its token behind** (`persist-credentials: false`), so the tests don't find one in the folder.
 - **A workflow starts only on `push` and `pull_request`.** Others, such as `pull_request_target`, can give code from a stranger's pull request the rights of this
-  repository.
+  repository. Only `fuzz.yml` starts otherwise: each night by the clock, and by hand, which needs the right to write to the repository.
+- **Only `fuzz.yml` uses GitHub's cache,** and no other workflow may name `fuzz`. What one run puts into the cache, a later one reads, so a release never takes anything from
+  there. [Fuzzing the parser](fuzzing.md) says more.
 - **Everything else is on a list too:** the actions and what they are told, the events that start a workflow, the machines, the keys, the variables, and
   what may stand in `${{ … }}`. In a `run:` only `matrix.…` may, because GitHub puts the value into the script before the shell reads it.
 - **Every job of `release.yml` is held word for word,** and that file may have no other job. The commits of the actions are compared with the list of actions, for all
@@ -44,7 +46,7 @@ error, so a new key or event needs a line there, and a change in a held job need
   worth stealing.
 - **`actions/attest` asks for a third right in its documentation,** `artifact-metadata: write`. Its source uses that only for images in
   a registry (`src/attest.ts` at `1e69f48`), so the job doesn't have it.
-- **Uploading and downloading files inside one run** needs no right.
+- **Uploading and downloading files inside one run** needs no right, and neither does the cache.
 
 ## The actions
 
@@ -57,6 +59,7 @@ commit's signature as verified.
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 | `actions/attest` | v4.2.2 | `1e69f48acb82d1966a394da916b4c1698aa569d6` |
+| `actions/cache/restore`, `actions/cache/save`, only in `fuzz.yml` | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` |
 
 ## Raise an action to a newer release
 
@@ -77,5 +80,6 @@ A pinned action gets no fixes by itself, so somebody has to look at the releases
 
 - **The machines:** `ubuntu-latest` and the others get updates from GitHub.
 - **Rust** is pinned to a version, and not to a hash. `rustup` downloads it from Rust's own server.
+- **`cargo-fuzz`** in `fuzz.yml` is pinned to a version, and not to a hash. It never reaches a release either.
 - **LLVM** in `llvm-mc.yml` comes from Ubuntu's packages. It only compares bytes there, and never reaches a release.
 - **The containers** in `release/` are pinned by their digests.

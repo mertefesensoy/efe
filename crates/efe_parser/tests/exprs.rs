@@ -508,6 +508,32 @@ fn a_hole_holds_one_expression() {
     assert!(found[0].0.contains("expected an expression"), "{found:?}");
 }
 
+/// The placeholder for a value that is missing lies inside the hole. `diags` checks that
+/// each child lies inside its parent and that the parts of the string don't overlap.
+#[test]
+fn a_hole_without_a_value_keeps_its_place() {
+    // Found by the fuzzing. Only a comment is no value, and the lexer says so.
+    for (src, holes) in [
+        (r#"fn s({f"{//}""#, 1),
+        (r#"fn f() { let s = f"{//x}"; }"#, 1),
+        (r#"fn f() { let s = f"ab{  // x}"; }"#, 1),
+        (r#"fn f() { let s = f"{//a} {//b}"; }"#, 2),
+    ] {
+        let found = diags(src);
+        let empty = found.iter().filter(|d| d.0 == "`{}` holds no value");
+        assert_eq!(empty.count(), holes, "{src}: {found:?}");
+    }
+    // A hole that starts with something that no value starts with, or that has only a doc comment.
+    for hole in [";", ",", ")", "]", "let x", "return", "else", "///x"] {
+        let src = format!("fn f() {{ let s = f\"ab{{{hole}}}\"; }}");
+        let found = diags(&src);
+        assert!(
+            found.iter().any(|d| d.0.contains("expected an expression")),
+            "{src}: {found:?}"
+        );
+    }
+}
+
 #[test]
 fn a_hole_counts_toward_the_nesting_limit() {
     // 255 parentheses, then the f-string: the hole is the 256th level, so
