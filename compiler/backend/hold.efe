@@ -35,10 +35,11 @@ pub struct Plan {
     ways: list[list[Way]];
     /// What a loop over an object drops once it has copied what it needs, before its first pass.
     before: list[list[i64]];
-    /// What is dropped after an op has stored its result. After an op with regions, this is where they meet.
+    /// What is dropped after an op has stored its result. After an op with regions, this is where they meet. A `yield`
+    /// stores the result of the op around it.
     after: list[list[i64]];
     /// For a loop, what is dropped on the way out of it. For an `and_then` and an `or_else`, what is dropped on the
-    /// way past its region.
+    /// way past its region, **once the result is made of the left side.**
     leave: list[list[i64]];
     /// What is dropped on the way into each region, after the variable of a `for` and the bindings of a `match` got
     /// their counts. In region 0 these are the parameters that nothing reads.
@@ -118,6 +119,12 @@ pub fn plan(module: m.Module, b: m.Body, params: i64) -> Plan {
         held = push(held, []);
     }
     held[0] = nothing(roots);
+    // The left side of an `and_then` or an `or_else`, if nothing reads it later. The result is made of it and of what the
+    // region yields, so the region holds it, and the `yield` drops it after that.
+    let mut lefts: list[list[i64]] = [];
+    for r in b.regions {
+        lefts = push(lefts, []);
+    }
     for r in 0..len(b.regions) {
         let ops = b.regions[r].ops;
         let mut live = held[r];
@@ -158,8 +165,12 @@ pub fn plan(module: m.Module, b: m.Body, params: i64) -> Plan {
                 }
                 _ => {}
             }
+            match o.kind {
+                m.Kind.Yield(..) => { drops = concat(drops, lefts[r]); }
+                _ => {}
+            }
             // An operand that was read for the last time, and that the op doesn't have now. Those of an op with
-            // regions are dropped on the ways into these and out of a loop, but for the left side of an `and_then`.
+            // regions are dropped on the ways through and past these.
             if drops_operands(o.kind) {
                 for k in 0..len(uses) {
                     let p = roots.place[uses[k].value.n];
@@ -225,15 +236,16 @@ pub fn plan(module: m.Module, b: m.Body, params: i64) -> Plan {
                 }
                 _ => {
                     let right = right_side(o.kind);
+                    let rest = live;
                     live = with_all(live, roots, uses);
                     if right >= 0 {
                         let end = live;
-                        // What the region yields is combined with the left side, so that is held until then.
                         let inside = into(flows[right], end);
                         live = union(end, inside);
                         held[right] = end;
                         out.enter[right] = difference(roots, live, inside);
-                        out.leave[at] = difference(roots, live, end);
+                        out.leave[at] = difference(roots, live, rest);
+                        lefts[right] = difference(roots, end, rest);
                     }
                 }
             }
@@ -400,11 +412,11 @@ fn is_last(uses: list[operands.Operand], k: i64) -> bool {
     true
 }
 
-/// Whether the operands of an op are dropped after it. Those of an `if`, a `match` and a loop are dropped on the
-/// ways into their regions and out of the loop.
+/// Whether the operands of an op are dropped after it. Those of an op with regions are dropped on the ways into and out
+/// of these, or past them.
 fn drops_operands(k: m.Kind) -> bool {
     match k {
-        m.Kind.If(..) | m.Kind.Match(..) | m.Kind.For(..) | m.Kind.While(..) => false,
+        m.Kind.If(..) | m.Kind.Match(..) | m.Kind.For(..) | m.Kind.While(..) | m.Kind.AndThen(..) | m.Kind.OrElse(..) => false,
         _ => true,
     }
 }

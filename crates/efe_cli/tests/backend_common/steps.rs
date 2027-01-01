@@ -5,6 +5,9 @@
 //! full one, two ways that meet with different homes full, and anything full at a `return`. It has its own
 //! copy of the table that says what an op takes (`backend.md`, section 6).
 //!
+//! **In each step the result comes first, and then the drops.** So nothing but a loop over a range may drop before
+//! that, and the left side of an `and_then` has to be there when its region yields.
+//!
 //! What it can't see is a wrong table in both places, and whether the code does what the steps say.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -451,8 +454,8 @@ fn lists(
     }
 }
 
-/// Every way to leave out one drop, to drop a root once more in the same place, and to make one move a copy or
-/// the other way round. Each is one wrong step.
+/// Every way to leave out one drop, to drop a root once more in the same place or before the op's result, and to make one
+/// move a copy or the other way round. Each is one wrong step.
 pub fn mistakes(right: &Steps) -> Vec<(String, Steps)> {
     let mut out = Vec::new();
     lists(&mut out, right, "at the start", &right.enter, &|s, l| {
@@ -477,6 +480,15 @@ pub fn mistakes(right: &Steps) -> Vec<(String, Steps)> {
         });
     }
     for (at, step) in &right.ops {
+        for i in 0..step.after.len() {
+            let mut wrong = right.clone();
+            let early = wrong.ops.get_mut(at).expect("the op");
+            let root = early.after.remove(i);
+            out.push((format!("line {}: {root} too early", at + 1), {
+                early.before.push(root);
+                wrong
+            }));
+        }
         for (i, w) in step.ways.char_indices() {
             let other = match w {
                 'm' => "c",
@@ -514,6 +526,14 @@ fn takes(kind: &str, i: usize, n: usize, base: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// What a `yield` does besides leaving its region: it makes the result of the op around it. That of an `and_then` or an
+/// `or_else` is made of the left side too.
+#[derive(Clone, Copy, Default)]
+struct End<'a> {
+    result: Option<&'a Root>,
+    left: Option<&'a Root>,
 }
 
 struct Walk<'a> {
@@ -596,10 +616,14 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn walk(&mut self, ops: &[Op], mut full: Full) -> Out {
+    fn walk(&mut self, ops: &[Op], mut full: Full, end: End) -> Out {
         for op in ops {
             let step = self.s.ops.get(&op.line).cloned().unwrap_or_default();
             self.operands(op, &step.ways, &mut full)?;
+            let copies = op.kind == "for" && self.f.types[&op.uses[0]] == "range";
+            if !copies && !step.before.is_empty() {
+                return Err(format!("line {}: a drop before the result", op.line + 1));
+            }
             self.drop(&mut full, &step.before, op.line)?;
             match &*op.kind {
                 "return" | "unreachable" => {
@@ -610,22 +634,33 @@ impl Walk<'_> {
                     return Ok(None);
                 }
                 "yield" | "condition" => {
+                    let left = end.left.filter(|r| self.f.counted.contains(*r));
+                    if left.is_some_and(|r| !full.contains(r)) {
+                        return Err(format!("line {}: the left side is empty", op.line + 1));
+                    }
+                    if let Some(r) = end.result {
+                        self.give(&mut full, r, op.line)?;
+                    }
                     self.drop(&mut full, &step.after, op.line)?;
                     return Ok(Some(full));
                 }
                 "if" | "match" => {
-                    let mut end: Option<Full> = None;
+                    let to = End {
+                        result: op.result.as_ref(),
+                        left: None,
+                    };
+                    let mut met: Option<Full> = None;
                     for k in 0..op.regions.len() {
-                        let Some(got) = self.region(op, k, full.clone())? else {
+                        let Some(got) = self.region(op, k, full.clone(), to)? else {
                             continue;
                         };
-                        if end.as_ref().is_some_and(|e| *e != got) {
-                            return Err(format!("line {}: {end:?} and {got:?}", op.line + 1));
+                        if met.as_ref().is_some_and(|e| *e != got) {
+                            return Err(format!("line {}: {met:?} and {got:?}", op.line + 1));
                         }
-                        end = Some(got);
+                        met = Some(got);
                     }
-                    let Some(end) = end else { return Ok(None) };
-                    full = end;
+                    let Some(met) = met else { return Ok(None) };
+                    full = met;
                 }
                 "for" => {
                     let list = &op.uses[0];
@@ -637,7 +672,7 @@ impl Walk<'_> {
                     self.drop(&mut full, &step.leave, op.line)?;
                 }
                 "while" => {
-                    let Some(mut test) = self.region(op, 0, full.clone())? else {
+                    let Some(mut test) = self.region(op, 0, full.clone(), End::default())? else {
                         return Ok(None);
                     };
                     self.pass(op, 1, test.clone(), &full)?;
@@ -645,19 +680,23 @@ impl Walk<'_> {
                     full = test;
                 }
                 "and_then" | "or_else" => {
-                    let end = self.region(op, 0, full.clone())?;
-                    self.drop(&mut full, &step.leave, op.line)?;
-                    if end.as_ref().is_some_and(|e| *e != full) {
-                        return Err(format!("line {}: {end:?} and {full:?}", op.line + 1));
+                    let to = End {
+                        result: op.result.as_ref(),
+                        left: Some(&op.uses[0]),
+                    };
+                    let through = self.region(op, 0, full.clone(), to)?;
+                    // Past the region the result is the left side's `bool`.
+                    if let Some(r) = &op.result {
+                        self.give(&mut full, r, op.line)?;
                     }
-                    let left = &op.uses[0];
-                    if self.f.counted.contains(left) && !full.contains(left) {
-                        return Err(format!("line {}: {left} is read again", op.line + 1));
+                    self.drop(&mut full, &step.leave, op.line)?;
+                    if through.as_ref().is_some_and(|e| *e != full) {
+                        return Err(format!("line {}: {through:?} and {full:?}", op.line + 1));
                     }
                 }
                 _ => {}
             }
-            if let Some(r) = &op.result {
+            if let Some(r) = op.result.as_ref().filter(|_| op.regions.is_empty()) {
                 self.give(&mut full, r, op.line)?;
             }
             if op.kind == "local.set" {
@@ -670,18 +709,18 @@ impl Walk<'_> {
     }
 
     /// Region `k` of an op, with what it gets.
-    fn region(&mut self, op: &Op, k: usize, mut full: Full) -> Out {
+    fn region(&mut self, op: &Op, k: usize, mut full: Full, end: End) -> Out {
         for r in &op.gets[k] {
             self.give(&mut full, r, op.line)?;
         }
         let drops = self.s.regions.get(&(op.line, k)).cloned();
         self.drop(&mut full, &drops.unwrap_or_default(), op.line)?;
-        self.walk(&op.regions[k], full)
+        self.walk(&op.regions[k], full, end)
     }
 
     /// One pass of a loop's body, which has to leave `again` full for the next one.
     fn pass(&mut self, op: &Op, k: usize, full: Full, again: &Full) -> Result<(), String> {
-        match self.region(op, k, full)? {
+        match self.region(op, k, full, End::default())? {
             Some(end) if end != *again => Err(format!(
                 "line {}: {end:?} after a pass, and {again:?} before",
                 op.line + 1
@@ -713,7 +752,7 @@ pub fn check(f: &Func, s: &Steps) -> Result<Seen, String> {
         .filter(|r| f.counted.contains(r))
         .collect();
     w.drop(&mut full, &s.enter, f.line).map_err(wrong)?;
-    w.walk(&f.body, full).map_err(wrong)?;
+    w.walk(&f.body, full, End::default()).map_err(wrong)?;
     Ok(w.seen)
 }
 
