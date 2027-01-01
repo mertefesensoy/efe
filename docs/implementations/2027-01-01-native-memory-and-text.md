@@ -71,15 +71,19 @@ body one after the other.
 - **The result of a `const` has no steps.** Its count is 0 and never changes, so a `keep` or a `drop` would do nothing. Once it is
   in a variable or an argument, it is treated like any other text.
 - **A range that only a loop, a `print`, a `match` or a slice reads has no steps either,** because it has no object.
-- **The left side of an `and_then` is dropped where the two ways meet,** not once on each of them.
+- **The left side of an `and_then` or an `or_else` is dropped on each of its two ways,** always after the result has its home.
+  Past the region the result is the left side's `bool`, so that is taken out first. Through the region the left side is held up to
+  the `yield`, since the result is made of both. The model of the rules drops it there before the result has its home. That
+  hides nothing for increment 3: both ops are refused until increment 7, because the checker makes them only for `unknown`. A
+  line in `covered.efe` says that they have to be run with real counts then.
 
 ## 6. Verification
 
 `cargo test --release -p efe_cli --test backend_text_holds -- --include-ignored`
 
 - `nothing_is_left_or_dropped_twice` goes every way through each function of the IR files of the seed's tests, the examples and the
-  programs of the backend's tests. Then it makes one mistake after the other in the steps (a drop left out, a drop too many, a move
-  in place of a copy, a copy or a move in place of a borrow), and the checker has to notice each one.
+  programs of the backend's tests. Then it makes one mistake after the other in the steps (a drop left out, a drop too many, a drop
+  before the op's result, a move in place of a copy or the other way round, a move in place of a borrow), and the checker has to notice each one.
 - `the_compiler_s_own_functions` does the first part with the whole compiler.
 - `the_steps_of_each_rule` has the steps of one small function for each rule, in `holds.txt`.
 - `a_variable_that_is_read_before_it_is_set` changes an IR by hand, and the backend refuses it.
