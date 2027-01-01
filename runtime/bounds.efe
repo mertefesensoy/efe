@@ -1,0 +1,88 @@
+// The errors of lists, with the words of the interpreter (`crates/efe_interp/src/interp.rs`). None of these functions
+// returns.
+//
+// An index comes as its code and its payload, so it may be of any whole type, or of none.
+
+import output;
+import raw;
+import report;
+import wide;
+
+/// The code of the sign that a number has: a type with a sign counts as a weak `i64`, and any other as a weak `u64`.
+fn sign(code: u64) -> u64 {
+    if code < 7 || code % 32 == 17 { 17 } else { 18 }
+}
+
+/// Whether an index is below 0.
+pub fn below(code: u64, i: u64) -> bool {
+    wide.below(sign(code), i)
+}
+
+fn number(code: u64, i: u64) {
+    if below(code, i) {
+        output.byte(45);
+    }
+    output.number(wide.size_of(sign(code), i));
+}
+
+/// The list of length `n` has no item `i`.
+pub fn outside(code: u64, i: u64, n: u64) {
+    report.begin();
+    output.text(raw.text("index "));
+    number(code, i);
+    of_length(n);
+}
+
+fn of_length(n: u64) {
+    output.text(raw.text(" is out of range for a list of length "));
+    output.number(n);
+    report.finish(0);
+}
+
+/// A bound of `xs[a..b]` isn't from 0 to the length `n`. One that is missing has the code 0, and isn't shown.
+pub fn slice_outside(a_code: u64, a: u64, b_code: u64, b: u64, n: u64) {
+    report.begin();
+    output.text(raw.text("the slice "));
+    if a_code != 0 { number(a_code, a); }
+    output.text(raw.text(".."));
+    if b_code != 0 { number(b_code, b); }
+    of_length(n);
+}
+
+pub fn slice_order(a: u64, b: u64) {
+    report.begin();
+    output.text(raw.text("the slice "));
+    output.number(a);
+    output.text(raw.text(".."));
+    output.number(b);
+    output.text(raw.text(" ends before it starts"));
+    report.finish(0);
+}
+
+/// `what` is the text `pop` or `last`.
+pub fn empty(what: u64) {
+    report.begin();
+    output.byte(96);
+    output.text(what);
+    output.text(raw.text("` of an empty list"));
+    report.finish(0);
+}
+
+/// There is no memory for a list of `n` items. For 0, it was for something around the list, such as its type.
+pub fn memory(n: u64) {
+    report.begin();
+    output.text(raw.text("there isn't enough memory for a `list`"));
+    if n > 0 {
+        output.text(raw.text(" of "));
+        output.number(n);
+        output.text(raw.text(" items"));
+    }
+    report.finish(0);
+}
+
+/// An item enters a list that can't hold it. The checker sees to it that no typed program does this.
+pub fn unfit() {
+    report.begin();
+    output.text(raw.text("internal error in the native runtime: an item of another type than its list has"));
+    report.finish(0);
+}

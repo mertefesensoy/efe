@@ -1,0 +1,49 @@
+// What happens when nobody holds an object any more. `raw.drop` calls `object`, and nobody else does.
+//
+// A dead object goes on a chain, and its first 8 bytes hold the link (`backend.md`, section 6). What it held
+// may die with it, and then goes on the same chain. **So nothing here calls itself, and nothing needs memory,**
+// however deep the objects are in each other.
+
+import memory;
+import raw;
+import widths;
+
+/// Frees an object without holders, and all that only it has held.
+pub fn object(p: u64) {
+    raw.link(p, 0);
+    let mut chain = p;
+    while chain != 0 {
+        let dead = chain;
+        let word = raw.linked(dead);
+        let tag = word % 1048576;
+        chain = word / 1048576 * 16;
+        let node = raw.load64(dead + 8);
+        let kind = raw.load32(node + 4);
+        // A text has its bytes, a range two bounds, and a type node the nodes of its parts.
+        let mut bytes: u64 = 48;
+        if kind == 3 { bytes = 32 + raw.load64(dead + 24); }
+        if kind == 0 {
+            let parts = raw.load32(dead + 20);
+            bytes = 32 + parts * 8;
+            chain = each(dead, parts, chain);
+        }
+        if kind == 6 {
+            bytes = widths.bytes(tag, if widths.step(tag) == 0 { 0 } else { raw.load64(dead + 24) });
+            if tag == 0 { chain = each(dead, raw.load64(dead + 16), chain); }
+        }
+        chain = raw.drop_later(node, chain);
+        memory.release(dead, bytes);
+    }
+}
+
+/// One holder less for each of the `n` objects whose addresses start at +32. A 0 is a part that moved out.
+fn each(p: u64, n: u64, head: u64) -> u64 {
+    let mut chain = head;
+    let mut i: u64 = 0;
+    while i < n {
+        let part = raw.load64(p + 32 + i * 8);
+        if part != 0 { chain = raw.drop_later(part, chain); }
+        i = i + 1;
+    }
+    chain
+}

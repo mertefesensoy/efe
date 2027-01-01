@@ -1,0 +1,46 @@
+// How a list stores its items (`backend.md`, sections 4 and 5). Plain numbers only, and nothing of `raw`. So the
+// interpreter runs this file too.
+//
+// The tag of a list says it: 0 for the addresses of objects, 1 to 16 for numbers of the type with this code, 17 for
+// numbers without a type, 20 for `()`, and 255 for an empty list that doesn't know its items yet.
+
+/// How many bytes an item takes: 16 for a code and a payload, and none for `()`.
+pub fn step(tag: u64) -> u64 {
+    if tag == 0 || tag == 6 || tag == 10 || tag == 14 { return 8; }
+    if tag == 5 || tag == 9 || tag == 13 { return 4; }
+    if tag == 4 || tag == 8 || tag == 11 || tag == 12 { return 2; }
+    if tag < 17 { return 1; }
+    if tag == 17 { 16 } else { 0 }
+}
+
+/// The most items that a list can have. With its header of 32 bytes it then has at most 2^47 bytes, which is all a
+/// program can have. A list of `()` only counts, and a length is an `i64`.
+pub fn most(tag: u64) -> u64 {
+    if tag == 20 { return 9223372036854775807; }
+    if tag == 255 { return 0; }
+    140737488355296 / step(tag)
+}
+
+/// How many bytes a list with room for `n` items takes. `n` is at most `most(tag)`.
+pub fn bytes(tag: u64, n: u64) -> u64 {
+    32 + n * step(tag)
+}
+
+/// How many items have room in a block of `room` bytes.
+pub fn capacity(tag: u64, room: u64) -> u64 {
+    if step(tag) == 0 { most(tag) } else { (room - 32) / step(tag) }
+}
+
+/// The word of a number whose lowest bytes are `v`, as an item has them: one with a sign fills the upper bytes with it.
+pub fn word(tag: u64, v: u64) -> u64 {
+    if (tag == 2 || tag == 3) && v > 127 { return v + 18446744073709551360; }
+    if tag == 4 && v > 32767 { return v + 18446744073709486080; }
+    if tag == 5 && v > 2147483647 { return v + 18446744069414584320; }
+    v
+}
+
+/// The tag of a list whose first item has the code `code`. Numbers without a type have the codes 17 to 19, and maybe
+/// marks above that.
+pub fn tag(code: u64) -> u64 {
+    if code % 32 == 18 || code % 32 == 19 { 17 } else { code % 32 }
+}
