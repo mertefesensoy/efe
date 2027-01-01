@@ -17,8 +17,8 @@ The times are from one laptop with an Intel Core i7-13650HX and Windows 11, with
 on the processor, and on which of its cores the system chooses: tied to one of the fast cores, `mnist_mlp.efe` took 6 seconds
 and not 12.
 
-The last digits of a number can differ between systems, because Efe uses each system's own functions for `exp`, `log`, `**` and a
-few others. The demo in the README was recorded on Linux. On Windows, one of its 16 losses ends in other digits.
+Every system prints the same digits, because `exp`, `log`, `**` and the others are Efe's own functions. The demo in the README was
+recorded before that, on Linux. So its last two losses end in other digits: `7.326792e-6` and `2.7830931e-6`.
 
 ## hello.efe
 
@@ -58,7 +58,7 @@ loss 0.0001391797
 loss 5.1862244e-5
 loss 1.9430752e-5
 loss 7.3267915e-6
-loss 2.7830931e-6
+loss 2.783093e-6
 learned [[2.0000741, -1.0001956, 0.4997132, 2.9989958]]
 ```
 

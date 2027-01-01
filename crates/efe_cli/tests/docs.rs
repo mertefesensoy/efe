@@ -12,19 +12,11 @@
 //! - **The number of programs that `efe build` can build** is right in every
 //!   README. That test is slow in debug, so CI runs it in release.
 //!
-//! A computed float may differ in its last digits, because `exp`, `**` and a
-//! few others come from the system's C library. Everything else is exact.
+//! The outputs are compared exactly, floats too: every system computes the same
+//! bits (`own_math.rs` in `efe_interp`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// Two printed floats are the same if they differ by at most this share of
-/// the larger one, plus [`ABSOLUTE`]. That is about the last three digits that
-/// an `f32` prints.
-const RELATIVE: f64 = 1e-4;
-/// The part of the tolerance that doesn't shrink with the numbers: the loss of
-/// a trained model is a difference that is close to zero.
-const ABSOLUTE: f64 = 1e-6;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -134,65 +126,6 @@ fn efe(dir: &Path, command: &str, file: &str) -> (Option<i32>, String) {
     (out.status.code(), all.replace("\r\n", "\n"))
 }
 
-/// A line's numbers and the text between them, in order.
-fn pieces(line: &str) -> Vec<&str> {
-    let bytes = line.as_bytes();
-    let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
-    let mut out = Vec::new();
-    let (mut start, mut i) = (0, 0);
-    while i < bytes.len() {
-        if !digit(i) {
-            i += 1;
-            continue;
-        }
-        let first = i;
-        while digit(i) {
-            i += 1;
-        }
-        // `0..3` is a range, not a float.
-        if bytes.get(i) == Some(&b'.') && digit(i + 1) {
-            i += 1;
-            while digit(i) {
-                i += 1;
-            }
-        }
-        if bytes.get(i) == Some(&b'e') {
-            let sign = usize::from(bytes.get(i + 1) == Some(&b'-'));
-            if digit(i + 1 + sign) {
-                i += 1 + sign;
-                while digit(i) {
-                    i += 1;
-                }
-            }
-        }
-        out.push(&line[start..first]);
-        out.push(&line[first..i]);
-        start = i;
-    }
-    out.push(&line[start..]);
-    out
-}
-
-/// Whether two outputs agree, up to the last digits of their floats.
-fn agree(want: &str, got: &str) -> bool {
-    let float = |s: &str| {
-        let number = s.starts_with(|c: char| c.is_ascii_digit()) && s.contains(['.', 'e']);
-        number.then(|| s.parse::<f64>().ok()).flatten()
-    };
-    let same = |a: &str, b: &str| {
-        a == b
-            || match (float(a), float(b)) {
-                (Some(x), Some(y)) => (x - y).abs() <= RELATIVE * x.max(y) + ABSOLUTE,
-                _ => false,
-            }
-    };
-    want.lines().count() == got.lines().count()
-        && want.lines().zip(got.lines()).all(|(w, g)| {
-            let (w, g) = (pieces(w), pieces(g));
-            w.len() == g.len() && w.iter().zip(&g).all(|(a, b)| same(a, b))
-        })
-}
-
 /// Checks and runs `file` in `dir` against the output that a page shows.
 /// `Err` says what differs.
 fn try_program(dir: &Path, file: &str, want: &str) -> Result<(), String> {
@@ -210,7 +143,7 @@ fn try_program(dir: &Path, file: &str, want: &str) -> Result<(), String> {
     } else {
         0
     };
-    if status != Some(expected) || !agree(want, &got) {
+    if status != Some(expected) || want != got {
         return Err(format!(
             "`efe run` ended with {status:?} and printed:\n{got}\nThe page shows:\n{want}"
         ));
@@ -369,9 +302,9 @@ fn every_example_is_listed_and_does_what_its_page_shows() {
         if part {
             let lines = want.lines().count();
             assert!(got.lines().count() > lines, "{name} prints no more");
-            got = got.lines().take(lines).collect::<Vec<_>>().join("\n");
+            got = got.split_inclusive('\n').take(lines).collect();
         }
-        assert!(agree(want, &got), "{name} printed:\n{got}");
+        assert!(want == got, "{name} printed:\n{got}");
         ran += 1;
     }
     assert!(ran >= 4, "only {ran} examples ran");
@@ -572,29 +505,6 @@ fn the_readmes_say_how_many_programs_can_be_built() {
         let page_text = text(&root().join(page));
         let words = page_text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(words.contains(&says), "{page} should say: {says}");
-    }
-}
-
-#[test]
-fn only_the_last_digits_of_a_float_may_differ() {
-    for (a, b) in [
-        ("loss 7.326792e-6\n", "loss 7.3267915e-6\n"),
-        ("[[2.0000741, -1.0001956]]\n", "[[2.0000739, -1.0001957]]\n"),
-        ("0..3 is 1.5\n", "0..3 is 1.5\n"),
-    ] {
-        assert!(agree(a, b), "{a}{b}");
-    }
-    for (a, b) in [
-        ("loss 7.326792e-6\n", "loss 9.326792e-6\n"),
-        ("8.25\n", "8.26\n"),
-        ("8.25\n", "-8.25\n"),
-        ("steps 100000\n", "steps 100001\n"),
-        ("8.0\n", "8\n"),
-        (" --> a.efe:2:5\n", " --> a.efe:2:6\n"),
-        ("one\n", "one\ntwo\n"),
-        ("loss 1.5\n", "Loss 1.5\n"),
-    ] {
-        assert!(!agree(a, b), "{a}{b}");
     }
 }
 
