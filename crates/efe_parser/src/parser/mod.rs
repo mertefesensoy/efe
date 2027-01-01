@@ -92,6 +92,8 @@ pub(crate) struct Parser<'a, 't> {
     /// A rule that accepts doc comments takes them; any still pending when the
     /// current token is consumed are stray.
     docs_from: usize,
+    /// Where this parser begins: 0 for a file, and inside the source for a hole of an `f"…"`.
+    from: usize,
     /// The last consumed token.
     prev: Option<Token<'a>>,
     errors: Vec<ParseError>,
@@ -143,6 +145,7 @@ impl<'a, 't> Parser<'a, 't> {
             eof,
             pos: 0,
             docs_from: 0,
+            from: 0,
             prev: None,
             errors: Vec::new(),
             reported: HashSet::new(),
@@ -240,9 +243,9 @@ impl<'a, 't> Parser<'a, 't> {
         }
     }
 
-    /// End offset of the last consumed token, or 0.
+    /// End offset of the last consumed token, or where this parser began.
     fn prev_end(&self) -> usize {
-        self.prev.map_or(0, |t| t.span.end)
+        self.prev.map_or(self.from, |t| t.span.end)
     }
 
     /// The span from `start` to the end of the last consumed token.

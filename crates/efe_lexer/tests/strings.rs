@@ -246,10 +246,13 @@ fn an_fstring_is_one_token() {
 
 #[test]
 fn fstring_errors_point_at_their_parts() {
-    let cases: [(&str, E, &str); 6] = [
+    let cases: [(&str, E, &str); 8] = [
         (r#"f"{x""#, E::UnclosedInterpolation, "{"),
         (r#"f"a {} b""#, E::EmptyInterpolation, "{}"),
         (r#"f"a { } b""#, E::EmptyInterpolation, "{ }"),
+        // A comment is no value either.
+        (r#"f"a {//x} b""#, E::EmptyInterpolation, "{//x}"),
+        (r#"f"a {  // x} b""#, E::EmptyInterpolation, "{  // x}"),
         (r#"f"a } b""#, E::LoneCloseBrace, "}"),
         (
             r#"f"{x $ y}""#,
@@ -265,6 +268,15 @@ fn fstring_errors_point_at_their_parts() {
         assert_eq!(kinds(src), [K::Error], "{src}");
         assert_eq!(errs(src), [(kind, covered)], "{src}");
     }
+    // Each hole has its own error, and a comment behind a value is fine.
+    assert_eq!(
+        errs(r#"f"{//a} {x} {//b}""#),
+        [
+            (E::EmptyInterpolation, "{//a}"),
+            (E::EmptyInterpolation, "{//b}"),
+        ]
+    );
+    assert_eq!(kinds(r#"f"{x // y}""#), [K::FStr("{x // y}")]);
     // A string inside a hole ends the f-string there: the hole is unclosed.
     let src = r#"f"{g("a")}""#;
     assert_eq!(errs(src)[0], (E::UnclosedInterpolation, "{"));

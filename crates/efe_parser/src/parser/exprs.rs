@@ -929,6 +929,8 @@ impl<'a> Parser<'a, '_> {
             t.preceded_by_newline = false;
         }
         let mut sub = Box::new(super::Parser::new(self.src, &toks));
+        // A value that is missing right at the start belongs into the hole.
+        sub.from = base + start;
         sub.depth = self.depth;
         sub.peak = self.depth;
         let expr = sub.parse_expr();
