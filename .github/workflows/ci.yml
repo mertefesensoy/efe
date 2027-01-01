@@ -113,8 +113,9 @@ jobs:
       # The count of the programs that `efe build` covers builds all of them.
       # The stars are for the files that single parts of the work have, like
       # `backend_run_floats.rs`.
+      # The last four start `efe` very often, or read a large file, and have slow tests too.
       - name: All tests of the backend, and what efe build covers, in a release build
-        run: cargo test --release -p efe_cli --test 'backend_run*' --test 'backend_text*' --test docs -- --include-ignored
+        run: cargo test --release -p efe_cli --test 'backend_run*' --test 'backend_text*' --test docs --test hidden --test strangers_folder --test hidden_places --test strangers_paths -- --include-ignored
         env:
           CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
 

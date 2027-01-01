@@ -3,14 +3,14 @@
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use efe_lexer::visible;
 use efe_parser::{ParseOutput, Span};
 use efe_resolve::{LineIndex, Sources};
 
-use crate::{read_source, shown, with_path};
+use crate::{shown, source_text, with_path};
 
 type Report = (String, usize);
 
@@ -190,18 +190,35 @@ fn imports(path: &Path, text: &str, parsed: &ParseOutput<'_>) -> Result<Vec<Impo
         .collect())
 }
 
-/// Reads the file of an import. Only an ordinary one, after following links: nobody has typed its
-/// name, so a pipe in a stranger's folder would let the command wait for ever, and a device such as
-/// `/dev/zero` has no end. The question comes before the file is opened, because opening a pipe
-/// already waits. What can't be asked, and a folder, get the error of reading them.
+/// The most bytes that the file of an import may have: 64 MiB, far more than anybody writes.
+const LARGEST_IMPORT: u64 = 64 * 1024 * 1024;
+
+/// Reads the file of an import. Nobody has typed its name, so it can be anything that a stranger has put
+/// into the folder:
+///
+/// - Only an ordinary file is read, after following links. A pipe would let the command wait for ever, and a
+///   device such as `/dev/zero` has no end. The question comes before the file is opened, because opening a
+///   pipe already waits. If the system has no answer, the file isn't opened either.
+/// - Reading stops behind [`LARGEST_IMPORT`]. What the system says about the size isn't asked, because some
+///   files in `/proc` have none and still go on for a very long time.
+///
+/// A folder gets the error of reading it.
 fn read_module(path: &Path) -> Result<String, String> {
-    if std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
-        return Err(format!(
-            "cannot read {}: it isn't an ordinary file",
-            path.display()
+    let cannot = |why: &dyn std::fmt::Display| format!("cannot read {}: {why}", path.display());
+    let meta = std::fs::metadata(path).map_err(|err| cannot(&err))?;
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(cannot(&"it isn't an ordinary file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(LARGEST_IMPORT + 1).read_to_end(&mut bytes))
+        .map_err(|err| cannot(&err))?;
+    if bytes.len() as u64 > LARGEST_IMPORT {
+        return Err(cannot(
+            &"it is larger than 64 MiB, the most that an import may have",
         ));
     }
-    read_source(path)
+    source_text(path, bytes)
 }
 
 fn find_module(

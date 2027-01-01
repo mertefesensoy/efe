@@ -145,11 +145,20 @@ fn the_columns_stay_those_of_the_source() {
 #[test]
 fn texts_in_the_words_of_an_error() {
     let folder = Folder::new("words");
-    for (body, want) in [
+    // Windows has no names with a character below U+0020, and says so and not that there is no such file.
+    let missing = if cfg!(windows) {
+        (
+            "load_bytes(\"no\\u{9b}[2J\\u{202e}\")",
+            "error: `load_bytes` can't find `no\\u{9b}[2J\\u{202e}`\n --> ",
+        )
+    } else {
         (
             "load_bytes(\"no\\u{1b}[2J\\u{202e}\\n\\t\")",
             "error: `load_bytes` can't find `no\\u{1b}[2J\\u{202e}\\u{a}\\u{9}`\n --> ",
-        ),
+        )
+    };
+    for (body, want) in [
+        missing,
         (
             "load_idx(\"no\\u{9b}\\u{2066}.gz\")",
             "and `no\\u{9b}\\u{2066}.gz` is gzip-compressed\n --> ",
@@ -171,6 +180,78 @@ fn texts_in_the_words_of_an_error() {
         clean(&said);
         assert!(said.contains(want), "{body}: {said}");
     }
+}
+
+/// Messages and hints that quote a piece of the source over several lines. A line end and a tab there are nothing
+/// that somebody has hidden, so the piece stands on one line. A hidden character in it is still shown.
+#[test]
+fn pieces_of_the_source_over_several_lines() {
+    let folder = Folder::new("pieces");
+    let mut bad = Vec::new();
+    for (body, want) in [
+        (
+            "let a = [\"x\"]; push(a,|\"y\");",
+            "keep it: `a = push(a, \"y\")`\n",
+        ),
+        (
+            "let a = [\"x\"]; push(a,|\"H\");",
+            "keep it: `a = push(a, \"\\u{202e}\")`\n",
+        ),
+        (
+            "let a = [\"x\"]; push(a, // why|\"y\");",
+            "keep it: `a = …`\n",
+        ),
+        (
+            "let a = [|\"x\"|] + [\"b\"];",
+            "join them with `concat([\"x\"], [\"b\"])`\n",
+        ),
+        (
+            "let a = ones(2,|3); let b = a @ ones(4,|3);",
+            "did you mean `a @ ones(4, 3).T`?\n",
+        ),
+        (
+            "let a = 1 + (true &&|false);",
+            "as in `f32((true && false))`\n",
+        ),
+        (
+            "let a: tensor[i64; 2] = zeros(|2|);",
+            "convert it: `i64(zeros(2))`\n",
+        ),
+        (
+            "for k in [\"a\":|1] { }",
+            "as in `for k in keys([\"a\": 1])`",
+        ),
+        (
+            "let a = 1.5_f32 + (2_i64 *|3_i64);",
+            "convert the integer: `f32(2_i64 * 3_i64)`\n",
+        ),
+        (
+            "let a = (1 <|2) && (ones(2) > 0.0);",
+            "put the tensor on the left: `(ones(2) > 0.0) && (1 < 2)`",
+        ),
+        (
+            "let a = ones(|2)[0, 0];",
+            "error: `ones(2)` has 1 dimension, but 2 indices were given\n",
+        ),
+        (
+            "let a = len(\t\"x\") < 2 < 3;",
+            "use len( \"x\") < 2 && 2 < 3\n",
+        ),
+    ] {
+        for end in ["\n\t", "\r\n    ", "\r", "\n\n \t"] {
+            let src = format!("fn main() {{ {body} }}\n").replace('|', end);
+            folder.write("app.efe", src.replace('H', "\u{202e}"));
+            let out = folder.efe(&["check", "app.efe"]);
+            let said = stderr(&out);
+            assert_eq!(out.status.code(), Some(1), "{body}: {said}");
+            clean(&said.replace('\t', " "));
+            let shown = said.contains("\\u{") && !body.contains('H');
+            if !said.contains(want) || shown {
+                bad.push(format!("{body} {end:?}: {want}{said}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// Runs a command with `NAME` and with a harmless name in place of each `N`, in the files and in the arguments.
@@ -292,6 +373,7 @@ fn a_cycle_through_a_link() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn what_efe_build_says() {
     let same = |files: &[(&str, &[u8])], args: &[&str], status| {
         same_but_for_the_name("build", files, args, status);

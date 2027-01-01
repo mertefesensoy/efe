@@ -705,6 +705,35 @@ fn the_command_prints_the_same_bytes() {
     assert!(out == ir.as_bytes());
 }
 
+/// The name of a file can be anybody's, and the command shows no character of it that a terminal would obey.
+#[test]
+fn the_command_shows_hidden_characters() {
+    let folder = Folder::new("hidden");
+    // Windows has no names with a character below U+0020.
+    let (name, shown) = if cfg!(windows) {
+        ("é\u{202e}\u{9b}b.ir", "é\\u{202e}\\u{9b}b.ir")
+    } else {
+        ("é\u{202e}\u{1b}[2J\nb.ir", "é\\u{202e}\\u{1b}[2J\\u{a}b.ir")
+    };
+    let file = folder.0.join(name);
+    for (bytes, want) in [
+        (None, ": "),
+        (Some(&b"efe-ir 2\n"[..]), ":1:8 (byte 7): "),
+        (Some(b"e\xff\n"), " (byte 1): this isn't valid UTF-8. "),
+    ] {
+        if let Some(bytes) = bytes {
+            std::fs::write(&file, bytes).unwrap();
+        }
+        let (status, out, err) = command(&[&file]);
+        assert_eq!(status, Some(4), "{err}");
+        assert!(out.is_empty());
+        assert!(err.contains(&format!("{shown}{want}")), "{err}");
+        let line = err.strip_suffix('\n').unwrap();
+        let raw = |c: char| c.is_control() || c == '\u{202e}';
+        assert!(!line.contains(raw), "{err:?}");
+    }
+}
+
 #[test]
 fn the_command_names_what_a_shell_did_to_a_file() {
     let folder = Folder::new("encodings");

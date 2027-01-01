@@ -3,15 +3,17 @@
 #
 #     bash .github/native-tests.sh 1 2     the first of two parts
 #
-# The tests are those of `backend_run*.rs`, `build.rs` and `pe_writer.rs`, with the ones that a normal
-# run leaves out. So a new file called `backend_run_something.rs` is in here by itself. All names are
-# listed, and each part takes every second one (or third, with three parts). So no test can be
-# forgotten, and the script fails if fewer ran than it asked for.
+# The tests are those of `backend_run*.rs`, `build.rs` and `pe_writer.rs`, and four files about names and
+# paths, with the ones that a normal run leaves out. So a new file called `backend_run_something.rs` is in
+# here by itself. All names are listed, and each part takes every second one (or third, with three parts).
+# So no test can be forgotten, and the script fails if fewer ran than it asked for.
 set -euo pipefail
 
 part=$1
 parts=$2
 tests=(--release --locked -p efe_cli --test 'backend_run*' --test build --test pe_writer)
+# They start no .exe of their own, but paths and names are different on Windows.
+tests+=(--test hidden --test hidden_places --test strangers_folder --test strangers_paths)
 
 # It only measures a time, in pe_writer.rs. ci.yml leaves it out too.
 measures=how_long_writing_takes

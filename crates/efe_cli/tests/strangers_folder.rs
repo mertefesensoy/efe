@@ -110,6 +110,43 @@ fn a_source_file_whose_name_is_not_text() {
     }
 }
 
+/// An import may have 64 MiB and not one byte more.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn an_import_of_64_mib() {
+    let folder = Folder::new("large");
+    folder.write("app.efe", APP);
+    let mut one = ONE.as_bytes().to_vec();
+    one.resize(64 * 1024 * 1024, b' ');
+    std::fs::create_dir(folder.0.join("parts")).expect("make a folder");
+    std::fs::write(folder.0.join("parts/one.efe"), &one).expect("write a file");
+    let got = folder.efe(&["check", "app.efe"]);
+    assert_eq!(String::from_utf8_lossy(&got.stderr), "app.efe: ok\n");
+}
+
+#[test]
+fn an_import_of_more_than_64_mib() {
+    let folder = Folder::new("larger");
+    folder.write("app.efe", APP);
+    folder.write("parts/one.efe", ONE);
+    let one = std::fs::File::options()
+        .write(true)
+        .open(folder.0.join("parts/one.efe"))
+        .expect("open the file");
+    for size in [64 * 1024 * 1024 + 1, 256 * 1024 * 1024] {
+        one.set_len(size).expect("make the file longer");
+        let got = folder.efe(&["check", "app.efe"]);
+        let said = String::from_utf8_lossy(&got.stderr).into_owned();
+        assert_eq!(got.status.code(), Some(1), "{said}");
+        let path = Path::new(".").join("parts").join("one.efe");
+        let want = format!(
+            "error: cannot read {}: it is larger than 64 MiB, the most that an import may have\n --> app.efe:1:1\n",
+            path.display()
+        );
+        assert!(said.starts_with(&want), "{said}");
+    }
+}
+
 /// Pipes, and devices without an end. If one were read, the command would wait or fill the memory. So each one
 /// has 10 seconds, and 4 GiB where the shell can set a limit.
 #[cfg(unix)]
@@ -189,6 +226,15 @@ mod not_ordinary {
             std::fs::remove_file(&one).expect("remove the old one");
             symlink(target, &one).expect("make a link");
             refuses(target);
+        }
+        // Linux calls this one an ordinary file without any bytes, and it goes on for hundreds of GiB.
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::remove_file(&one).expect("remove the old one");
+            symlink("/proc/self/pagemap", &one).expect("make a link");
+            let (status, said) = ends(&folder, &["check", "app.efe"]);
+            assert_eq!(status, Some(1), "{said}");
+            assert!(said.contains("it is larger than 64 MiB"), "{said}");
         }
         // A link to an ordinary file is fine.
         std::fs::remove_file(&one).expect("remove the old one");

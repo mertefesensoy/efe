@@ -577,12 +577,18 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Reads a file as UTF-8 text. The lexer works on `&str`, so invalid UTF-8 is
-/// rejected here, at the boundary, with the offset of the first bad byte.
-/// It may be a pipe or a device, as in `efe run /dev/stdin`: whoever types the
-/// command names it. For an import, see `modules::read_module`.
+/// Reads the file that the command names as UTF-8 text. It may be a pipe or a
+/// device, as in `efe run /dev/stdin`: whoever types the command names it. For
+/// an import, see `modules::read_module`.
 fn read_source(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", shown(path)))?;
+    source_text(path, bytes)
+}
+
+/// The bytes of the source file `path` as text. The lexer works on `&str`, so
+/// invalid UTF-8 is rejected here, at the boundary, with the offset of the
+/// first bad byte.
+fn source_text(path: &Path, bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|err| {
         let offset = err.utf8_error().valid_up_to();
         format!(
