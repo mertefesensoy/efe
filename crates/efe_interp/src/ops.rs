@@ -59,7 +59,7 @@ pub fn common_dtype(symbol: &str, a: &Tensor, b: &Tensor) -> Result<(ElemType, b
     if a.weak && b.weak {
         let float = a.is_float() || b.is_float();
         if float && ((a.idiv && a.is_int()) || (b.idiv && b.is_int())) {
-            return Err(crate::value::idiv_as_float("a float"));
+            return Err(crate::value::idiv_as_float(None));
         }
         let dt = if da == ElemType::Bool && db == ElemType::Bool {
             ElemType::Bool

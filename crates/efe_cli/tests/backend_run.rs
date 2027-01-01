@@ -922,8 +922,13 @@ fn a_division_becomes_no_float() {
     let own = [("let F", "a float"), ("let R", "a float")];
     for (k, (_, to)) in floats::DIVIDED.iter().chain(&own).enumerate() {
         let got = show(&cases.agree(k + 1));
+        // A float without a type has no name that somebody could write.
+        let (float, to) = match *to {
+            "a float" => ("a float".to_owned(), "f64"),
+            to => (format!("`{to}`"), to),
+        };
         let why = format!(
-            "runtime error: an integer computed with `/` can't become `{to}`: integer division rounds toward zero\n"
+            "runtime error: an integer computed with `/` can't become {float}: integer division rounds toward zero\n"
         );
         assert!(got.contains(&why), "case {}: {got}", k + 1);
         let hint = format!(
