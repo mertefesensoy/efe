@@ -616,6 +616,13 @@ fn workflow_problems(file: &str, text: &str) -> Vec<String> {
     }
     if file == "release.yml" {
         wrong.extend(held_problem(&top));
+        let mut shown = Vec::new();
+        if let Some(push) = top.get("on").and_then(|on| on.get("push")) {
+            show(push, &mut shown);
+        }
+        if shown != ["  push:", "    tags: ['v*']"] {
+            wrong.push("only the tag of a version may start a release".to_owned());
+        }
     }
     wrong
 }
@@ -866,7 +873,7 @@ fn each_wrong_line_gives_its_error() {
     assert_eq!(workflow_problems("x.yml", &windows), Vec::<String>::new());
 }
 
-/// The same with the real file, for the jobs that sign and offer a release.
+/// The same with the real file, for what signs and offers a release.
 #[test]
 fn each_change_of_a_held_job_is_found() {
     let path = github().join("workflows/release.yml");
@@ -928,6 +935,11 @@ fn each_change_of_a_held_job_is_found() {
                 held,
             ),
             ("outputs.started == 'yes'", "outputs.started == 'no'", held),
+            (
+                "    tags: ['v*']",
+                "    tags: ['v*', 'x*']",
+                "only the tag of a version",
+            ),
             (
                 "    timeout-minutes: 90",
                 "      id-token: write # to sign\n    timeout-minutes: 90",

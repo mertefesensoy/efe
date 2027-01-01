@@ -13,6 +13,7 @@ GitHub's machines test Efe and build its releases. This page says what they may 
 - **Everything else is on a list too:** the actions and what they are told, the events that start a workflow, the machines, the keys, the variables, and
   what may stand in `${{ … }}`. In a `run:` only `matrix.…` may, because GitHub puts the value into the script before the shell reads it.
 - **Four jobs of `release.yml` are held word for word:** `check`, `unreleased`, `attest` and `draft`. They decide what is signed and offered.
+  Only a tag that starts with `v` may start them.
 
 `crates/efe_cli/tests/workflows.rs` checks all of this, in every run of the tests. It reads a small part of YAML, and only plain ASCII. What it doesn't know is an
 error, so a new key or event needs a line there, and a change in a held job needs the same change in `tests/workflows/held-jobs.txt`.

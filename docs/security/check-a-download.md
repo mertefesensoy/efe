@@ -1,12 +1,11 @@
 # Check a downloaded file
 
 The workflow for releases, as it is now, makes a proof for each file. It says which workflow of this repository built the file, from
-which commit and which tag. GitHub makes the proof right after the file is built and tested, and Sigstore, a public service for
-signatures, keeps a copy in a log that anybody can read.
+which commit and which tag. The workflow signs it right after the files are built and tested, and GitHub keeps it. Sigstore, a public
+service for signatures, writes down when it was signed and by which run, in a log that anybody can read and nobody can delete from.
 
 **A version that an older workflow made has no such proof, and won't get one.** That is so for 0.1.0. For such files there are
-only the checksums [below](#checksums). [The changelog](../../CHANGELOG.md) says with which
-version the proofs begin.
+only the checksums [below](#checksums). [The changelog](../../CHANGELOG.md) says with which version the proofs begin.
 
 ## The proof
 
