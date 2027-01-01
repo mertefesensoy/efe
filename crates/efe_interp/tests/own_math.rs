@@ -729,6 +729,7 @@ fn nothing_calls_the_platforms_math_library() {
             }
             files += 1;
             let text = std::fs::read_to_string(&path).expect("read a source");
+            let text = text.replace("\r\n", "\n");
             let code = text
                 .split("#[cfg(test)]\nmod tests")
                 .next()
