@@ -22,6 +22,7 @@ import backend.facts;
 import backend.floats;
 import backend.flow;
 import backend.graph;
+import backend.hold;
 import backend.names;
 import backend.number;
 import backend.numbers;
@@ -35,7 +36,18 @@ import ir.module as m;
 /// looked at it. Its frame has at least `least` bytes.
 pub fn function(out0: state.Out, module: m.Module, role: names.Role, f: m.Func, least: i64) -> state.Out {
     let first = state.Todo.Region(id: m.RegionId(n: 0), next: 0, end: state.End(home: state.Where.Nothing, label: ""));
-    let mut s = state.State(out: out0, module: module, role: role, label: f.label, code: "", cold: "", values: [], slots: [], todo: [first], depths: graph.depths(f.body), depth: 0, homes: 0, most: 0);
+    let plan = match role {
+        names.Role.Program => hold.plan(module, f.body, len(f.params)),
+        names.Role.Runtime => hold.nobody(),
+    };
+    if plan.unset >= 0 {
+        // The checker refuses such a program, but the reader of the IR lets it through. What is in the home then
+        // would be taken for the address of an object.
+        let mut out = out0;
+        out.problem = "the native backend can't compile a variable that may be read before it is set";
+        return out;
+    }
+    let mut s = state.State(out: out0, module: module, role: role, label: f.label, code: "", cold: "", values: [], slots: [], todo: [first], plan: plan, depths: graph.depths(f.body), depth: 0, homes: 0, most: 0);
     for i in 0..len(f.body.values) {
         // The first values are the parameters.
         s.values = push(s.values, if i < len(f.params) { state.Where.Home(at: f"rbp + {16 + 8 * i}") } else { state.Where.Nothing });
