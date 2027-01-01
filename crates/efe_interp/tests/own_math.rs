@@ -656,7 +656,7 @@ fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
 }
 
 /// The hash of `every_system_prints_the_same`.
-const SAME_TEXT: u64 = 0;
+const SAME_TEXT: u64 = 0xB539_3BA3_062B_D736;
 
 /// Programs print the same text on every system. The number changes only when a result does, and then
 /// the record of that change says why.

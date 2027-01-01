@@ -165,3 +165,21 @@ fn float_op(op: B, x: f64, y: f64) -> Option<ConstVal> {
     };
     Some(ConstVal::Float(r))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The value that the run will have. The platform's `powf` gives it for most of these, not for all.
+    #[test]
+    fn a_constant_power_has_the_bits_of_the_run() {
+        for i in 1..20_000_u32 {
+            let (x, y) = (f64::from(i) * 0.000_37, f64::from(i % 613) * 0.1 - 30.0);
+            let Some(ConstVal::Float(got)) = float_op(B::Pow, x, y) else {
+                panic!("{x} ** {y} has no value");
+            };
+            let want = crate::math::pow64(x, y);
+            assert_eq!(got.to_bits(), want.to_bits(), "{x} ** {y}");
+        }
+    }
+}
