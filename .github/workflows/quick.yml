@@ -43,6 +43,7 @@ jobs:
             what=$(python .github/fault.py "$k")
             if t > out.txt 2>&1; then echo "FAULT $k NOT FOUND: $what"
             elif grep -q "differs\.$" out.txt; then echo "FAULT $k found by running: $what"; python .github/small.py out.txt || true
+            elif grep -q "Windows ended the native program" out.txt; then echo "FAULT $k found by running, a crash: $what"
             else echo "FAULT $k breaks the build or a check: $what"; python .github/small.py out.txt || true; fi
             git checkout -q -- compiler runtime
           done
