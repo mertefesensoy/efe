@@ -81,4 +81,16 @@ fn ranges() {
 /// The way past the region drops what only the region reads.
 fn both(a, b) -> _ { a && b }
 
+/// The sum has its left side before the variable changes.
+fn changes_inside(a: str, c: bool) -> str {
+    let mut s = a;
+    s + (if c { s = two(s, "x"); s } else { s })
+}
+
+/// The way out drops what the call already has.
+fn leaves_inside(a: str, b: str, c: bool) -> str { two(two(a, b), if c { return a; } else { b }) }
+
+/// Its text grows on the way down and on the way up.
+fn again(a: str, n: i64) -> str { if n == 0 { a } else { again(a + "d", n - 1) + a } }
+
 fn main() { }
