@@ -28,7 +28,7 @@ executable writer, the assembler, its check against `llvm-mc`, increment 1 of th
 instructions with AVX2 and F16C, steps 1 to 5 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
 a type; `f32` and `f64`; their text), and the math functions in `runtime/math`, which the interpreter uses too, in a Rust port. `efe build` can build 9 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each wave is one draft PR into `main` (decision 373). The next free decision
-number is 381. 344 to 346 are reserved for the toolchain's next PRs.
+number is 383. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2636,6 +2636,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      too slow before, and this version is its reference.
 380. **The assembler's contract says why LLVM's two special cases for VEX never come up,** in the owner's words, 2027-01-01. Section 5 of `assembly.md` has the
      sentence. Addresses may use `r8` to `r11`, as `backend.md` says.
+381. **When there is no memory for a text, the message is its own,** the owner, 2027-01-01: ``there isn't enough memory for a `str` of N bytes``. The
+     tensor's message, which section 11 of `backend.md` asked for, names a shape, and a text has none.
+382. **A whole number has one sign at most,** the owner, 2027-01-01: `parse_i64("+-5")` gave -5, and is an error now, ``can't read "+-5" as `i64` ``, for every whole
+     type, in the interpreter and natively. `"+5"` and `"-5"` stay. Record: `2027-01-01-one-sign.md`.
 - **TODO:** print ordinary floats faster in native programs, after increment 6 (decision 379). `runtime/shortest.efe` computes each one with long whole numbers. The
   outside review measured 200,000 lines in a loader of its own on Linux: `f64` 2.4 s against 0.4 to 0.5 in `efe run`, `f32` 1.1 against 0.4, and `f64` near 1e-300 21 against
   1.1. On GitHub's Windows runner: `f64` 4.15 s against 1.01, `f32` 1.86 against 0.95, near 1e-300 26.35 against 1.81. Today's version is exact, so a faster one is compared with it.

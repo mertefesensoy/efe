@@ -2582,8 +2582,8 @@ instead, as one more argument of the call:
   with 32-byte objects, frees them, and then needs 48-byte ones doesn't get them back.
 - A free list took 7 ns for a pair of allocate and free, against 34 to 72 ns for `HeapAlloc`
   (measured, indicative).
-- When Windows gives no memory, the op stops with the seed's message for a tensor that is too large,
-  at its place.
+- When Windows gives no memory, the op stops at its place. For a tensor it has the seed's message for one that is too large. A
+  text has no shape to name, so its message is ``there isn't enough memory for a `str` of N bytes`` (decision 381).
 
 ### Writing to the last byte
 

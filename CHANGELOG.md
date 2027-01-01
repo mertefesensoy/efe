@@ -11,6 +11,7 @@ What changed in each version of Efe. The text of a version is also the text of i
   same error as under `efe run` if that happens.
 - `efe build` also covers `f32`, `f64` and decimal numbers without a type: arithmetic, comparisons, `abs`, `sqrt`, `round`,
   `floor`, `ceil`, `to_bits`, `from_bits`, conversions to and from whole numbers and between the two types, and `print`.
+- `parse_i64("+-5")` and the like are an error now. Two signs were read as one, which was a mistake: for `i64` it gave -5.
 - `exp`, `log`, `sin`, `cos`, `tanh` and `**` on floats are Efe's own functions now, so every system prints the same digits. A program
   that uses them a lot takes a little longer: the small transformer took 2 to 5% longer in full length on Windows, and 6 to 15% in short runs on Linux and Windows.
 - `efe build` says what isn't covered yet about decimal numbers if that is why it refuses a program, as for `1.5 ** 2.0`.

@@ -47,10 +47,10 @@ f64	-	can't read "-" as `f64`	write a decimal number, as `str` does: `-1.5`, `3e
 f8e4m3	-	can't read "-" as `f8e4m3`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
 f8e5m2	-	can't read "-" as `f8e5m2`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
 bool	+-5	can't read "+-5" as `bool`	a `bool` is `true` or `false`
-u8	+-5	"+-5" doesn't fit `u8`, which holds 0 to 255	
-u16	+-5	"+-5" doesn't fit `u16`, which holds 0 to 65535	
-u32	+-5	"+-5" doesn't fit `u32`, which holds 0 to 4294967295	
-u64	+-5	"+-5" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+u8	+-5	can't read "+-5" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+-5	can't read "+-5" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+-5	can't read "+-5" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+-5	can't read "+-5" as `u64`	write decimal digits, as `str` does: `-42`
 f16	+-5	can't read "+-5" as `f16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
 bf16	+-5	can't read "+-5" as `bf16`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
 f32	+-5	can't read "+-5" as `f32`	write a decimal number, as `str` does: `-1.5`, `3e-4`, `inf`, `NaN`
@@ -1179,3 +1179,68 @@ u64	00000000000000000000000000000018446744073709551616	"000000000000000000000000
 u64	184467440737095516150	"184467440737095516150" doesn't fit `u64`, which holds 0 to 18446744073709551615	
 u64	+184467440737095516150	"+184467440737095516150" doesn't fit `u64`, which holds 0 to 18446744073709551615	
 u64	000000000000000000000000000000184467440737095516150	"0000000000000000000000000000001844674407…" doesn't fit `u64`, which holds 0 to 18446744073709551615	
+i4	+-5	can't read "+-5" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+-5	can't read "+-5" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+-5	can't read "+-5" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-5	can't read "+-5" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-5	can't read "+-5" as `i64`	write decimal digits, as `str` does: `-42`
+i4	+-0	can't read "+-0" as `i4`	write decimal digits, as `str` does: `-42`
+i8	+-0	can't read "+-0" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+-0	can't read "+-0" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-0	can't read "+-0" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-0	can't read "+-0" as `i64`	write decimal digits, as `str` does: `-42`
+u8	+-0	can't read "+-0" as `u8`	write decimal digits, as `str` does: `-42`
+u16	+-0	can't read "+-0" as `u16`	write decimal digits, as `str` does: `-42`
+u32	+-0	can't read "+-0" as `u32`	write decimal digits, as `str` does: `-42`
+u64	+-0	can't read "+-0" as `u64`	write decimal digits, as `str` does: `-42`
+i16	+-0000000000000000000000000000000000000000125	can't read "+-00000000000000000000000000000000000000…" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-0000000000000000000000000000000000000000125	can't read "+-00000000000000000000000000000000000000…" as `i32`	write decimal digits, as `str` does: `-42`
+i16	+-254	can't read "+-254" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-00000000000000000000000000000000000000002147483646	can't read "+-00000000000000000000000000000000000000…" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-02147483649	can't read "+-02147483649" as `i64`	write decimal digits, as `str` does: `-42`
+i16	+-129	can't read "+-129" as `i16`	write decimal digits, as `str` does: `-42`
+i64	+-04294967296	can't read "+-04294967296" as `i64`	write decimal digits, as `str` does: `-42`
+i8	+-6	can't read "+-6" as `i8`	write decimal digits, as `str` does: `-42`
+i32	+-0254	can't read "+-0254" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-0254	can't read "+-0254" as `i64`	write decimal digits, as `str` does: `-42`
+i64	+-0256	can't read "+-0256" as `i64`	write decimal digits, as `str` does: `-42`
+i64	+-253	can't read "+-253" as `i64`	write decimal digits, as `str` does: `-42`
+i32	+-126	can't read "+-126" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-126	can't read "+-126" as `i64`	write decimal digits, as `str` does: `-42`
+i64	+-032768	can't read "+-032768" as `i64`	write decimal digits, as `str` does: `-42`
+i32	+-032768	can't read "+-032768" as `i32`	write decimal digits, as `str` does: `-42`
+i4	+-07	can't read "+-07" as `i4`	write decimal digits, as `str` does: `-42`
+i16	+-07	can't read "+-07" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-32765	can't read "+-32765" as `i32`	write decimal digits, as `str` does: `-42`
+i16	+-0127	can't read "+-0127" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-0127	can't read "+-0127" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-00000000000000000000000000000000000000009223372036854775806	can't read "+-00000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i32	+-32766	can't read "+-32766" as `i32`	write decimal digits, as `str` does: `-42`
+i16	+-0000000000000000000000000000000000000000257	can't read "+-00000000000000000000000000000000000000…" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-0000000000000000000000000000000000000000257	can't read "+-00000000000000000000000000000000000000…" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-000000000000000000000000000000000000000032767	can't read "+-00000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i64	+-4294967298	can't read "+-4294967298" as `i64`	write decimal digits, as `str` does: `-42`
+i32	+-2147483648	can't read "+-2147483648" as `i32`	write decimal digits, as `str` does: `-42`
+i32	+-0257	can't read "+-0257" as `i32`	write decimal digits, as `str` does: `-42`
+i16	+-0257	can't read "+-0257" as `i16`	write decimal digits, as `str` does: `-42`
+i32	+-8	can't read "+-8" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-02147483646	can't read "+-02147483646" as `i64`	write decimal digits, as `str` does: `-42`
+i16	+-8	can't read "+-8" as `i16`	write decimal digits, as `str` does: `-42`
+i64	+-8	can't read "+-8" as `i64`	write decimal digits, as `str` does: `-42`
+i64	+-32766	can't read "+-32766" as `i64`	write decimal digits, as `str` does: `-42`
+i8	+-0000000000000000000000000000000000000000126	can't read "+-00000000000000000000000000000000000000…" as `i8`	write decimal digits, as `str` does: `-42`
+i32	+-05	can't read "+-05" as `i32`	write decimal digits, as `str` does: `-42`
+i16	+-05	can't read "+-05" as `i16`	write decimal digits, as `str` does: `-42`
+i16	+-256	can't read "+-256" as `i16`	write decimal digits, as `str` does: `-42`
+i64	+-000000000000000000000000000000000000000032769	can't read "+-00000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i32	+-65536	can't read "+-65536" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-131	can't read "+-131" as `i64`	write decimal digits, as `str` does: `-42`
+i64	+-7	can't read "+-7" as `i64`	write decimal digits, as `str` does: `-42`
+i32	+-7	can't read "+-7" as `i32`	write decimal digits, as `str` does: `-42`
+i8	+-7	can't read "+-7" as `i8`	write decimal digits, as `str` does: `-42`
+i16	+-7	can't read "+-7" as `i16`	write decimal digits, as `str` does: `-42`
+i8	+-0127	can't read "+-0127" as `i8`	write decimal digits, as `str` does: `-42`
+i64	+-00000000000000000000000000000000000000004294967295	can't read "+-00000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i32	+-65535	can't read "+-65535" as `i32`	write decimal digits, as `str` does: `-42`
+i64	+-00000000000000000000000000000000000000008	can't read "+-00000000000000000000000000000000000000…" as `i64`	write decimal digits, as `str` does: `-42`
+i4	+-00000000000000000000000000000000000000008	can't read "+-00000000000000000000000000000000000000…" as `i4`	write decimal digits, as `str` does: `-42`

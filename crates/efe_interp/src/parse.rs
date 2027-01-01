@@ -44,13 +44,13 @@ pub fn parse(text: &str, to: ElemType) -> Result<Tensor, Fail> {
     if is_float(d) {
         return parse_float(text, d);
     }
-    let digits = text.strip_prefix('+').unwrap_or(text);
-    let unsigned = digits.strip_prefix('-').unwrap_or(digits);
+    // One sign at most: behind the first, a second one is no digit.
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
     if unsigned.is_empty() || !unsigned.bytes().all(|b| b.is_ascii_digit()) {
         return Err(unreadable(text, to));
     }
     let (lo, hi) = int_range(d);
-    match digits.parse::<i128>() {
+    match text.parse::<i128>() {
         Ok(v) if (lo..=hi).contains(&v) => Data::from_i128(d, &[v])
             .map(Tensor::scalar)
             .map_err(|_| out_of_range(text, d)),
@@ -348,5 +348,36 @@ mod tests {
             "{}",
             err(&long, Dtype::I64)
         );
+    }
+
+    /// Two signs are outside the grammar for every whole type, also where the number wouldn't fit.
+    #[test]
+    fn a_whole_number_has_one_sign_at_most() {
+        use Dtype::{I4, I8, I16, I32, I64, U8, U16, U32, U64};
+        for d in [I4, I8, I16, I32, I64, U8, U16, U32, U64] {
+            let read = |text: &str| parse(text, ElemType::Num(d));
+            for bad in ["+-5", "+-0", "+-999", "-+5", "++5", "--5", "+-", "+-+5"] {
+                let e = read(bad).unwrap_err();
+                assert_eq!(
+                    e.message,
+                    format!("can't read \"{bad}\" as `{}`", d.as_str())
+                );
+                assert_eq!(
+                    e.hint.as_deref(),
+                    Some("write decimal digits, as `str` does: `-42`")
+                );
+            }
+            assert_eq!(read("+5").unwrap().as_int(), Some(5));
+            assert_eq!(read("-0").unwrap().as_int(), Some(0));
+            let signed = matches!(d, I4 | I8 | I16 | I32 | I64);
+            match read("-5") {
+                Ok(v) => assert!(signed && v.as_int() == Some(-5), "{}", d.as_str()),
+                Err(e) => assert!(
+                    !signed && e.message.contains("doesn't fit"),
+                    "{}",
+                    e.message
+                ),
+            }
+        }
     }
 }
