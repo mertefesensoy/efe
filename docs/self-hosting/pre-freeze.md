@@ -50,7 +50,7 @@ steps](backend.md#what-increment-2-needs), and what it needs stands in the recor
 [step 2](../implementations/2026-12-28-backend-match-for-blocks.md#7-what-is-done-and-what-comes-next),
 [step 3](../implementations/2026-12-29-backend-globals-weak-integers.md#7-what-is-done-and-what-comes-next) and
 [step 4](../implementations/2026-12-29-backend-floats.md#7-what-is-left). The tracks of the
-toolchain come as pull requests of their own. Rows 1 to 12 and 15 are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
+toolchain come as pull requests of their own. Rows 1 to 13 and 15 are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
 a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-packed-byte-lists.md),
 [the executable writer](../implementations/2026-12-24-pe-writer.md),
 [the assembler](../implementations/2026-12-24-assembler.md),
@@ -59,7 +59,8 @@ a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-pack
 [the assembler's SSE instructions](../implementations/2026-12-26-sse-instructions.md),
 [whole numbers in the backend](../implementations/2026-12-26-backend-whole-numbers.md),
 [`match`, `for` and the block counter](../implementations/2026-12-28-backend-match-for-blocks.md),
-[globals and numbers without a type](../implementations/2026-12-29-backend-globals-weak-integers.md) and
+[globals and numbers without a type](../implementations/2026-12-29-backend-globals-weak-integers.md),
+[`f32` and `f64`](../implementations/2026-12-29-backend-floats.md), [their text](../implementations/2027-01-01-backend-float-text.md) and
 [the math functions](../implementations/2026-12-24-runtime-math.md).
 
 | PR | Merged as | Merge commit |
