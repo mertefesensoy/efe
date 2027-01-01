@@ -16,25 +16,24 @@ defaults:
   run:
     shell: bash
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+  windows:
+    name: seeds ${{ matrix.seeds }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        seeds: ['1100..1125', '1125..1150', '1150..1175', '1175..1200', '1200..1225', '1225..1250']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
           rustup default "$RUST_VERSION"
-      - run: cargo clippy --locked -p efe_cli --test backend_text_random --test backend_text -- -D warnings || true
-      - id: build
-        run: cargo test --release --locked -p efe_cli --test backend_text_random --test backend_text --no-run
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: cargo test --release --locked -p efe_cli --test backend_text_random --no-fail-fast
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: cargo test --release --locked -p efe_cli --test backend_text random -- --nocapture
-      - name: Many seeds end as they have to
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - run: cargo test --release --locked -p efe_cli --test backend_run_random --no-run
+      - name: Run them
         env:
-          EFE_SEEDS: 100..300
-        run: cargo test --release --locked -p efe_cli --test backend_text_random --no-fail-fast wide_programs_end
+          EFE_SEEDS: ${{ matrix.seeds }}
+        run: cargo test --release --locked -p efe_cli --test backend_run_random
