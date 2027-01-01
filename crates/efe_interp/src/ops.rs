@@ -19,10 +19,12 @@
 //! # Arithmetic (C12, decision 67)
 //!
 //! Floats compute in `f32` (`f64` for `f64`) and round to their type once;
+//! a power of floats is [`efe_check::math`]'s, the same bits on every system;
 //! integers compute in `i128` and must fit their type, or the op fails with
 //! an overflow. `/` and `%` truncate; dividing an integer by zero, or raising
 //! it to a negative power, fails (C16).
 
+use efe_check::math;
 use efe_ir::{BinOp, UnOp};
 use efe_parser::{Dtype, ElemType};
 
@@ -57,7 +59,7 @@ pub fn common_dtype(symbol: &str, a: &Tensor, b: &Tensor) -> Result<(ElemType, b
     if a.weak && b.weak {
         let float = a.is_float() || b.is_float();
         if float && ((a.idiv && a.is_int()) || (b.idiv && b.is_int())) {
-            return Err(crate::value::idiv_as_float("a float"));
+            return Err(crate::value::idiv_as_float(None));
         }
         let dt = if da == ElemType::Bool && db == ElemType::Bool {
             ElemType::Bool
@@ -312,7 +314,7 @@ fn float_op(op: BinOp, x: f64, y: f64) -> f64 {
         BinOp::Mul => x * y,
         BinOp::Div => x / y,
         BinOp::Rem => x % y,
-        BinOp::Pow => x.powf(y),
+        BinOp::Pow => math::pow64(x, y),
         _ => f64::NAN,
     }
 }
@@ -324,7 +326,7 @@ fn float_op32(op: BinOp, x: f32, y: f32) -> f32 {
         BinOp::Mul => x * y,
         BinOp::Div => x / y,
         BinOp::Rem => x % y,
-        BinOp::Pow => x.powf(y),
+        BinOp::Pow => math::pow32(x, y),
         _ => f32::NAN,
     }
 }

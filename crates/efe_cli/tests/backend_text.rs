@@ -14,19 +14,15 @@ use backend_common::planted::{
     BODY, CRASHED, FINE, MARKED, MISSED, PARTS, PLANTED, RIGHT, UNEXCUSED, WAYS,
 };
 use backend_common::scan::{self, scan, ways};
+use backend_common::texts::{refused, refused_in_main, text_with_globals, tool};
 use backend_common::whole;
 use backend_common::{
-    FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in,
-    compile_tool_that_exits, compile_with, file, functions, golden, ir, modules, on_stack, program,
-    program_part, raw, real_runtime, repository, results, run, runtime, runtime_line, stops, text,
-    well_formed,
+    FRAMES, Program, Random, assemble, compile, compile_tool_in, compile_tool_that_exits,
+    compile_with, file, functions, golden, ir, modules, on_stack, program, program_part, raw,
+    real_runtime, repository, results, run, runtime, runtime_line, stops, text, well_formed,
 };
 
 use backend_common::random::{self, LIMIT, SEEDS, STOPS, compile_samples, sample, seeds};
-
-fn tool(name: &str) -> efe_ir::Module {
-    compile_tool(&text(&file(&format!("tools/{name}.efe"))))
-}
 
 // ----- The text -----
 
@@ -234,7 +230,7 @@ fn the_driver() {
     let main = "import geo.shapes;\nfn main() { print(shapes.grow(1)); }\n";
     let shapes = "pub fn grow(n: i64) -> i64 { n + 1 }\n";
     let good = modules("main.efe", main, &[("geo.shapes", shapes)]);
-    let bad = program("fn main() { print(1.5_f64); }\n");
+    let bad = program("fn main() { print(1.5_f16); }\n");
     let write = |name: &str, text: &str| {
         std::fs::write(folder.join(name), text).expect("write a file");
     };
@@ -263,7 +259,7 @@ fn the_driver() {
     let want = compile(std::slice::from_ref(&good)).remove(0);
     assert_eq!(text(&folder.join("app.s")), want);
 
-    let why = "main.efe:1:13: the native backend can't compile `print` on `f64` yet\n";
+    let why = "main.efe:1:19: the native backend can't compile `const` on `f16` yet\n";
     assert_eq!(run(&bad, real_runtime()), (Some(4), why.to_owned()));
 
     // Broken IR. The names are those of the files, and the program's error comes first.
@@ -907,14 +903,14 @@ fn the_third_net_on_the_runtime() {
     });
     assert_eq!(net(std::slice::from_ref(&broken)), want);
 
-    let float = program("fn main() { print(1.5_f64); }");
+    let float = program("fn main() { print(1.5_f16); }");
     let got = compile_with(&broken, &raw(), &[program(FINE_PROGRAM), float]);
     let line = runtime_line("output.efe", faults[0].1);
     let first = format!("error: runtime/output.efe:{line}:24: {}", faults[0].3);
     assert_eq!(got[0], first);
     assert_eq!(
         got[1],
-        "error: main.efe:1:13: the native backend can't compile `print` on `f64` yet"
+        "error: main.efe:1:19: the native backend can't compile `const` on `f16` yet"
     );
 }
 
@@ -1140,29 +1136,6 @@ fn whole_powers() {
 
 // ----- Refusals -----
 
-/// Compiles one program for each line and compares the errors.
-fn refused(cases: &[(&str, &str)]) {
-    let programs: Vec<Program> = cases.iter().map(|c| program(c.0)).collect();
-    for ((src, want), got) in cases.iter().zip(compile(&programs)) {
-        assert_eq!(got, format!("error: {want}"), "{src}");
-    }
-}
-
-/// `cases` are the bodies of `main`, on line 3. `f` gives an `i64`.
-fn refused_in_main(cases: &[(&str, &str)]) {
-    let cases: Vec<(String, String)> = cases
-        .iter()
-        .map(|(body, want)| {
-            (
-                format!("fn f() -> i64 {{ 1 }}\n\nfn main() {{ {body} }}\n"),
-                format!("main.efe:3:{want} yet"),
-            )
-        })
-        .collect();
-    let cases: Vec<(&str, &str)> = cases.iter().map(|c| (&*c.0, &*c.1)).collect();
-    refused(&cases);
-}
-
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_ops_that_are_not_covered() {
@@ -1187,30 +1160,13 @@ fn refuses_ops_that_are_not_covered() {
             "print(bf16(f()));",
             &format!("19: {NOT} `convert` on `bf16`"),
         ),
-        // What would show a float comes with its digits.
-        ("print(1.5);", &format!("13: {NOT} `print` on `{{float}}`")),
-        ("print(1.5_f64);", &format!("13: {NOT} `print` on `f64`")),
-        ("print(f32(f()));", &format!("13: {NOT} `print` on `f32`")),
-        // So does an error that shows one.
-        (
-            "print(i64(f64(f())));",
-            &format!("19: {NOT} `convert` of `f64` as `i64`"),
-        ),
-        (
-            "print(u8(f32(f())));",
-            &format!("19: {NOT} `convert` of `f32` as `u8`"),
-        ),
-        (
-            "print(i32(2.5));",
-            &format!("19: {NOT} `convert` of `{{float}}` as `i32`"),
-        ),
-        (
-            "let n = 1.0; let m = n / 3.0; print(to_bits(m + 0.5_f32));",
-            &format!("57: {NOT} `adapt` of `{{float}}` as `f32`"),
-        ),
         (
             "print(f64(f()) ** 2.0 > 1.0);",
             &format!("19: {NOT} `pow` on `f64`"),
+        ),
+        (
+            "let n = 1.5; print(n ** 2.0 > 1.0);",
+            &format!("32: {NOT} `pow` on `{{float}}`"),
         ),
         ("print(exp(f64(f())) > 1.0);", &format!("19: {NOT} `exp`")),
         // A range that needs an object: in a variable that can change, given by an arm, or taken by
@@ -1337,8 +1293,8 @@ fn refuses_globals() {
             &format!("main.efe:3:1: {NOT} `f16` yet"),
         ),
         (
-            "let G = 1.5;\nfn main() { print(to_bits(G + 1_f32)); }",
-            &format!("main.efe:2:27: {NOT} `global.get` of `{{float}}` as `f32` yet"),
+            "let G = 1.5;\nfn main() { print(G ** 2.0); }",
+            &format!("main.efe:2:19: {NOT} `pow` on `{{float}}` yet"),
         ),
         (
             "fn end() -> i64 { 3 }\nlet R = 0..end();\nfn main() { for i in R { print(i); } }",
@@ -1350,7 +1306,7 @@ fn refuses_globals() {
         ),
         // A global stands before every function, and what only an initializer calls is looked at too.
         (
-            "fn f() -> i64 { len(\"a\") }\nfn main() { print(1.5_f64); }\nlet G = f() + 1;\nlet H = f() == len(\"b\");",
+            "fn f() -> i64 { len(\"a\") }\nfn main() { print(1.5_f16); }\nlet G = f() + 1;\nlet H = f() == len(\"b\");",
             &format!("main.efe:4:16: {NOT} `len` yet"),
         ),
         (
@@ -1530,13 +1486,6 @@ fn refuses_floats_as_another_type() {
             "2:31",
             "`neg` on `f32` as `i32`",
         ),
-        // An `f32` would be an infinity here. In a run, that is an error.
-        (
-            "const 2.5 : {float}",
-            "const 1e39 : {float}",
-            "5:21",
-            "`adapt` of `{float}` as `f32`",
-        ),
     ] {
         let mut other = program(src);
         assert_eq!(other.ir.matches(old).count(), 1, "{old}: {}", other.ir);
@@ -1580,26 +1529,6 @@ fn the_text_of_globals() {
 fn the_text_of_untyped_numbers() {
     text_with_globals("weak");
     text_with_globals("weak_ops");
-}
-
-/// Compares the functions of a program, `_start` and the places of its globals with a golden.
-fn text_with_globals(name: &str) {
-    let got = compile(&[program(&text(&file(&format!("{name}.efe"))))]).remove(0);
-    well_formed(&got);
-    assert_eq!(assemble(&got, None), "");
-    let start = got.find("_start:\n").expect("_start");
-    let end = start + got[start..].find("end.0:").expect("its end");
-    let places = got.find("\n.bss\n").expect("the places");
-    let raw = places + 1 + got[places + 1..].find("\n\n").expect("their end");
-    golden(
-        &format!("{name}.s"),
-        &format!(
-            "{}{}{}\n",
-            program_part(&got),
-            &got[start..end],
-            &got[places..raw]
-        ),
-    );
 }
 
 #[test]
@@ -2367,7 +2296,11 @@ fn goes_through_every_golden() {
         }
     }
     // Each of the others has something that isn't covered.
-    assert_eq!(covered, ["values.ir"]);
+    covered.sort();
+    assert_eq!(
+        covered,
+        ["float_constants.ir", "int_floats.ir", "values.ir"]
+    );
     assert!(
         without_main > 10 && globals > 7 && refused == 2,
         "{without_main} {globals} {refused}"

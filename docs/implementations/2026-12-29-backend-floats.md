@@ -131,7 +131,8 @@ other random programs.
 
 - **Step 5** prints floats, and covers what is refused here for that reason. Then `ON_UNTYPED`, `untyped_number` and `simple` can go, with their tests.
 - **A text that isn't Efe code.** Where a whole number made by `/` becomes a float without a type, the interpreter says ``can't become `a float` `` and
-  ``convert it explicitly with `a float(…)` ``. The runtime copies it exactly. To correct later in both places at once.
+  ``convert it explicitly with `a float(…)` ``. The runtime copied it exactly. Both have plain words since
+  [the record on visible errors](2027-01-01-visible-errors-and-a-strangers-folder.md).
 
 ## 8. Related Docs
 

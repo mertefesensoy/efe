@@ -13,6 +13,8 @@
 //!   the other branch of an `if` fixes it as well as a typed position does,
 //!   and nothing fixing it is an error.
 
+use std::borrow::Cow;
+
 use efe_parser::{Expr, ExprKind, Span};
 
 use crate::checker::Checker;
@@ -337,10 +339,10 @@ impl Checker<'_, '_> {
         {
             return;
         }
-        let call = self.text(e.span).to_owned();
+        let call = self.text(e.span);
         let target = args
             .first()
-            .map_or_else(|| "xs".to_owned(), |a| self.text(a.value.span).to_owned());
+            .map_or(Cow::Borrowed("xs"), |a| self.text(a.value.span));
         self.error(
             CheckErrorKind::DroppedChange,
             e.span,

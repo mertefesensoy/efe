@@ -30,8 +30,8 @@
 //!   `runtime error:`. Nothing panics.
 //! - **Randomness.** `normal`, `uniform`, `randint` and `sample` draw from
 //!   xoshiro256** seeded by [`Options::seed`]: one seed, one stream.
-//!   `randint` is unbiased and uses integers only, so its draws are the same
-//!   on every system.
+//!   The draws are the same on every system: `randint` is unbiased and uses
+//!   integers only, and the others use Efe's own math functions.
 //! - **Depth.** At most [`Options::max_calls`] calls (1,000) and
 //!   [`Options::max_blocks`] blocks (`if`/`else`, loop bodies, `&&`/`||`
 //!   right sides; 5,000) may be open at once; one more is an error. Both

@@ -47,18 +47,22 @@ mod error;
 mod fstr;
 mod lexer;
 mod number;
+mod quote;
 mod render;
 mod span;
 mod token;
 mod unescape;
+mod visible;
 
 pub use error::{LexError, LexErrorKind, UnicodeEscapeError};
 pub use fstr::{FStrPart, fstr_parts, unescape_fstr};
 pub use number::int_value;
+pub use quote::one_line;
 pub use render::{render_error, render_labeled_report, render_report};
 pub use span::Span;
 pub use token::{Dtype, Token, TokenKind};
 pub use unescape::{escape, unescape};
+pub use visible::visible;
 
 /// Everything one lexing pass produces.
 #[derive(Debug, Clone, PartialEq, Eq)]

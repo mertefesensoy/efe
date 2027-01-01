@@ -152,7 +152,7 @@ Bu komut, bulunduğunuz klasöre `primes.exe` dosyasını yazar. Windows'ta onu 
 `efe run examples/primes.efe` ile aynıdır.
 
 Bu kısım deneyseldir. Derleyicisi Efe'nin kendisiyle yazılıyor ve şimdilik dilin küçük bir bölümünü destekliyor. 0.1.0 sürümü,
-bu README'de, rehberde ve örneklerde bulunan 37 programdan 3 tanesini derleyebiliyor. `main` dalındaki sürüm ise 7 tanesini
+bu README'de, rehberde ve örneklerde bulunan 37 programdan 3 tanesini derleyebiliyor. `main` dalındaki sürüm ise 9 tanesini
 derleyebiliyor. `efe check`'in reddettiği, bilerek hatalı yazılmış programlar bu sayılara dahil değildir. Diğer programlarda
 `efe build`, henüz derleyemediği ilk yeri gösterir.
 

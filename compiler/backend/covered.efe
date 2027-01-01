@@ -1,0 +1,107 @@
+// The ops and types that the backend covers (`backend.md`, section 12).
+
+// An op is covered for certain types: the entry `add i64` is the op `add` on an `i64`.
+// One that works on no value has no type. **What isn't in the list of its role is refused.**
+// A program's list grows when a test compares the op with the interpreter, and not when
+// the backend could print it. The runtime's has what the runtime uses.
+//
+// What increment 1 has stands by itself, since the random programs of the tests have all of
+// that and nothing else.
+
+/// The types of parameters, results and variables.
+pub let FIRST_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
+pub let RUNTIME_TYPES = ["()", "bool", "f64", "i64", "u64"];
+
+pub let FIRST_OPS = [
+    "const ()", "const bool", "const i64", "const str", "const u64", "const u8",
+    "neg i64", "neg u64", "neg u8", "not bool", "not i64", "not u64", "not u8",
+    "add i64", "add u64", "add u8", "sub i64", "sub u64", "sub u8", "mul i64", "mul u64", "mul u8",
+    "div i64", "div u64", "div u8", "rem i64", "rem u64", "rem u8",
+    "eq bool", "eq i64", "eq u64", "eq u8", "ne bool", "ne i64", "ne u64", "ne u8",
+    "lt i64", "lt u64", "lt u8", "gt i64", "gt u64", "gt u8",
+    "le i64", "le u64", "le u8", "ge i64", "ge u64", "ge u8",
+    "convert i64", "convert u64", "convert u8", "local.get", "local.set", "call",
+    "print", "print ()", "print bool", "print i64", "print str", "print u64", "print u8",
+    "if ()", "if bool", "if i64", "if never", "if str", "if u64", "if u8",
+    "while", "condition", "yield", "return", "unreachable",
+];
+pub let RUNTIME_OPS = [
+    "const i64", "const u64", "const bool", "const str",
+    "not bool", "sub i64", "eq i64", "lt i64", "le i64",
+    "add u64", "sub u64", "mul u64", "div u64", "rem u64",
+    "eq u64", "ne u64", "lt u64", "gt u64", "le u64", "ge u64",
+    "convert i64", "convert u64", "local.get", "local.set", "call",
+    "if ()", "if bool", "if u64", "while", "condition", "yield", "return",
+    // For `floats.efe`.
+    "const f64", "add f64", "sub f64", "lt f64", "gt f64", "bitand u64", "bitor u64", "to_bits f64", "from_bits f64", "from_bits u64",
+];
+
+/// The types of a number without a type. Only an initializer may give one back, and no parameter, variable or
+/// loop has one: the checker gives each of those a type.
+pub let UNTYPED = "{integer}";
+pub let UNTYPED_FLOAT = "{float}";
+
+/// The whole types that increment 2 adds.
+let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
+/// Those with bits of their own: every whole type but `i4`.
+let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
+let FLOATS = ["f32", "f64"];
+
+/// The same lists with what later increments add.
+pub let PROGRAM_TYPES = joined([FIRST_TYPES, NARROW, FLOATS]);
+
+/// **Each group of ops has a list of its own below,** and a new group adds one line here.
+pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, ADAPT_OPS, each(UNTYPED_OPS, [UNTYPED]), ALL_FLOAT_OPS]);
+
+/// `match`, and loops over a range.
+let FLOW_OPS = ["match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"];
+
+/// Whole numbers of every width.
+let WHOLE_OPS = joined([
+    ["convert bool"],
+    each(["match", "range", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
+    each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
+    each(["to_bits", "from_bits"], WITH_BITS),
+]);
+
+let GLOBAL_OPS = each(["global.get"], push(PROGRAM_TYPES, UNTYPED_FLOAT));
+
+/// A number without a type that gets one where it meets it.
+let ADAPT_OPS = each(["adapt"], concat(["bool", "i4"], WITH_BITS));
+
+/// What a number without a type is covered for.
+let UNTYPED_OPS = [
+    "const", "global.get", "if", "print", "convert", "adapt", "neg", "not", "abs", "add", "sub", "mul", "div", "rem", "pow",
+    "bitand", "bitor", "bitxor", "shl", "shr", "eq", "ne", "lt", "gt", "le", "ge", "match", "range",
+];
+
+/// What floats are covered for, with a type and without one. `global.get` on a type comes from the list above.
+let FLOAT_OPS = [
+    "const", "neg", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "adapt", "if",
+    "print", "abs", "sqrt", "round", "floor", "ceil",
+];
+
+let ALL_FLOAT_OPS = joined([
+    each(FLOAT_OPS, push(FLOATS, UNTYPED_FLOAT)),
+    each(["to_bits", "from_bits"], FLOATS),
+    each(["round", "floor", "ceil"], concat(["i4", UNTYPED], WITH_BITS)),
+]);
+
+/// Each op with each type, like `add i8`.
+fn each(ops: list[str], types: list[str]) -> list[str] {
+    let mut out: list[str] = [];
+    for o in ops {
+        for t in types {
+            out = push(out, o + " " + t);
+        }
+    }
+    out
+}
+
+fn joined(lists: list[list[str]]) -> list[str] {
+    let mut out: list[str] = [];
+    for l in lists {
+        out = concat(out, l);
+    }
+    out
+}

@@ -1,0 +1,51 @@
+// How large the blocks of the allocator are (`backend.md`, section 11, "Memory").
+//
+// Plain numbers only, and nothing of `raw`. So the interpreter runs this file too.
+//
+// There is a list of free blocks for each size: 1 to 32 are the multiples of 16 up to 512, and 33 to 76 four
+// steps between each two powers of 2 up to 2^20, such as 640, 768, 896 and 1024. Anything larger comes from
+// Windows, in whole pages.
+
+/// The number of the smallest size that holds `bytes`, which is from 1 to 2^20.
+pub fn class(bytes: u64) -> u64 {
+    if bytes <= 512 {
+        return (bytes + 15) / 16;
+    }
+    // A size is 5 to 8 times the unit.
+    let mut unit: u64 = 128;
+    let mut before: u64 = 28;
+    while bytes > unit * 8 {
+        unit = unit * 2;
+        before = before + 4;
+    }
+    before + (bytes + unit - 1) / unit
+}
+
+/// The size with this number.
+pub fn size(class: u64) -> u64 {
+    if class <= 32 {
+        return class * 16;
+    }
+    let mut unit: u64 = 128;
+    let mut left = class - 33;
+    while left >= 4 {
+        unit = unit * 2;
+        left = left - 4;
+    }
+    (left + 5) * unit
+}
+
+/// How large the block is that holds `bytes`, which is at most 2^48.
+pub fn room(bytes: u64) -> u64 {
+    if bytes <= 1048576 { size(class(bytes)) } else { (bytes + 4095) / 4096 * 4096 }
+}
+
+/// The next power of 2, and at least 64. An object that grows gets such a block, so that `n` bytes that enter it
+/// one by one are copied less than 2 * `n` times. `bytes` is at most 2^48.
+pub fn grown(bytes: u64) -> u64 {
+    let mut out: u64 = 64;
+    while out < bytes {
+        out = out * 2;
+    }
+    out
+}

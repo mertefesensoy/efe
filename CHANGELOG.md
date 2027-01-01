@@ -10,8 +10,20 @@ What changed in each version of Efe. The text of a version is also the text of i
 - `efe build` no longer refuses a program because it could have more than 5,000 blocks open at once. The program stops with the
   same error as under `efe run` if that happens.
 - `efe build` also covers `f32`, `f64` and decimal numbers without a type: arithmetic, comparisons, `abs`, `sqrt`, `round`,
-  `floor`, `ceil`, `to_bits`, `from_bits`, and conversions from whole numbers and between the two types. It can't print them yet.
-- `efe build` says what isn't covered yet about decimal numbers if that is why it refuses a program, as for `print(1.5)`.
+  `floor`, `ceil`, `to_bits`, `from_bits`, conversions to and from whole numbers and between the two types, and `print`.
+- `exp`, `log`, `sin`, `cos`, `tanh` and `**` on floats are Efe's own functions now, so every system prints the same digits. A program
+  that uses them a lot takes a little longer: the small transformer took 2 to 5% longer in full length on Windows, and 6 to 15% in short runs on Linux and Windows.
+- `efe build` says what isn't covered yet about decimal numbers if that is why it refuses a program, as for `1.5 ** 2.0`.
+- Errors show control characters, and invisible ones that change the direction of text, as `\u{1b}`. So a file can't hide or fake what an
+  error says. What a program prints stays as it is.
+- Hints that quote an expression over several lines show it on one line, or as `…` if it is long or has a comment in it.
+- An import has to be an ordinary file of at most 64 MiB. On Linux and macOS, a pipe or a device there is an error, and no longer makes
+  `efe check` wait.
+- `efe ir -o` no longer replaces a source file of the program. One exception is left, on macOS: a source that comes from `/dev/stdin`, as in
+  `efe ir /dev/stdin -o app.efe < app.efe`.
+- The error for a whole number made by `/` that meets a decimal number without a type has plain words, and its hint can be used.
+- From this version on, each file of a release comes with a proof of the workflow, commit and tag that made it.
+  [How to check it](https://github.com/mertefesensoy/efe/blob/main/docs/security/check-a-download.md).
 
 ## 0.1.0
 

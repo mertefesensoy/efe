@@ -1,0 +1,129 @@
+// The code of ops on numbers that is more than a few lines in `body.efe`: constants, conversions, and what
+// the runtime computes. The instructions themselves come from `scalar.efe`, `floats.efe` and `weak.efe`.
+
+import backend.convert as conversion;
+import backend.data as data;
+import backend.facts;
+import backend.floats;
+import backend.number;
+import backend.state;
+import backend.weak;
+import ir.module as m;
+
+pub fn constant(s0: state.State, o: m.Op, c: m.Const) -> state.State {
+    let mut s = s0;
+    let of = number.elem(s.module, o.ty);
+    let is = match c {
+        // A float may be written as a whole number.
+        m.Const.Int(digits) => state.Where.Number(digits: if floats.is_float(of) { floats.constant(digits, of) } else { digits }),
+        m.Const.Float(digits) => state.Where.Number(digits: floats.constant(digits, of)),
+        m.Const.Bool(value: v) => state.Where.Number(digits: if v { "1" } else { "0" }),
+        m.Const.Str(text) => {
+            s.out.data = data.text(s.out.data, text);
+            state.Where.Text(n: s.out.data.got)
+        }
+        _ => state.Where.Nothing,
+    };
+    state.stands(s, o, is)
+}
+
+/// The value `a` as one of the type of `o`, for a `convert` and an `adapt`.
+pub fn converted(s0: state.State, b: m.Body, o: m.Op, a: m.ValueId) -> state.State {
+    let mut s = s0;
+    let to = number.elem(s.module, o.ty);
+    if to == m.Elem.WeakInt {
+        // `facts` lets only such a number through here, and it stays what it is.
+        return state.stands(s, o, s.values[a.n]);
+    }
+    let from = number.elem(s.module, b.values[a.n]);
+    if from == m.Elem.WeakFloat && to == m.Elem.F32 {
+        match s.values[a.n] {
+            state.Where.Number(digits) => {
+                if floats.fits_f32(digits) {
+                    return state.stands(s, o, state.Where.Number(digits: floats.as_f32(digits)));
+                }
+            }
+            _ => {}
+        }
+    }
+    let digits = state.untyped(s, s.module, b, a);
+    if digits != "" && floats.is_float(to) {
+        return state.stands(s, o, state.Where.Number(digits: floats.constant(digits, to)));
+    }
+    if digits != "" {
+        // Checked here, so that the program has only the number or the error.
+        let value = conversion.constant(digits, to);
+        return if value == "" {
+            state.computed(s, o, conversion.no_constant(digits, to, s.out.label), a, a)
+        } else {
+            state.stands(s, o, state.Where.Number(digits: value))
+        };
+    }
+    if from == m.Elem.WeakInt {
+        s.code = s.code + weak.loaded(state.side(s.values[a.n]));
+        return typed(s, o, facts.op_name(o.kind) != "convert");
+    }
+    s.code = s.code + state.load("rax", s.values[a.n]);
+    if facts.op_name(o.kind) != "convert" {
+        return met(s, o, from);
+    }
+    state.computed(s, o, conversion.convert(from, to, s.out.label), a, a)
+}
+
+/// The value in `rax`, of the type `from`, becomes the result of `o`, a `global.get` or an `adapt`. Only a float
+/// without a type changes here, where it meets an `f32`. A whole number without a type is for `typed`.
+pub fn met(s: state.State, o: m.Op, from: m.Elem) -> state.State {
+    if from != m.Elem.WeakFloat || number.elem(s.module, o.ty) != m.Elem.F32 {
+        return state.store(s, o);
+    }
+    let nothing = m.ValueId(n: 0);
+    state.computed(s, o, floats.adapted(s.out.label), nothing, nothing)
+}
+
+/// The number without a type in `rax`, with its code in `rdx`, becomes the result of `o`, which may have a type.
+/// With `strict`, one that `/` has made can't become a float.
+pub fn typed(s: state.State, o: m.Op, strict: bool) -> state.State {
+    let to = number.elem(s.module, o.ty);
+    if to == m.Elem.WeakInt {
+        return state.store(s, o);
+    }
+    let nothing = m.ValueId(n: 0);
+    let code = if floats.is_float(to) { floats.from_weak(to, strict, s.out.label) } else { weak.convert(to, s.out.label) };
+    state.computed(s, o, code, nothing, nothing)
+}
+
+/// `a ** b` for two numbers of the type `of`: a call of the runtime, which also reports the errors.
+pub fn power(s0: state.State, o: m.Op, of: m.Elem, a: m.ValueId, b: m.ValueId) -> state.State {
+    let mut s = state.placed(s0, o);
+    let name = if number.is_signed(of) { "rt.power.signed" } else { "rt.power.unsigned" };
+    let code = state.pass(2, state.Where.Number(digits: f"{number.code_of(of)}"));
+    s.code = s.code + state.pass(0, s.values[a.n]) + state.pass(1, s.values[b.n]) + code;
+    s = state.calling(s, name, 3);
+    s.code = s.code + f"  call {name}\n";
+    state.store(s, o)
+}
+
+/// A call of the function `name` of the runtime, which computes in `f64`, for floats of the type `of`. The
+/// result is one of `of` too, and no bit of it is lost.
+pub fn in_f64(s0: state.State, o: m.Op, of: m.Elem, name: str, args: list[m.ValueId]) -> state.State {
+    let mut s = state.placed(s0, o);
+    for k in 0..len(args) {
+        s.code = s.code + state.load("rax", s.values[args[k].n]) + floats.convert(of, m.Elem.F64).text + f"  mov qword ptr [{state.slot(k)}], rax\n";
+    }
+    s = state.calling(s, name, len(args));
+    s.code = s.code + f"  call {name}\n" + floats.convert(m.Elem.F64, of).text;
+    state.store(s, o)
+}
+
+/// The same as `power` for two numbers without a type. The runtime gives back the payload, since the code can be
+/// found from the sides.
+pub fn weak_power(s0: state.State, o: m.Op, a: weak.Side, b: weak.Side) -> state.State {
+    let mut s = state.placed(s0, o);
+    let words = [a.code, a.payload, b.code, b.payload];
+    for k in 0..4 {
+        s.code = s.code + number.moved("rax", words[k]) + f"  mov qword ptr [{state.slot(k)}], rax\n";
+    }
+    s = state.calling(s, "rt.power.weak", 4);
+    s.code = s.code + "  call rt.power.weak\n" + weak.power_coded(a, b);
+    state.store(s, o)
+}

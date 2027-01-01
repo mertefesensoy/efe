@@ -3638,7 +3638,7 @@ fn weak_as(t: Tensor, ty: &Ty) -> Result<Tensor, Fail> {
         return Ok(t);
     }
     if t.idiv {
-        return Err(crate::value::idiv_as_float("a float"));
+        return Err(crate::value::idiv_as_float(None));
     }
     Ok(crate::value::convert(&t, ElemType::Num(Dtype::F64))?.with_weak(true))
 }

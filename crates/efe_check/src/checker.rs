@@ -15,6 +15,7 @@
 //! 4. **Defaults.** Open literal types take their defaults, and the type table
 //!    is sorted.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use efe_parser::{
@@ -878,9 +879,15 @@ impl<'a, 'r> Checker<'a, 'r> {
         self.res.def(def).kind
     }
 
-    /// The source text of `span`.
-    pub(crate) fn text(&self, span: Span) -> &'a str {
+    /// The source text of `span` as it is. An error quotes [`text`](Self::text).
+    pub(crate) fn raw_text(&self, span: Span) -> &'a str {
         self.src.get(span.range()).unwrap_or("")
+    }
+
+    /// The source text of `span` for the words of an error: on one line, and `…` if it is over
+    /// several lines and can't be.
+    pub(crate) fn text(&self, span: Span) -> Cow<'a, str> {
+        efe_lexer::one_line(self.raw_text(span))
     }
 
     // ----- Signatures -----
@@ -1974,7 +1981,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             // A map says which it walks (decision 205), leaving room for a
             // pair form once tuples exist.
             Ty::Map { .. } => {
-                let m = self.text(at).to_owned();
+                let m = self.text(at);
                 self.error(
                     CheckErrorKind::WrongOperand,
                     at,
@@ -2798,7 +2805,7 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     /// True if the source at `span` is a number written out, signed or not.
     fn is_number(&self, span: Span) -> bool {
-        let text = self.text(span);
+        let text = self.raw_text(span);
         text.trim_start_matches('-')
             .starts_with(|c: char| c.is_ascii_digit())
             && efe_lexer::lex(text).tokens.len() <= 3
@@ -3226,12 +3233,13 @@ pub(crate) fn value_overflows(v: f64, d: efe_parser::Dtype) -> bool {
 /// the tie goes to the even one and that is the next one up. `f8e4m3`'s 448
 /// is itself even.
 fn narrow_overflows(v: f64, d: efe_parser::Dtype) -> bool {
+    use crate::math::two;
     use efe_parser::Dtype as D;
     let (halfway, tie_overflows) = match d {
         // 65504 + 32 / 2; its last mantissa bit is odd.
         D::F16 => (65_520.0, true),
         // (2 - 2^-7) * 2^127 + 2^119 = (2 - 2^-8) * 2^127; odd.
-        D::Bf16 => ((2.0 - 2f64.powi(-8)) * 2f64.powi(127), true),
+        D::Bf16 => ((2.0 - two(-8)) * two(127), true),
         // 57344 + 8192 / 2; odd.
         D::F8E5M2 => (61_440.0, true),
         // 448 + 32 / 2; 448's mantissa (110) is even.

@@ -16,9 +16,16 @@
 // own frames have place 0 and aren't shown. The chain ends at the frame of `_start`, whose
 // address is the first of the runtime's variables.
 //
+// **What comes from outside is shown in a visible form:** a control character in the source line or in the
+// path, and an invisible one that changes the direction of text, as `\u{1b}`. A terminal would obey them, and
+// then a line could hide what stands on the screen. The tables have both as they are, because the padding in
+// front of the carets depends on how wide each character is shown. The rule is that of
+// `crates/efe_lexer/src/visible.rs`. What the program prints itself doesn't come through here.
+//
 // The tables are those of `compiler/backend/data.efe`. This file reads frames and tables,
 // which have no counts, so it may use `raw.plain`.
 
+import letters;
 import output;
 import raw;
 
@@ -31,6 +38,11 @@ pub fn begin() {
 /// Writes what follows the message, and ends the program with status 3. `hint` is a text,
 /// or 0 for none.
 pub fn finish(hint: u64) {
+    finish_between(hint, 0, 0);
+}
+
+/// The same with two numbers behind the hint, as in `3 or 5`. Two that are equal aren't shown.
+pub fn finish_between(hint: u64, a: u64, b: u64) {
     output.byte(10);
     let frame = shown(raw.frame());
     // Without a place, nothing of the program runs: the runtime failed as it starts or ends.
@@ -42,6 +54,11 @@ pub fn finish(hint: u64) {
             output.repeat(32, gutter);
             output.text(raw.text(" = help: "));
             output.text(hint);
+            if a != b {
+                output.number(a);
+                output.text(raw.text(" or "));
+                output.number(b);
+            }
             output.byte(10);
         }
         callers(outer(frame), gutter);
@@ -52,7 +69,8 @@ pub fn finish(hint: u64) {
 
 /// `PATH:LINE` of the place `p`.
 pub fn line_of(p: u64) {
-    output.text(path(p));
+    let s = path(p);
+    visible(s + 32, raw.load64(s + 16), false);
     output.byte(58);
     output.number(line_number(p));
 }
@@ -75,32 +93,97 @@ fn source(p: u64, gutter: u64) {
     output.text(raw.text(" |\n"));
 
     let at = raw.plain(raw.source()) + text_offset(p);
+    let n = text_size(p);
     output.number(line_number(p));
     output.text(raw.text(" | "));
-    output.bytes(at, text_size(p));
+    visible(at, n, true);
     output.byte(10);
 
     output.repeat(32, gutter);
     output.text(raw.text(" | "));
-    padding(at, column(p) - 1);
-    output.repeat(94, carets(p));
+    marks(at, n, column(p) - 1, carets(p));
     output.byte(10);
 }
 
-/// What stands under the first `n` characters at `at`: a tab under a tab, so that the
-/// carets stay in line, and a space under any other.
-fn padding(at: u64, n: u64) {
-    let mut left = n;
+/// What stands under a source line, the `n` bytes at `at`: nothing for the first `before` letters, and carets
+/// for the next `marked`. Under a tab stands a tab, so that the carets stay in line, and under any other letter
+/// as much as it is wide. Behind the end of the line, each counts as one.
+fn marks(at: u64, n: u64, before: u64, marked: u64) {
     let mut i: u64 = 0;
-    while left > 0 {
-        let b = raw.load8(raw.plain(at) + i);
-        // From 128 to 191, a byte continues the character before it.
-        if b < 128 || b >= 192 {
-            output.byte(if b == 9 { 9 } else { 32 });
-            left = left - 1;
+    let mut k: u64 = 0;
+    while k < before + marked {
+        let mut c: u64 = 32;
+        if i < n {
+            let bytes = size(at, i, n);
+            c = letter(at, i, bytes);
+            i = i + bytes;
         }
-        i = i + 1;
+        if k >= before {
+            output.repeat(94, width(c));
+        } else if c == 9 {
+            output.byte(9);
+        } else {
+            output.repeat(32, width(c));
+        }
+        k = k + 1;
     }
+}
+
+// ----- Text from outside -----
+
+// A report may not fail a check, so none of these reads behind the `n` bytes that there are, also if the last
+// letter is cut. And a byte that can't start a letter counts as a letter of its own.
+
+/// Adds the `n` bytes at `at`, with each hidden letter in its visible form. In a source line a tab stays.
+fn visible(at: u64, n: u64, line: bool) {
+    let mut i: u64 = 0;
+    while i < n {
+        let bytes = size(at, i, n);
+        let c = letter(at, i, bytes);
+        if hidden(c) && !(line && c == 9) {
+            output.text(raw.text("\\u{"));
+            output.based(c, 16, 87);
+            output.byte(125);
+        } else {
+            output.bytes(raw.plain(at) + i, bytes);
+        }
+        i = i + bytes;
+    }
+}
+
+/// Whether nothing would be seen of the letter, or the terminal would obey it: control characters, and the
+/// invisible ones that change the direction of text.
+fn hidden(c: u64) -> bool {
+    c < 0x20 || c >= 0x7F && c <= 0x9F || c == 0x61C || c >= 0x200E && c <= 0x200F
+        || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069
+}
+
+/// How many letters stand for `c` in a source line: itself, or `\u{`, its digits and `}`.
+fn width(c: u64) -> u64 {
+    if c == 9 || !hidden(c) { return 1; }
+    if c < 0x10 { return 5; }
+    if c < 0x100 { return 6; }
+    if c < 0x1000 { 7 } else { 8 }
+}
+
+/// How many bytes the letter has that starts at the byte `i`, which is below `n`.
+fn size(at: u64, i: u64, n: u64) -> u64 {
+    let b = raw.load8(raw.plain(at) + i);
+    let whole: u64 = if b < 0xC0 { 1 } else { letters.size(b) };
+    if whole > n - i { n - i } else { whole }
+}
+
+/// The letter that starts at the byte `i` and has `size` bytes.
+fn letter(at: u64, i: u64, size: u64) -> u64 {
+    let b = raw.load8(raw.plain(at) + i);
+    if b < 0xC0 { return b; }
+    let mut out = letters.first(b);
+    let mut k: u64 = 1;
+    while k < size {
+        out = letters.add(out, raw.load8(raw.plain(at) + i + k));
+        k = k + 1;
+    }
+    out
 }
 
 /// The calls that led here, from the frame `from` outwards: ten of them, and how many more

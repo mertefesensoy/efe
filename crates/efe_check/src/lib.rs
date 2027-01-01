@@ -77,6 +77,7 @@ mod infer;
 mod joins;
 mod library;
 mod lists;
+pub mod math;
 mod ops;
 mod patterns;
 mod settled;

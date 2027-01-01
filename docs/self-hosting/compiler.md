@@ -57,8 +57,8 @@ x64 ABI. Efe bundles no LLVM tools. Release zips come with [version 0.1.0](#vers
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 11 and 15 are done.
-12 comes next. It and 13, 14 and 16 wait for the owner (decision 366).
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 13, 15 and 16 are done.
+14 comes next.
 
 | | Pull request | Needs | What it has to do |
 |---|---|---|---|
@@ -66,22 +66,23 @@ outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to
 | 2 | **The fix of F19,** a bug of the interpreter: a kept copy that was put back printed `<moved>` | Nothing | The random tests find it on `main` first. Then no program shows `<moved>` with status 0, and the gates for time and memory of updates in place still hold |
 | 3 | **Packed `list[u8]`** | 1 and 2 | Two of its tests fail on top of `main`. They get the key rule of decision 305: only what they expect changes, and the PR explains it. It shows that no program changes its output, and measures time and memory against `main`, also for programs without byte lists. It corrects the item on `list[u8]` in `object.md`. |
 | 4 | **The executable writer** | 1 | Brings `compiler/object.efe` and `compiler/pe/`. Merged before 3, as [#51](https://github.com/mertefesensoy/efe/pull/51). |
-| 5 | **The assembler,** with its reader of the text | 1 | The findings of the check of its parser are fixed first, and the three planted breaks are now noticed. `assembly.md` lists what isn't written yet. Then it was 28 instructions with 60 forms, and the table of AVX2 and F16C forms. A test shows that each of them gives an error with its place. It merges without them. |
+| 5 | **The assembler,** with its reader of the text | 1 | The findings of the check of its parser are fixed first, and the three planted breaks are now noticed. `assembly.md` listed what wasn't written yet: 28 instructions with 60 forms, and the table of AVX2 and F16C forms. A test showed that each of them gave an error with its place. It merged without them. Since 2027-01-01 it has all of them ([record](../implementations/2027-01-01-vector-instructions.md)). |
 | 6 | **The check against `llvm-mc`** | 5, whose test files it reads, `functions.txt` too | A Rust test, without Python, that a normal run ignores, with the reason in its text. A workflow of its own installs LLVM and runs it. There it fails if `llvm-mc` is missing or has another version than the pinned one, or if it compares 0 cases. `ci.yml` keeps installing nothing but Rust. It replaced the probe #42, which is closed. |
 | 7 | **The backend's increment 1** (#46) | 4 and 5 | Its copies of the reader, the assembler and the writer went when it took `main` in ([record](../implementations/2026-12-24-backend-increment-1.md)) |
-| 8 | **The assembler's SSE instructions** for single numbers: 22, with 46 forms | 5 and 6 | The check against `llvm-mc` compares each new form. They leave the list of what isn't written yet in `assembly.md`. The other 6 of the 28 stay on it, since nothing needs them yet. |
+| 8 | **The assembler's SSE instructions** for single numbers: 22, with 46 forms | 5 and 6 | The check against `llvm-mc` compares each new form. They left the list of what wasn't written yet in `assembly.md`. The other 6 of the 28 came later, with AVX2. |
 | 9 | **Step 1 of the backend's increment 2:** whole numbers of every width | 7 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-26-backend-whole-numbers.md)) |
 | 10 | **Step 2 of the backend's increment 2:** `match`, `for` and the counter of open blocks | 9 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-28-backend-match-for-blocks.md)) |
 | 11 | **Step 3 of the backend's increment 2:** globals and numbers without a type | 10 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-29-backend-globals-weak-integers.md)) |
 | 12 | **Step 4 of the backend's increment 2:** `f32`, `f64` and floats without a type | 8 and 11 | Every program in its tests gives the interpreter's output, errors and status, byte for byte, with all NaNs counted as equal ([record](../implementations/2026-12-29-backend-floats.md)) |
-| 13 and 14 | **Steps 5 and 6 of the backend's increment 2,** of [six steps](backend.md#what-increment-2-needs), each a pull request of its own | Each the one before it | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
+| 13 | **Step 5 of the backend's increment 2:** `print` of floats, floats into whole numbers, and what step 4 left | 12 | Every program in its tests gives the interpreter's output, errors and status, byte for byte. 2.4 million floats against exact whole numbers ([record](../implementations/2027-01-01-backend-float-text.md)) |
+| 14 | **Step 6 of the backend's increment 2,** the last of [six](backend.md#what-increment-2-needs): random programs | 13 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
 | 15 | **The math functions** ([#70](https://github.com/mertefesensoy/efe/pull/70)) | 1 | `exp`, `log`, `sin`, `cos`, `tanh`, and `**` on floats, written in Efe. Increment 8 of the backend needs them |
-| 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte |
+| 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte ([record](../implementations/2027-01-01-interpreter-own-math.md)) |
 
 15 and 16 can be prepared beside 11 to 14, since only increment 8 needs them (decision 348).
 
-**The switch may change the last digits of some printed results.** `4117.0_f32 ** 2.0` prints 16949690.0
-on Windows today, and 16949688.0 after it. So its pull request says what happens to every expected
+**The switch changed the last digits of some printed results.** `4117.0_f32 ** 2.0` printed 16949690.0
+on Windows before it, and prints 16949688.0 everywhere since. This was asked of it, and its record says what happened to every expected
 result:
 
 - **No golden changes,** and none of the pinned copies. They are the text of trees, types and IR, and
@@ -94,7 +95,7 @@ result:
 
 **The math functions of row 15 are written** ([record](../implementations/2026-12-24-runtime-math.md)). The five in `f32` give the nearest
 result for every argument, and `**` in `f16` and `bf16` is checked for every pair. In `f64` they are within 0.55 ulp, `tanh` within 0.65 and `**` within 0.68. The
-interpreter doesn't use them yet: that is row 16.
+interpreter and the checker use them too, in a Rust port with the same bits (row 16).
 
 ### Version 0.1.0
 

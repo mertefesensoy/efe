@@ -27,6 +27,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use efe_check::math;
 use efe_ir::{BinOp, Builtin, BuiltinOpt, UnOp};
 use efe_parser::{Dtype, ElemType};
 
@@ -494,7 +495,7 @@ impl Tape {
                     let d = acc(adj, p, len_of(p));
                     for (i, gi) in g.iter().enumerate() {
                         let (xa, yb) = (x[i % la], y[i % lb]);
-                        d[i % la] += gi * yb * xa.powf(yb - 1.0);
+                        d[i % la] += gi * yb * math::pow64(xa, yb - 1.0);
                     }
                 }
                 // Only when the exponent is on the tape: `ln a` is NaN for
@@ -507,7 +508,7 @@ impl Tape {
                         let slope = if xa == 0.0 && yb >= 0.0 {
                             0.0
                         } else {
-                            z[i] * xa.ln()
+                            z[i] * math::log64(xa)
                         };
                         d[i % lb] += gi * slope;
                     }
@@ -749,8 +750,8 @@ fn map_slope(f: Builtin, s: f64) -> f64 {
         Builtin::Exp => s,
         Builtin::Log => 1.0 / s,
         Builtin::Sqrt => 0.5 / s,
-        Builtin::Sin => s.cos(),
-        Builtin::Cos => -s.sin(),
+        Builtin::Sin => math::cos64(s),
+        Builtin::Cos => -math::sin64(s),
         Builtin::Tanh => 1.0 - s * s,
         Builtin::Sigmoid => s * (1.0 - s),
         // C18: 0 at 0.
@@ -775,7 +776,7 @@ fn map_slope(f: Builtin, s: f64) -> f64 {
 /// `t = tanh(√(2/π) (x + 0.044715 x³))`.
 pub(crate) fn gelu_slope(x: f64) -> f64 {
     let c = (2.0 / std::f64::consts::PI).sqrt();
-    let t = (c * (x + 0.044_715 * x * x * x)).tanh();
+    let t = math::tanh64(c * (x + 0.044_715 * x * x * x));
     0.5 * (1.0 + t) + 0.5 * x * (1.0 - t * t) * c * (1.0 + 3.0 * 0.044_715 * x * x)
 }
 

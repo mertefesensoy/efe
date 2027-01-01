@@ -1,0 +1,393 @@
+// What all files that print the code of ops share: the function at hand, where its values are, and how an
+// op gets its operands, stores its result, calls the runtime and reports an error (`backend.md`, section 7).
+// `body.efe` says how a frame looks.
+//
+// **A new group of ops gets a file of its own** that imports this one, like `printing.efe`. Each of its
+// functions takes a `State` and gives the next one back. `body.op` only names it.
+
+import backend.calls as table;
+import backend.convert as conversion;
+import backend.data as data;
+import backend.facts;
+import backend.graph;
+import backend.names;
+import backend.number;
+import backend.weak;
+import ir.module as m;
+
+/// What goes on from one function to the next.
+pub struct Out {
+    /// The code so far.
+    text: str;
+    /// The functions printed so far. The end of number `n` is `end.<n>`.
+    functions: list[str];
+    /// The number of the next local label. Those of `raw.s` are below 1,000.
+    label: i64;
+    data: data.Data;
+    /// The functions that the code calls.
+    calls: map[str, bool];
+    /// The `N` of each function's frame.
+    frames: map[str, i64];
+    /// Whether the functions of the program count their calls (section 9).
+    counted: bool;
+    /// Whether they count their blocks.
+    blocks: bool;
+    /// Why the last function can't be compiled, or "".
+    problem: str;
+}
+
+pub fn start(files: list[data.File]) -> Out {
+    Out(text: "", functions: [], label: 1000, data: data.start(files), calls: [:], frames: [:], counted: false, blocks: false, problem: "")
+}
+
+/// Where a value is.
+pub enum Where {
+    /// Nowhere: it isn't computed yet, or it is a `()`, which takes no words.
+    Nothing,
+    /// In memory, at the address between the brackets.
+    Home(at: str),
+    /// The two homes of a number without a type: its payload and its code.
+    Pair(at: str, code: str),
+    /// A constant, and so is the next one: the text `str.<n>`.
+    Number(digits: str),
+    Text(n: i64),
+    /// A range without an object: the two bounds, which stand where they always did.
+    Range(start: Option[m.ValueId], end: Option[m.ValueId]),
+}
+
+/// What is still to be printed of the function, the next thing last.
+pub enum Todo {
+    /// The ops of a region from number `next` on.
+    Region(id: m.RegionId, next: i64, end: End),
+    /// Lines between two regions.
+    Lines(text: str),
+}
+
+/// Where the `yield` of a region leaves its value, if it has one, and the label it jumps to.
+pub struct End { home: Where; label: str; }
+
+/// The function at hand.
+pub struct State {
+    out: Out;
+    module: m.Module;
+    role: names.Role;
+    /// The module that its places are in.
+    label: str;
+    /// The code between the prologue and the blocks for errors.
+    code: str;
+    /// Those blocks. They stand after the code, where nothing runs into them.
+    cold: str;
+    values: list[Where];
+    slots: list[Where];
+    todo: list[Todo];
+    /// How many blocks of the function are open in each region, and in the one at hand.
+    depths: list[i64];
+    depth: i64;
+    /// How many homes are given out.
+    homes: i64;
+    /// The most words of arguments that a call here takes.
+    most: i64;
+}
+
+/// True for a function that counts its calls: one of a program that has to.
+pub fn is_counted(s: State) -> bool {
+    s.out.counted && s.role == names.Role.Program
+}
+
+/// True for a function that counts its blocks: one of a program that has to.
+pub fn counts_blocks(s: State) -> bool {
+    s.out.blocks && s.role == names.Role.Program
+}
+
+/// The op `o` opens a block, one deeper than where it stands. `rt.raw.blocks` holds the open blocks
+/// of the functions further out, so what this one has open is a number that is known here.
+/// `rax` and `rcx` stay as they are.
+pub fn open_block(s: State, o: m.Op) -> State {
+    if !counts_blocks(s) {
+        return s;
+    }
+    let fail = f".L{s.out.label}";
+    let test = f"  cmp dword ptr [rip + rt.raw.blocks], {graph.BLOCKS - s.depth - 1}\n  jg {fail}\n";
+    let nothing = m.ValueId(n: 0);
+    checked(s, o, number.one(test, "rt.fail.blocks", []), nothing, nothing)
+}
+
+/// Adds the code of an op whose operands are in place, a block for each of its checks, and
+/// the store of its result. `left` and `right` are its operands.
+pub fn computed(s: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.ValueId) -> State {
+    store(checked(s, o, code, left, right), o)
+}
+
+/// The same without the store.
+pub fn checked(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.ValueId) -> State {
+    let mut s = s0;
+    if code.missing {
+        return missing(s, o);
+    }
+    s.code = s.code + code.text;
+    let first = s.out.label;
+    s.out.label = first + len(code.fails) + code.labels;
+    for i in 0..len(code.fails) {
+        s = failure(s, o, first + i, code.fails[i], left, right);
+    }
+    s
+}
+
+/// Adds the block `.L<label>`, which `o` jumps to when a check fails. In a program it stores
+/// the place and calls the report. In the runtime it gives the place's number to
+/// `rt.fail.internal`, and the frame keeps its 0 (section 9). Neither returns, so the `int3`
+/// isn't reached. `left` and `right` are the operands of `o`.
+fn failure(s0: State, o: m.Op, label: i64, fail: number.Fail, left: m.ValueId, right: m.ValueId) -> State {
+    let mut s = s0;
+    s.out.data = data.place(s.out.data, s.role, s.label, o.loc);
+    let place = s.out.data.got;
+    s.cold = s.cold + f".L{label}:\n";
+    if s.role == names.Role.Runtime {
+        s = calling(s, table.INTERNAL, 1);
+        s.cold = s.cold + f"  mov qword ptr [rsp], {place}\n  call {table.INTERNAL}\n  int3\n";
+        return s;
+    }
+    s.cold = s.cold + f"  mov dword ptr [rbp - 4], {place}\n";
+    s = calling(s, fail.report, len(fail.args));
+    // `rax` and `rdx` first, because the other arguments may go through `rax`.
+    for k in 0..len(fail.args) {
+        match fail.args[k] {
+            number.Arg.Result => { s.cold = s.cold + f"  mov qword ptr [{slot(k)}], rax\n"; }
+            number.Arg.Second => { s.cold = s.cold + f"  mov qword ptr [{slot(k)}], rdx\n"; }
+            _ => {}
+        }
+    }
+    for k in 0..len(fail.args) {
+        let value = match fail.args[k] {
+            number.Arg.Left => s.values[left.n],
+            number.Arg.Right => s.values[right.n],
+            number.Arg.Result | number.Arg.Second => Where.Nothing,
+            number.Arg.Word(at) => {
+                s.cold = s.cold + number.moved("rax", at) + f"  mov qword ptr [{slot(k)}], rax\n";
+                Where.Nothing
+            }
+            number.Arg.Text(text) => {
+                s.out.data = data.text(s.out.data, text);
+                Where.Text(n: s.out.data.got)
+            }
+            number.Arg.Code(n) => Where.Number(digits: f"{n}"),
+        };
+        if value != Where.Nothing {
+            s.cold = s.cold + pass(k, value);
+        }
+    }
+    s.cold = s.cold + f"  call {fail.report}\n  int3\n";
+    s
+}
+
+/// An op that `facts` calls covered, but that has no code. No program may hide that.
+pub fn missing(s0: State, o: m.Op) -> State {
+    let mut s = s0;
+    s.out.problem = f"bug in the native backend: no code for `{facts.op_name(o.kind)}`";
+    s
+}
+
+/// The result of `o` stands at `is`, and needs no home.
+pub fn stands(s0: State, o: m.Op, is: Where) -> State {
+    let mut s = s0;
+    match o.result {
+        Option.Some(v) => { s.values[v.n] = is; }
+        Option.None => {}
+    }
+    s
+}
+
+/// The digits of an untyped constant, or "" for any other value. `facts` lets one stand only
+/// where it gets a type.
+pub fn untyped(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> str {
+    if number.elem(module, b.values[v.n]) != m.Elem.WeakInt {
+        return "";
+    }
+    match s.values[v.n] {
+        Where.Number(digits) => digits,
+        _ => "",
+    }
+}
+
+/// The type of a shift's count. An untyped constant counts as an `i64` below 0, and else as a
+/// `u64`.
+pub fn type_of_count(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> m.Elem {
+    let digits = untyped(s, module, b, v);
+    if digits == "" {
+        number.elem(module, b.values[v.n])
+    } else if conversion.is_negative(digits) {
+        m.Elem.I64
+    } else {
+        m.Elem.U64
+    }
+}
+
+/// A bound: where it is, and its type.
+pub struct Bound { at: Where; of: m.Elem; }
+
+/// A bound as the two words of `weak.efe`. The code of one with a type says only whether that has a sign.
+pub fn with_type(b: Bound) -> weak.Side {
+    match b.at {
+        Where.Home(at) => weak.Side(payload: f"qword ptr [{at}]", code: if number.is_signed(b.of) { "17" } else { "18" }),
+        _ => side(b.at),
+    }
+}
+
+/// The right side of an op whose left side has no type. The count of a shift may have one, and then its
+/// code is known: 17 if the type has a sign. (A `u64` below 2^63 has code 18 then, which no other number
+/// has. But only the report looks at it.)
+pub fn count_side(s: State, b: m.Body, v: m.ValueId) -> weak.Side {
+    with_type(Bound(at: s.values[v.n], of: number.elem(s.module, b.values[v.n])))
+}
+
+/// The two words of a number without a type.
+pub fn side(w: Where) -> weak.Side {
+    match w {
+        Where.Pair(at, code) => weak.Side(payload: f"qword ptr [{at}]", code: f"qword ptr [{code}]"),
+        Where.Number(digits) => weak.Side(payload: digits, code: weak.code_of(digits)),
+        // No such number is anywhere else. The assembler stops at this.
+        _ => weak.Side(payload: "no payload", code: "no code"),
+    }
+}
+
+/// The lines that store the result of an op, or nothing for a `()`.
+pub fn kept(w: Where) -> str {
+    match w {
+        Where.Home(at) => f"  mov qword ptr [{at}], rax\n",
+        Where.Pair(at, code) => f"  mov qword ptr [{code}], rdx\n  mov qword ptr [{at}], rax\n",
+        _ => "",
+    }
+}
+
+/// The line that puts a value into the register `to`.
+pub fn load(to: str, w: Where) -> str {
+    match w {
+        Where.Nothing => "",
+        Where.Home(at) => f"  mov {to}, qword ptr [{at}]\n",
+        Where.Number(digits) => number.moved(to, digits),
+        Where.Text(n) => f"  lea {to}, [rip + str.{n}]\n",
+        // A `for` and a `print` take the two bounds instead. A `match` on a range does come here, but
+        // all its patterns are `_`, so nothing looks at the register.
+        Where.Range(..) => "",
+        // `side` has both of its words. One alone would be a wrong number.
+        Where.Pair(..) => "  one word of two\n",
+    }
+}
+
+/// A right operand, and the line that has to stand before it, if any.
+pub struct Operand { before: str; text: str; }
+
+pub fn operand(w: Where) -> Operand {
+    match w {
+        Where.Home(at) => Operand(before: "", text: f"qword ptr [{at}]"),
+        Where.Number(digits) => if number.is_short(digits) { Operand(before: "", text: digits) } else { Operand(before: load("rcx", w), text: "rcx") },
+        // The count of a shift. It is below 0 or 64 and more by its payload alone.
+        Where.Pair(at, ..) => Operand(before: "", text: f"qword ptr [{at}]"),
+        _ => Operand(before: load("rcx", w), text: "rcx"),
+    }
+}
+
+/// The next home that nothing has yet.
+pub fn free(s: State) -> str {
+    f"rbp - {16 + 8 * s.homes}"
+}
+
+/// Gives the result of `o` a home, if it has one that takes a word.
+pub fn home(s0: State, o: m.Op) -> State {
+    let mut s = s0;
+    match o.result {
+        Option.Some(v) => {
+            if number.elem(s.module, o.ty) == m.Elem.WeakInt {
+                let at = free(s);
+                s.homes = s.homes + 1;
+                s.values[v.n] = Where.Pair(at: at, code: free(s));
+                s.homes = s.homes + 1;
+            } else if o.ty.n != m.UNIT {
+                s.values[v.n] = Where.Home(at: free(s));
+                s.homes = s.homes + 1;
+            }
+        }
+        Option.None => {}
+    }
+    s
+}
+
+/// Where the result of `o` has its home, if it has one.
+pub fn address(s: State, o: m.Op) -> Where {
+    match o.result {
+        Option.Some(v) => s.values[v.n],
+        Option.None => Where.Nothing,
+    }
+}
+
+/// Gives the result of `o` a home, and stores it there: `rax`, and `rdx` too for a number without a type.
+pub fn store(s0: State, o: m.Op) -> State {
+    let mut s = home(s0, o);
+    s.code = s.code + kept(address(s, o));
+    s
+}
+
+/// Where argument `k` of the next call stands.
+pub fn slot(k: i64) -> str {
+    if k == 0 { "rsp" } else { f"rsp + {8 * k}" }
+}
+
+/// The lines that make a value argument `k` of the next call.
+pub fn pass(k: i64, w: Where) -> str {
+    let to = slot(k);
+    let direct = match w {
+        Where.Number(digits) => if number.is_short(digits) { digits } else { "" },
+        _ => "",
+    };
+    if direct == "" {
+        load("rax", w) + f"  mov qword ptr [{to}], rax\n"
+    } else {
+        f"  mov qword ptr [{to}], {direct}\n"
+    }
+}
+
+/// Stores the place of `o`, which every op of a program does before it calls anything. In
+/// the runtime the place stays 0.
+pub fn placed(s0: State, o: m.Op) -> State {
+    let mut s = s0;
+    if s.role == names.Role.Runtime {
+        return s;
+    }
+    s.out.data = data.place(s.out.data, s.role, s.label, o.loc);
+    s.code = s.code + f"  mov dword ptr [rbp - 4], {s.out.data.got}\n";
+    s
+}
+
+/// A call of `name`, which is a function in the text. Each argument is a word. Efe has no way
+/// to write `()` as a parameter's type, but an IR file could: then nobody reads that word, and
+/// who calls and who is called both count it.
+pub fn call(s: State, name: str, args: list[m.ValueId]) -> State {
+    call_inside(s, name, args, 0)
+}
+
+/// The same for a function that counts its blocks: while it is open, so are the `open` blocks around
+/// the call.
+pub fn call_inside(s0: State, name: str, args: list[m.ValueId], open: i64) -> State {
+    let mut s = s0;
+    for k in 0..len(args) {
+        s.code = s.code + pass(k, s.values[args[k].n]);
+    }
+    s = calling(s, name, len(args));
+    let code = f"  call {name}\n";
+    s.code = s.code + if open == 0 {
+        code
+    } else {
+        f"  add dword ptr [rip + rt.raw.blocks], {open}\n" + code + f"  sub dword ptr [rip + rt.raw.blocks], {open}\n"
+    };
+    s
+}
+
+/// Remembers a call of the function `name` with `words` words of arguments.
+pub fn calling(s0: State, name: str, words: i64) -> State {
+    let mut s = s0;
+    s.out.calls[name] = true;
+    if words > s.most {
+        s.most = words;
+    }
+    s
+}

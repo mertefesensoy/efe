@@ -101,8 +101,9 @@ bad.efe: 1 error
 ```
 
 - **Output.** Diagnostics use the lexer's caret format, with the file's path in
-  the `-->` line, as rustc prints them. Each file ends with one summary line:
-  `path: ok`, or `path: N errors`. Everything goes to stderr except `--help`,
+  the `-->` line, as rustc prints them. Control characters, and invisible ones that
+  change the direction of text, are shown as `\u{1b}`. In the source line a tab stays.
+  Each file ends with one summary line: `path: ok`, or `path: N errors`. Everything goes to stderr except `--help`,
   `--version` and the IR that `efe ir` prints.
 - **`efe ir`** takes one file. If it checks clean, its IR goes to stdout (see
   "The IR" below) and the exit status is 0; otherwise its diagnostics and the
@@ -111,7 +112,9 @@ bad.efe: 1 error
   stderr, with status 1. `-o <out.ir>` writes the exact bytes to a file
   instead, the input an IR reader accepts: Windows PowerShell 5.1's `>` would
   save UTF-16. It replaces the file only after a successful write, so a
-  failed check or write leaves an existing one as it was.
+  failed check or write leaves an existing one as it was. A source file of the
+  program is not replaced. On macOS, Efe can't see this if the source comes from
+  `/dev/stdin`.
 - **`efe run`** takes one entry file and optionally `--seed N` (default 0)
   for `normal` and `uniform`. It checks and lowers the program, then runs
   `main()` or `main(args: list[str])`. Only UTF-8 arguments after `--` are
@@ -152,14 +155,12 @@ bad.efe: 1 error
   number, a decimal number, a `bool`, a text or `()`. A range works in a `for` loop or a `print`, directly or from a `let`
   without `mut`. A program that could have more than 5,000 blocks open at once is built too, and stops with the same error as under
   `efe run` if that happens.
-- **Decimal numbers** on `main` can be computed, compared and converted from whole numbers, but not printed yet. `to_bits(x)` can be printed.
-  A decimal number that becomes a whole number, `**` on decimal numbers, `exp` and its like, and the four narrow types aren't covered yet either.
+- **Decimal numbers** on `main` can be computed, compared, printed, and converted from and to whole numbers. `**` on decimal
+  numbers, `exp` and its like, and the four narrow types aren't covered yet.
 - **In both,** only functions that `main()` reaches count. On `main`, those that a constant outside functions reaches count too, and so
   does each such constant, also one that nothing uses: it is computed before `main()` starts. [The design](self-hosting/backend.md) says what comes next.
 - **Types of numbers.** In 0.1.0 a literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
-  number in a conversion, as in `i32(300)`, and the count of a shift need none. On `main` no whole number needs a type.
-  A decimal number without one needs `f32(…)` where it becomes an `f32` while the program runs, and the message says so. A plain
-  constant such as `let n = 1.5;` inside a function doesn't.
+  number in a conversion, as in `i32(300)`, and the count of a shift need none. On `main` no number needs a type.
 - **On Linux and macOS** it writes the same file, byte for byte, and the last line says that it is a program for Windows.
 - **Files.** Without `-o`, the program goes into the current folder, with the name of the source file. `-o <out.exe>` gives
   another place, whose folder has to exist. An older file there is replaced, but only after everything else has worked. A source file of
@@ -200,6 +201,7 @@ fn main() { print(math.double(21)); }
 imports from `app.efe`'s directory. Each entry passed to `efe check` has its
 own graph. Imports match the exact case of all directory and file names,
 including on Windows. The toolchain reserves `std`.
+The file of an import has to be an ordinary file, also behind a link, and may have at most 64 MiB.
 
 The last path component becomes the local binding. `import util.math as m;`
 binds `m` instead. Import bindings and top-level declarations must have
@@ -1559,9 +1561,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   unbiased and uses integers only, so its draws are the same on every
   system. `sample(logits, temperature: t)` draws each row's index with
   probability `softmax(logits / t)`, from one 53-bit uniform per row. One
-  seed gives the same numbers on one platform every time; `normal` and
-  `sample` use the platform's `ln`, `exp`, `cos` and `sin`, which can differ
-  in the last bit between systems.
+  seed gives the same numbers on every system: `normal` and `sample` use
+  Efe's own `log`, `exp`, `cos` and `sin`.
 - **`sample`'s errors.** A NaN or `+inf` logit, a row with no finite logit,
   and a temperature that isn't finite and above 0 are errors (for the most
   likely index, use `argmax`). A `-inf` logit is an index that can't be
@@ -1771,10 +1772,11 @@ those 300 steps took 35 seconds, and the MNIST example took 6.4 seconds and not 
 
 The milestone is a training loss at most 2.309 nats (1.0 below the
 entropy) and a held-out loss at most 2.409 (0.9 below). The expected result
-is seed 0's, 1.9564474 and 2.104634, on this machine: the run is
-deterministic on one platform, so a change that moves them is a change to
-explain. Another system's `exp` and `tanh` may differ in the last bit, which
-can move the last digits and change the sampled passage. Seed 0 writes:
+is seed 0's, 1.9564474 and 2.104634. The run is deterministic on every system,
+so a change that moves them is a change to explain. On 2027-01-01 seed 0 gave
+the same output, byte for byte, on Windows, Linux and macOS. On Windows all three
+seeds gave the same output before and after the change to Efe's own `exp` and `tanh`,
+here and for MNIST. Seed 0 writes:
 
 ```text
 e:
@@ -2961,8 +2963,8 @@ The following are deliberately left out of v1:
   a runtime error with exit status 3.
 - **The documents' test** in `crates/efe_cli/tests/docs.rs` checks and runs
   every complete program of the README and the guide, and every example that
-  needs no data, and compares the output with what the page shows. Only the
-  last digits of a computed float may differ. An `efe` block without
+  needs no data, and compares the output with what the page shows. It
+  has to be exactly the same. An `efe` block without
   `fn main()` has to start with its file name, as in `// rooms.efe`: later
   programs of the page import it. It also compares the README's translations
   with it: their headings, blocks and examples, but not their sentences.
@@ -3092,7 +3094,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
-CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --include-ignored
+CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test 'backend_run*' --test 'backend_text*' --test docs -- --include-ignored
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
@@ -3105,30 +3107,49 @@ is still missing in the PR.
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
 
-- **On Linux, Windows and macOS:** `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings`, `cargo test` and `cargo doc` with
-  warnings denied. These run on Rust 1.95.0, the toolchain the project is
-  checked with locally. It is pinned in the workflow, so a new clippy lint
-  can't turn `main` red with no code change. Raise it on purpose. Then the
-  interpreter's depth-limit tests run again in a release build, to show they
-  stop at the same points there, and so do its tests of zeros. The IR reader's
-  tests run there too, with the rule files that are too slow in debug.
-  Last, what is too slow in debug runs in a release build of its own, with Rust's overflow
-  checks on: all tests of the native backend, of which `cargo test` has only twenty, and the
-  count of the programs that `efe build` covers.
+- **On Linux, Windows and macOS,** in three jobs that run at the same time:
+  - `lint`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo doc` with
+    warnings denied.
+  - `debug`: `cargo test`, all of it.
+  - `release`: the interpreter's depth-limit tests again in a release build, to show they
+    stop at the same points there, and so do its tests of zeros. The IR reader's
+    tests run there too, with the rule files that are too slow in debug.
+    Then comes what is too slow in debug, in a release build of its own with Rust's overflow
+    checks on: all tests of the native backend, of which `cargo test` has only twenty, and the
+    count of the programs that `efe build` covers.
+
+  These run on Rust 1.95.0, the toolchain the project is checked with locally. It is pinned in
+  the workflow, so a new clippy lint can't turn `main` red with no code change. Raise it on
+  purpose.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
+
+`.github/workflows/quick.yml` runs on every push to a branch called `lane/…` or `wave/…`, where work goes on before it is
+a pull request. It says sooner whether a change is right, and doesn't replace `ci.yml`: it has no debug tests, no macOS and
+no Rust 1.85.
+
+- **On Linux:** fmt, clippy, and all tests in a release build with overflow checks. If one fails, the run keeps a patch called
+  `expected`, with the expected files as they would be now. Each change in it needs a reason before it goes in.
+- **On Windows,** in two jobs: the tests that start a real `.exe`, and those about names and paths (`hidden*` and `strangers_*`).
+  `.github/native-tests.sh` lists them, and each job takes every second one. The run keeps `efe.exe` for seven days.
 
 `.github/workflows/llvm-mc.yml` compares the assembler in `compiler/asm/` with LLVM's `llvm-mc`
 22.1.2, on Linux only. It runs the tests of `asm_llvm.rs`, which a normal `cargo test` leaves out.
 LLVM is a reference for the bytes, and no part of the toolchain.
 
-In both files, a new push to a pull request cancels the older run of the same pull request, so that no
+`.github/workflows/release.yml` makes a release when the owner pushes the tag of a version. After the four zips are built and tested, the job
+`attest` signs which workflow, commit and tag made each file. `draft` checks these proofs, makes the draft and looks whether it is complete.
+`unreleased` stops a second run for a version that is out. In a pull request none of these three runs.
+
+In the first three files, a new push cancels the older run of the same pull request or branch, so that no
 machine checks an outdated commit. A run on `main` is never cancelled.
 
 The project depends only on `std`, so `ci.yml` installs nothing but Rust,
-through the `rustup` already on GitHub's runners. The only action it uses is
-GitHub's own `actions/checkout`. Every step runs in bash, Git Bash on Windows,
+through the `rustup` already on GitHub's runners. All actions in
+the workflows are GitHub's own, and each is named by its full commit hash. Each job names its own rights.
+[The workflows and their rights](security/workflows.md) says which and why, and how to raise an action.
+`crates/efe_cli/tests/workflows.rs` fails for everything in a workflow that isn't on its lists, and holds every job of
+`release.yml` word for word. Every step runs in bash, Git Bash on Windows,
 so each command means the same on all three systems. `.gitattributes` keeps every text file LF on
 checkout, so the byte-exact samples and snapshots match on Windows too.
 
@@ -3138,6 +3159,9 @@ checkout, so the byte-exact samples and snapshots match on Windows too.
 Cargo.toml                 workspace (resolver 3, edition 2024)
 .github/workflows/ci.yml   CI: fmt, clippy, test, doc on Linux, Windows, macOS; a Rust 1.85 build
 .github/workflows/llvm-mc.yml  CI: the assembler's bytes against LLVM's
+.github/workflows/quick.yml  a quick check of each push to lane/** and wave/**
+.github/workflows/release.yml  the files of a release, their proof of origin, and the draft
+.github/native-tests.sh   the tests that quick.yml runs on Windows, in parts
 .github/ISSUE_TEMPLATE/    the forms for a bug and an idea; pull_request_template.md is beside it
 LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
 CONTRIBUTING.md            how to build, test and report a bug, and what a pull request needs
@@ -3275,6 +3299,7 @@ docs/guide/                the guide for beginners, one page per topic
 docs/examples.md           what each example shows, how long it takes and what it prints
 docs/reference.md          this file
 docs/ir/                   the IR text format, one specification per version
+docs/security/             the threat model, the rights of the workflows, how to check a download
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

@@ -3,6 +3,7 @@
 
 import output;
 import raw;
+import shortest;
 import wide;
 
 pub fn int(v: i64) {
@@ -35,8 +36,21 @@ pub fn line() {
     output.line();
 }
 
+/// An `f32`, whose bits are the lower half of `bits`. In this file, `f32` and `f64` are these functions, and not the types.
+pub fn f32(bits: u64) {
+    shortest.single(bits);
+}
+
+pub fn f64(bits: u64) {
+    shortest.double(bits);
+}
+
 /// A number without a type, by its code and its payload. The marks of the code don't show.
 pub fn weak(code: u64, payload: u64) {
+    if code % 32 == 19 {
+        shortest.untyped(payload);
+        return;
+    }
     if wide.below(code, payload) {
         output.byte(45);
     }
