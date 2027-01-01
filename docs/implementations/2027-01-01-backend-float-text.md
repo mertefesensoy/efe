@@ -51,8 +51,8 @@ stands behind the point. Then it checks, and calls `rt.fail.convert_float(bits, 
 **A float without a type as an `f32`.** `adapted` rounds it with `cvtsd2ss`. If the result is an infinity and the number wasn't one, it calls
 `rt.fail.adapt_float(bits, to)`. Only `adapt` and `global.get` have this check. `f32(x)` is a `convert` and gives the infinity, as under `efe run`.
 
-**A constant** becomes an `f32` while compiling. One that no `f32` holds goes through the check at run time, so the program reports it where it gets there. The checker refuses such a
-program before, so only IR written by hand has one.
+**A constant** becomes an `f32` while compiling if that gives a finite number. Any other one goes the way of a number that only the running program knows, so `f32(…)` gives an infinity there and an
+`adapt` reports it. The checker refuses an `adapt` of such a constant before, so only IR written by hand has one.
 
 **The bits in both reports are those of an `f64`.** The two functions don't get the type that the number had, and a report shows every float as an `f64`.
 
@@ -82,7 +82,19 @@ aren't all ones. The smallest size that rounds to an infinity is the middle betw
 
 ## 6. Verification
 
-OPEN: numbers of the runs.
+**The normal run** of the branch, with the runtime of lane B's first milestone: [53139646433](https://github.com/mertefesensoy/efe/actions/runs/53139646433). Linux: 1535 tests passed and 8 are
+left out. Windows: 62 and 62 passed. The tests of this step compare each native program with `efe run`, byte for byte, and all but two of them also with what Rust computes:
+
+- **Printing:** every power of 2 of both types with the numbers beside it and the other sign; each power of ten from 1e-8 to 1e20, and 16 hard numbers, each with four neighbours in both types,
+  and without a type; 80,000 random floats.
+- **Whole numbers:** both types into all nine whole types, at each limit, half a step and one step beside it, and at the next floats. Everything that fits is in one program. Of the errors,
+  each kind has a few, each in a run of its own, with its text. 2^63 and 2^64 and the floats after them are all in.
+- **Floats without a type** where they meet an `f32`: 17 numbers in five places each, with both sides of the middle that rounds to an infinity.
+- **Every error** is compared with its place and the quoted line, since stderr has to be the same.
+
+**By hand, on a branch that isn't merged:** OPEN
+
+**Planted faults:** OPEN
 
 To run it: `cargo test --release -p efe_cli --test backend_run_floats --test backend_text_floats -- --include-ignored`, on Windows for the first.
 `EFE_SEEDS=100..125` before it prints 1,000,000 other floats in `prints_random_floats`.

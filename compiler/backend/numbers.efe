@@ -39,7 +39,7 @@ pub fn converted(s0: state.State, b: m.Body, o: m.Op, a: m.ValueId) -> state.Sta
     if from == m.Elem.WeakFloat && to == m.Elem.F32 {
         match s.values[a.n] {
             state.Where.Number(digits) => {
-                if facts.op_name(o.kind) == "convert" || floats.fits_f32(digits) {
+                if floats.fits_f32(digits) {
                     return state.stands(s, o, state.Where.Number(digits: floats.as_f32(digits)));
                 }
             }
