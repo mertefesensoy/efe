@@ -7,7 +7,7 @@
 //     +32   how many bytes the buffer holds
 //     +56   0 until an error is reported. Then 1 if what has gone out of the report ends a
 //           line, and 2 if it stands in the middle of one
-//     +64   576 bytes for the digits of a float (`shortest.efe`)
+//     +64   576 bytes for the digits of a float (`shortest.efe`, `parse.efe`)
 //
 // This file owns the buffer, so it may use `raw.plain`.
 
@@ -196,4 +196,41 @@ fn say_number(v: u64) {
         write_all(raw.std_handle(-12), raw.text("0123456789") + 32 + v / unit % 10, 1);
         unit = unit / 10;
     }
+}
+
+// ----- For texts of other forms -----
+
+/// Adds `v` in the base `base`, which is at most 16. A digit from 10 on is the letter `ten` and those after
+/// it: 87 more than the digit for `a`, and 55 more for `A`.
+pub fn based(v: u64, base: u64, ten: u64) {
+    let mut unit: u64 = 1;
+    while v / unit >= base {
+        unit = unit * base;
+    }
+    while unit > 0 {
+        let digit = v / unit % base;
+        let first = if digit < 10 { 48 } else { ten };
+        byte(first + digit);
+        unit = unit / base;
+    }
+}
+
+/// Adds a letter by its number.
+pub fn letter(c: u64) {
+    if c < 0x80 {
+        byte(c);
+        return;
+    }
+    if c < 0x800 {
+        byte(0xC0 + c / 64);
+    } else {
+        if c < 0x10000 {
+            byte(0xE0 + c / 4096);
+        } else {
+            byte(0xF0 + c / 262144);
+            byte(0x80 + c / 4096 % 64);
+        }
+        byte(0x80 + c / 64 % 64);
+    }
+    byte(0x80 + c % 64);
 }

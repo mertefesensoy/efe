@@ -534,6 +534,33 @@ fn a_hole_without_a_value_keeps_its_place() {
     }
 }
 
+/// Before, Efe skipped a byte order mark at the start of a hole and accepted the program.
+#[test]
+fn a_hole_may_not_start_with_a_byte_order_mark() {
+    for hole in ["\u{FEFF}x", " \u{FEFF}x", "x} {\u{FEFF}x"] {
+        let src = format!("fn f(x: i64) {{ print(f\"{{{hole}}}\"); }}");
+        let found = diags(&src);
+        assert_eq!(found.len(), 1, "{src:?}: {found:?}");
+        assert_eq!(found[0].1, "\u{FEFF}", "{src:?}");
+        assert!(
+            found[0].2.as_ref().unwrap().contains("byte order mark"),
+            "{src:?}: {found:?}"
+        );
+    }
+    // At the start of the file it is allowed.
+    assert!(diags("\u{FEFF}fn f(x: i64) { print(f\"{x}\"); }").is_empty());
+    // The parser reads a hole as the lexer does, also in tokens that somebody made by hand.
+    let src = "let s = f\"{\u{FEFF}x}\";";
+    let mut tokens = efe_lexer::lex(src).tokens;
+    let string = tokens
+        .iter_mut()
+        .find(|t| t.kind == efe_lexer::TokenKind::Error)
+        .expect("the string");
+    string.kind = efe_lexer::TokenKind::FStr(&src[10..src.len() - 2]);
+    let tree = efe_parser::to_sexpr(&efe_parser::parse_tokens(src, &tokens).file);
+    assert!(tree.contains("(error)"), "{tree}");
+}
+
 #[test]
 fn a_hole_counts_toward_the_nesting_limit() {
     // 255 parentheses, then the f-string: the hole is the 256th level, so

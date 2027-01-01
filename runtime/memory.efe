@@ -1,0 +1,88 @@
+// The allocator: blocks for objects, whose sizes `sizes.efe` has (`backend.md`, section 11, "Memory").
+//
+// A free block holds the address of the next one of its size in its first 8 bytes. The address of the first
+// block of size `k` stands at `raw.pool()` + 8 * k. The place of size 0 has where the rest of the last chunk
+// starts, and the one behind the last size, 77, how many bytes that is. A chunk has 4 MiB.
+//
+// **Nothing here reports an error,** since a report may need memory itself. Without memory, the result is 0.
+// This file owns the free blocks, so it may use `raw.plain`, and it makes objects, so it may use `raw.fresh`.
+
+import raw;
+import sizes;
+
+fn entry(k: u64) -> u64 {
+    raw.load64(raw.plain(raw.pool()) + k * 8)
+}
+
+fn set_entry(k: u64, v: u64) {
+    raw.store64(raw.plain(raw.pool()) + k * 8, v);
+}
+
+/// A new object with one holder, in a block for at least `bytes` bytes, or 0. Its bytes from +16 on may be
+/// anything.
+pub fn object(bytes: u64, tag: u64, node: u64) -> u64 {
+    let p = find(bytes);
+    if p != 0 {
+        raw.fresh(p, tag, node);
+    }
+    p
+}
+
+/// A block for at least `bytes` bytes, which isn't 0. More than 2^47 bytes are never there: that is all a
+/// program can have.
+fn find(bytes: u64) -> u64 {
+    if bytes > 140737488355328 {
+        return 0;
+    }
+    if bytes > 1048576 {
+        return raw.virtual_alloc(bytes);
+    }
+    let k = sizes.class(bytes);
+    let free = entry(k);
+    if free != 0 {
+        set_entry(k, raw.load64(raw.plain(free)));
+        return free;
+    }
+    cut(sizes.size(k))
+}
+
+/// Takes `bytes` off the last chunk, or off a new one.
+fn cut(bytes: u64) -> u64 {
+    if entry(77) < bytes {
+        // What is left of the old one is less than the largest size. It becomes free blocks.
+        while entry(77) > 0 {
+            let fits = sizes.class(entry(77));
+            let k = if sizes.size(fits) > entry(77) { fits - 1 } else { fits };
+            add(k, take(sizes.size(k)));
+        }
+        let chunk = raw.virtual_alloc(4194304);
+        if chunk == 0 {
+            return 0;
+        }
+        set_entry(0, chunk);
+        set_entry(77, 4194304);
+    }
+    take(bytes)
+}
+
+/// The next `bytes` bytes of the chunk, which has as many.
+fn take(bytes: u64) -> u64 {
+    let at = entry(0);
+    set_entry(0, at + bytes);
+    set_entry(77, entry(77) - bytes);
+    at
+}
+
+fn add(k: u64, at: u64) {
+    raw.store64(raw.plain(at), entry(k));
+    set_entry(k, at);
+}
+
+/// Takes a block back that was made for `bytes` bytes, or for any other number with the same `sizes.room`.
+pub fn release(at: u64, bytes: u64) {
+    if bytes > 1048576 {
+        raw.virtual_free(raw.plain(at));
+        return;
+    }
+    add(sizes.class(bytes), at);
+}

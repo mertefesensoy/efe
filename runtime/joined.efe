@@ -1,0 +1,52 @@
+// Making texts, without reporting an error: the result is 0 if there is no memory. `output.efe` needs that,
+// since a report goes through it.
+//
+// **No text has more than 2^47 bytes,** and `grow` and `sized` refuse a longer one before they add anything to its length. So no sum
+// of sizes here reaches 2^64.
+
+import memory;
+import raw;
+import sizes;
+
+/// A new text of `n` bytes, which the caller fills, in a block for at least `bytes` bytes. That is at least
+/// 32 + n.
+fn sized(n: u64, bytes: u64) -> u64 {
+    let room = sizes.room(bytes);
+    let p = memory.object(room, 0, raw.node("str"));
+    if p != 0 {
+        raw.store64(p + 16, n);
+        raw.store64(p + 24, room - 32);
+    }
+    p
+}
+
+/// A new text of `n` bytes, which the caller fills.
+pub fn make(n: u64) -> u64 {
+    if n > 140737488355328 { 0 } else { sized(n, 32 + n) }
+}
+
+/// The text `s` with the `n` bytes at `at` behind it. It takes `s`. If nobody else holds that, and there is room, the
+/// bytes go into it. Without room it moves to a block of the next power of 2.
+pub fn grow(s: u64, at: u64, n: u64) -> u64 {
+    let old = raw.load64(s + 16);
+    if n == 0 {
+        return s;
+    }
+    if n > 140737488355328 - old {
+        raw.drop(s);
+        return 0;
+    }
+    let alone = raw.sole(s);
+    if alone && old + n <= raw.load64(s + 24) {
+        raw.copy(s + 32 + old, at, n);
+        raw.store64(s + 16, old + n);
+        return s;
+    }
+    let p = sized(old + n, if alone { sizes.grown(32 + old + n) } else { 32 + old + n });
+    if p != 0 {
+        raw.copy(p + 32, s + 32, old);
+        raw.copy(p + 32 + old, at, n);
+    }
+    raw.drop(s);
+    p
+}

@@ -921,7 +921,7 @@ impl<'a> Parser<'a, '_> {
         let col = tok.col
             + 2
             + u32::try_from(raw.get(..start).unwrap_or("").chars().count()).unwrap_or(0);
-        let mut toks = efe_lexer::lex(text).tokens;
+        let mut toks = efe_lexer::lex_part(text).tokens;
         for t in &mut toks {
             t.span = Span::new(t.span.start + base + start, t.span.end + base + start);
             t.col = col + t.col - 1;
