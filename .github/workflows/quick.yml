@@ -29,6 +29,6 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
-      - run: python faults.py ${{ matrix.part }} 4
+      - run: python faults.py ${{ matrix.part }} 4 "equal;joined"
         env:
           PYTHONUTF8: 1
