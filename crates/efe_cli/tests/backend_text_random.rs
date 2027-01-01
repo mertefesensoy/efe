@@ -19,8 +19,8 @@ use backend_common::well_formed;
 /// number without a type.
 const NEVER: [&str; 1] = ["no adapt bool"];
 
-/// Each report of the runtime (`runtime/fail.efe`) that a checked program can reach: how the name of a
-/// case starts, and what the error has. The variable of a loop over typed numbers is an `i64` if it isn't of
+/// Each report of increment 2 in `runtime/fail.efe` that a checked program can reach: how the name of a
+/// case starts, and what the error has. The list is kept by hand, so a new report doesn't fail a test. The variable of a loop over typed numbers is an `i64` if it isn't of
 /// their type, and holds every number of a type with a sign. So nothing gets to `range_first_i64` and
 /// `range_last_i64`.
 const ERRORS: [(&str, &str); 52] = [

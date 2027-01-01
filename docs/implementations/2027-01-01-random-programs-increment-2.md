@@ -33,15 +33,15 @@ odd seed the odd ones. A form is the first thing in a function that case 0 runs,
 **Some values are dealt too,** because chance seldom finds them: a number that is outside of a type by exactly 1, `-(0.0)`, `ceil` of a number between -1 and -0.5, `%` of two floats that are far apart, `>>` of a number below 0
 without a type, and a `u64` just above the middle of two floats. Runs with planted faults didn't find these before.
 
-**The tests don't trust the lists.** `forms.efe` reads the IR of two programs and compares it with `PROGRAM_OPS` and `PROGRAM_TYPES` in `covered.efe`. `ERRORS` in `backend_text_random.rs` names a message for each report of
-`runtime/fail.efe`. So a form that somebody adds to the backend and not to the generator fails a test.
+**The tests don't trust the lists.** `forms.efe` reads the IR of two programs and compares it with `PROGRAM_OPS` and `PROGRAM_TYPES` in `covered.efe`. So a form that somebody adds to the backend and not to the generator fails a test.
+`ERRORS` in `backend_text_random.rs` names a message for each report of increment 2 in `runtime/fail.efe`, and each has to be dealt. That list is kept by hand: a new report in `fail.efe` doesn't fail a test.
 
 **Numbers without a type** come from globals such as `let TWO = if yes(1) { 2 } else { 1 };`. The checker can't know their value, so it doesn't compute with them and refuses nothing.
 
 **An error is planned with its text.** The generator knows how each message starts and what else it has. The interpreter has to give that message, and then the native program has to give the same bytes.
 
 **If a case differs,** `shrink` looks for a small program that differs in the same way: the same two statuses, and the same of stdout and stderr. First it keeps only the case that differs, and what `main` can still get to. Then it
-drops half of a block at once, then a quarter and so on, then single statements. At the end it puts a part of an expression in place of the whole. It never asks about the same program twice. What the checker refuses is never run. It stops after four minutes at the latest.
+drops half of a block at once, then a quarter and so on, then single statements. At the end it puts a part of an expression in place of the whole. It never asks about the same program twice. What the checker refuses is never run. It asks nothing new after four minutes.
 
 **If Windows had to end a program,** the log on GitHub gets the seed, the case and the status, and no program. Such a program may show a fault in security, and the log is public.
 
@@ -82,7 +82,7 @@ All of it ran on GitHub, with Rust 1.95 in release. Nothing was built on a lapto
 | What | Where | Result |
 |---|---|---|
 | The seeds 1100 to 1249, each case natively and in the interpreter | `windows-latest`, run 53178472555, the tests of db91250 | The same stdout, stderr and status in every case |
-| The seeds 1 and 2, natively | The same system, in every run | The same. Both take 41 s |
+| The seeds 1 and 2, natively | The same system, in every run | The same. Both together took 41 s in run 53170175807 and 61 s in run 53186326741 |
 | The seeds 100 to 299, only in the interpreter: each case ends as planned | `ubuntu-latest`, run 53178037383 | All do |
 | 53 planted faults against the seeds 1 and 2 | `windows-latest`, run 53178459803 | 45 found, each by a program that ran and differed. 8 not found |
 | These 8 against the seeds 3 to 22 | `windows-latest`, run 53184563288 | 2 more found, 6 not |
@@ -114,6 +114,9 @@ four of the faults on `windows-latest` (run 53189799456):
 | `u16` holds 65536 | In a case of its own | About 35 lines |
 | A `u16` keeps 15 bits, and a loop runs once more | In case 0, which calls many functions | More than 45 lines: two calls in `main` of about 15, and what they need |
 
+**A program that Windows ends.** None did, so this was tried with a runtime that ends with the status 0xC0000005 after each error (run 53191370325). The log had the seed, the case and the status, and no line of a program. A real crash was
+not tried.
+
 ### Runs that were red
 
 None of them showed a fault of the product. Each one showed a fault of these tests.
@@ -130,6 +133,7 @@ None of them showed a fault of the product. Each one showed a fault of these tes
 
 ### Not checked
 
+- Only `quick.yml` has run: release, Rust 1.95, Linux and Windows. macOS, Rust 1.85 and the debug tests of `ci.yml` have not run with these tests.
 - The sizes of the types and limits are those of x86-64 on Windows. Nothing ran on another processor.
 - A fault that the interpreter and the native program share stays hidden, except for the text of an error.
 - The random programs have no texts that are joined, no lists, no tensors and no objects. These are not in increment 2.
