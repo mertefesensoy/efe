@@ -1,0 +1,514 @@
+//! Makes a random program smaller that shows a fault, so that a person can read it.
+//!
+//! It knows nothing of the fault. It takes something away, and asks whether the rest still shows
+//! it. What doesn't pass the checker any more is never asked about, since the checker is fast and
+//! the question is not. It stops when nothing can go, or when its time is over.
+//!
+//! It works on lines, because the generator writes one statement on each, and a block from a line
+//! that ends with `{` to one that starts with `}`. Inside of a line it puts a part of an expression
+//! in place of the whole.
+
+use std::ops::Range;
+use std::time::{Duration, Instant};
+
+use efe_check::ty::{Dt, Ty as Type, is_float};
+use efe_ir::{Builtin, Function as Lowered, OpKind, ValueId};
+use efe_resolve::Sources;
+
+use super::super::Program;
+use super::look;
+
+/// Both files of a program, as lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Files([Vec<String>; 2]);
+
+impl Files {
+    /// The same with other lines in place of these.
+    fn with(&self, file: usize, lines: Range<usize>, by: &[String]) -> Files {
+        let mut out = self.clone();
+        out.0[file].splice(lines, by.iter().cloned());
+        out
+    }
+}
+
+/// Of a few programs the number of one that still shows the fault, if there is one.
+pub type Shows<'a> = &'a dyn Fn(&[Program]) -> Option<usize>;
+
+/// How many programs are asked about at once.
+const FEW: usize = 8;
+
+/// The functions of `part.efe` that keep the bits of a NaN out of a program. They stay whole, or the
+/// small program could differ for another reason than the large one.
+const WHOLE: [&str; 4] = ["fn bits32(", "fn bits64(", "fn within32(", "fn within64("];
+
+/// The smallest program it finds in this time, if the given one shows the fault.
+pub fn shrink(main: &str, part: &str, time: Duration, shows: Shows) -> Option<Program> {
+    let start = Instant::now();
+    let files = Files([main, part].map(|text| text.lines().map(tidy).collect()));
+    let mut work = Work {
+        shows,
+        end: start + time,
+        best: checked(&files)?,
+        files,
+    };
+    (work.shows)(std::slice::from_ref(&work.best))?;
+    loop {
+        let before = work.files.clone();
+        work.unused();
+        for file in [0, 1] {
+            work.lines(file);
+        }
+        for file in [0, 1] {
+            work.parts(file);
+        }
+        if work.files == before || work.late() {
+            return Some(work.best);
+        }
+    }
+}
+
+/// A line without its comment and the blanks at its end.
+fn tidy(line: &str) -> String {
+    let code = line.find(" // ").map_or(line, |at| &line[..at]);
+    code.trim_end().to_owned()
+}
+
+/// The program, if the checker takes it and nothing but `bits32` and `bits64` takes the bits of a float.
+fn checked(files: &Files) -> Option<Program> {
+    let [main, part] = [0, 1].map(|n| files.0[n].join("\n") + "\n");
+    let mut sources = Sources::default();
+    sources.push(Some("part".to_owned()), "part.efe".to_owned(), &part);
+    sources.push(None, "main.efe".to_owned(), &main);
+    let parsed = sources.parse();
+    if !parsed.diagnostics.is_empty() {
+        return None;
+    }
+    let resolved = efe_resolve::resolve_sources(sources.text(), &parsed.file, &sources, None);
+    if resolved.has_errors() {
+        return None;
+    }
+    let checked = efe_check::check_sources(sources.text(), &parsed.file, &resolved, &sources);
+    if checked.has_errors() {
+        return None;
+    }
+    let module = efe_ir::lower_sources(&sources, &parsed.file, &resolved, &checked)?;
+    if module.functions.iter().any(shows_nan) {
+        return None;
+    }
+    Some(Program {
+        path: "main.efe".to_owned(),
+        ir: efe_ir::print_sources(&module, &sources),
+        files: vec![(String::new(), main), ("part".to_owned(), part)],
+        frames: String::new(),
+    })
+}
+
+/// Whether a function has the bits of a float that may be a NaN. The processor may give another one
+/// than the interpreter has, which is no fault.
+fn shows_nan(f: &Lowered) -> bool {
+    let mut found = false;
+    look(&f.body, &mut |op| {
+        if let OpKind::Builtin { func, args, .. } = &op.kind {
+            let float = |v: &ValueId| match &f.values[v.0 as usize] {
+                Type::Tensor(t) => matches!(t.dtype, Dt::Known(e) if is_float(e)),
+                _ => false,
+            };
+            found |= *func == Builtin::ToBits && args.iter().any(float);
+        }
+    });
+    found && !f.name.ends_with("bits32") && !f.name.ends_with("bits64")
+}
+
+struct Work<'a> {
+    shows: Shows<'a>,
+    end: Instant,
+    files: Files,
+    best: Program,
+}
+
+impl Work<'_> {
+    fn late(&self) -> bool {
+        Instant::now() >= self.end
+    }
+
+    /// Takes the first of these that still shows the fault, and gives the number that stands beside it.
+    fn take(&mut self, mut all: impl Iterator<Item = (usize, Files)>) -> Option<usize> {
+        let mut few: Vec<(usize, Files, Program)> = Vec::new();
+        loop {
+            let next = all.next();
+            let last = next.is_none();
+            if let Some((n, files)) = next {
+                if files != self.files {
+                    if let Some(program) = checked(&files) {
+                        few.push((n, files, program));
+                    }
+                }
+            }
+            if self.late() {
+                return None;
+            }
+            if few.len() == FEW || last && !few.is_empty() {
+                let programs: Vec<Program> = few.iter().map(|f| f.2.clone()).collect();
+                if let Some(k) = (self.shows)(&programs) {
+                    let (n, files, program) = few.swap_remove(k);
+                    (self.files, self.best) = (files, program);
+                    return Some(n);
+                }
+                few.clear();
+            }
+            if last {
+                return None;
+            }
+        }
+    }
+
+    /// Everything that nothing names goes at once.
+    fn unused(&mut self) {
+        let mut files = self.files.clone();
+        loop {
+            let before = files.clone();
+            for file in [0, 1] {
+                let units = top(&files.0[file]);
+                for unit in units.into_iter().rev() {
+                    let lines = &files.0[file];
+                    let first = lines[unit.start].as_str();
+                    let first = first.strip_prefix("pub ").unwrap_or(first);
+                    let name = first
+                        .strip_prefix("fn ")
+                        .or(first.strip_prefix("let "))
+                        .map(|rest| word(rest).to_owned());
+                    let Some(name) = name.filter(|n| n != "main") else {
+                        continue;
+                    };
+                    let named = files.0.iter().enumerate().any(|(f, lines)| {
+                        lines
+                            .iter()
+                            .enumerate()
+                            .any(|(n, line)| !(f == file && unit.contains(&n)) && has(line, &name))
+                    });
+                    if !named {
+                        files.0[file].drain(unit);
+                    }
+                }
+            }
+            if files == before {
+                break;
+            }
+        }
+        self.take([(0, files)].into_iter());
+    }
+
+    /// Takes statements, functions and globals away, the last first: what comes early may be named
+    /// later. Of a block it also tries to keep only what is inside.
+    fn lines(&mut self, file: usize) {
+        // Half of the functions at once, then a quarter, and so on.
+        let mut size = self.files.0[file].len() / 2;
+        while size > 1 && !self.late() {
+            let files = self.files.clone();
+            let units = top(&files.0[file]);
+            let chunks = units.rchunks(size).map(|few| {
+                let (first, last) = (&few[0], &few[few.len() - 1]);
+                (0, files.with(file, first.start..last.end, &[]))
+            });
+            if self.take(chunks).is_none() {
+                size /= 2;
+            }
+        }
+        // What stands before `at` was not tried yet, and a change behind it doesn't move it.
+        let mut at = self.files.0[file].len();
+        while at > 0 && !self.late() {
+            let files = self.files.clone();
+            let lines = &files.0[file];
+            let all = (0..at).rev().flat_map(|start| {
+                let unit = unit(lines, start);
+                let left = unit.map(|unit| (kept(&lines[unit.clone()]), unit));
+                let (left, unit) = left.unwrap_or_default();
+                let files = &files;
+                left.into_iter()
+                    .map(move |by| (start, files.with(file, unit.clone(), &by)))
+            });
+            match self.take(all) {
+                // The same line once more: another one may stand there now.
+                Some(start) => at = (start + 1).min(self.files.0[file].len()),
+                None => return,
+            }
+        }
+    }
+
+    /// Makes each line shorter, as often as it goes.
+    fn parts(&mut self, file: usize) {
+        for n in (0..self.files.0[file].len()).rev() {
+            while !self.late() {
+                let files = self.files.clone();
+                let line = &files.0[file][n];
+                let code = line.trim_start().trim_start_matches("pub ");
+                if code.starts_with("fn ")
+                    && (WHOLE.iter().any(|w| code.starts_with(w)) || code.ends_with('{'))
+                {
+                    break;
+                }
+                let all = shorter(line)
+                    .into_iter()
+                    .map(|by| (0, files.with(file, n..n + 1, &[by])));
+                if self.take(all).is_none() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// ----- Lines -----
+
+/// What a char of a line is for.
+fn code(line: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let (mut text, mut escaped) = (false, false);
+    line.char_indices().filter(move |&(_, c)| {
+        let free = !text;
+        if escaped {
+            escaped = false;
+        } else if c == '"' {
+            text = !text;
+        } else {
+            escaped = text && c == '\\';
+        }
+        free && !text
+    })
+}
+
+/// How many blocks a line opens and doesn't close.
+fn opens(line: &str) -> i64 {
+    code(line)
+        .map(|(_, c)| match c {
+            '{' => 1,
+            '}' => -1,
+            _ => 0,
+        })
+        .sum()
+}
+
+/// The statement, arm, function or global that starts on this line.
+fn unit(lines: &[String], start: usize) -> Option<Range<usize>> {
+    let first = lines[start].trim_start();
+    if first.is_empty() || first.starts_with('}') {
+        return None;
+    }
+    let mut open = 0;
+    for (n, line) in lines.iter().enumerate().skip(start) {
+        open += opens(line);
+        if open <= 0 {
+            return (open == 0).then_some(start..n + 1);
+        }
+    }
+    None
+}
+
+/// Those that stand in no other one.
+fn top(lines: &[String]) -> Vec<Range<usize>> {
+    let (mut out, mut at) = (Vec::new(), 0);
+    while at < lines.len() {
+        let unit = unit(lines, at).unwrap_or(at..at + 1);
+        at = unit.end;
+        out.push(unit);
+    }
+    out
+}
+
+/// What could be left of a statement: nothing, or what stands inside of its blocks.
+fn kept(unit_of: &[String]) -> Vec<Vec<String>> {
+    let mut out = vec![Vec::new()];
+    if unit_of.len() < 3 {
+        return out;
+    }
+    let inner = &unit_of[1..unit_of.len() - 1];
+    if let Some(other) = inner
+        .iter()
+        .position(|l| l.trim_start() == "} else {" && opens(l) == 0)
+    {
+        // Only the one of this `if`: those inside of it stand between a line that opens a block and one
+        // that closes it.
+        let before: i64 = inner[..other].iter().map(|l| opens(l)).sum();
+        if before == 0 {
+            out.push(inner[..other].to_vec());
+            out.push(inner[other + 1..].to_vec());
+            let end = unit_of[unit_of.len() - 1].clone();
+            out.push([&unit_of[..=other], &[end]].concat());
+        }
+    } else {
+        out.push(inner.to_vec());
+    }
+    // The arms of a `match`.
+    for arm in top(inner) {
+        if arm.len() > 2 && inner[arm.start].ends_with("=> {") {
+            out.push(inner[arm.start + 1..arm.end - 1].to_vec());
+        }
+    }
+    out
+}
+
+/// The first name in a text.
+fn word(text: &str) -> &str {
+    let end = text.find(|c: char| !(c.is_alphanumeric() || c == '_'));
+    &text[..end.unwrap_or(text.len())]
+}
+
+/// Whether a line has this name as a whole word.
+fn has(line: &str, name: &str) -> bool {
+    line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|w| w == name)
+}
+
+// ----- Parts of a line -----
+
+/// The line with one expression less, the shortest first. Most of these aren't even a program.
+fn shorter(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut put = |range: Range<usize>, by: &str| {
+        let by = by.trim();
+        if by.len() < range.len() {
+            out.push(format!(
+                "{}{by}{}",
+                &line[..range.start],
+                &line[range.end..]
+            ));
+        }
+    };
+    for (start, end) in groups(line) {
+        let inner = &line[start..end];
+        let name_end = start - 1;
+        let name = line[..name_end]
+            .rfind(|c: char| !(c.is_alphanumeric() || "_.".contains(c)))
+            .map_or(0, |at| at + 1);
+        let called = &line[name..name_end];
+        // An arm of a `match` in one line, or an argument.
+        if line[name_end..].starts_with('{') || called == "print" {
+            for (from, to) in cut(inner, &[","]) {
+                if from > 0 {
+                    put(start + from - 1..start + to, "");
+                } else {
+                    put(start..start + (to + 1).min(inner.len()), "");
+                }
+            }
+            continue;
+        }
+        for part in pieces(inner) {
+            let simple = part
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_.".contains(c));
+            if simple {
+                put(name..end + 1, part);
+            } else {
+                put(name..end + 1, &format!("({part})"));
+            }
+        }
+        for value in ["0", "1", "1.5", "true", "false", "\"\""] {
+            put(name..end + 1, value);
+        }
+    }
+    // The value of a `let`, of a variable and of a `return`, a condition, and a result.
+    let begin = line.len() - line.trim_start().len();
+    let starts = [" = ", "return ", "if ", "match ", " in ", "while "];
+    let start = starts
+        .iter()
+        .filter_map(|s| line.find(s).map(|at| at + s.len()))
+        .min()
+        .unwrap_or(begin);
+    let end = line.trim_end_matches(['{', ';', ' ']).len();
+    if start < end {
+        for part in pieces(&line[start..end]) {
+            put(start..end, part);
+        }
+    }
+    out.sort_by_key(String::len);
+    out.dedup();
+    out
+}
+
+/// What stands between each `(` or `{` of a line and its partner.
+fn groups(line: &str) -> Vec<(usize, usize)> {
+    let (mut open, mut out) = (Vec::new(), Vec::new());
+    for (at, c) in code(line) {
+        match c {
+            '(' | '{' => open.push(at + 1),
+            ')' | '}' => {
+                if let Some(start) = open.pop() {
+                    out.push((start, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where the parts of a text start and end that one of these divides, outside of parentheses.
+fn cut(text: &str, by: &[&str]) -> Vec<(usize, usize)> {
+    let (mut out, mut from, mut depth) = (Vec::new(), 0, 0);
+    for (at, c) in code(text) {
+        match c {
+            '(' | '{' => depth += 1,
+            ')' | '}' => depth -= 1,
+            _ => {}
+        }
+        if depth != 0 || at < from {
+            continue;
+        }
+        if let Some(op) = by.iter().find(|op| text[at..].starts_with(*op)) {
+            out.push((from, at));
+            from = at + op.len();
+        }
+    }
+    if from < text.len() {
+        out.push((from, text.len()));
+    }
+    out
+}
+
+/// The operands of an expression, the arguments of a call, and the values of an `if` or a `match`.
+fn pieces(text: &str) -> Vec<&str> {
+    const OPS: [&str; 22] = [
+        ", ", " => ", " + ", " - ", " ** ", " * ", " / ", " % ", " & ", " | ", " ^ ", " << ",
+        " >> ", " == ", " != ", " <= ", " >= ", " < ", " > ", " && ", " || ", "..",
+    ];
+    let mut out = Vec::new();
+    for (from, to) in cut(text, &OPS) {
+        out.push(text[from..to].trim());
+    }
+    // Inside of the blocks.
+    for (start, end) in groups(text) {
+        if text[..start].ends_with('{') {
+            out.push(text[start..end].trim());
+            out.extend(pieces(&text[start..end]));
+        }
+    }
+    let text = text.trim();
+    if let Some(rest) = text.strip_prefix(['-', '!']) {
+        out.push(rest);
+    }
+    out.retain(|p| !p.is_empty() && *p != text);
+    out
+}
+
+// ----- Its own tests -----
+
+/// What the tests of this file check, for `backend_text_random.rs`.
+pub fn check_lines() {
+    assert_eq!(opens("print(\"{\"); if a {"), 1);
+    assert!(has("x = v1 + 2;", "v1") && !has("x = v10 + 2;", "v1"));
+    let lines = ["if a {", "b;", "} else {", "c;", "}", "d;"].map(str::to_owned);
+    assert_eq!(top(&lines), [0..5, 5..6]);
+    let left: Vec<String> = kept(&lines[..5]).iter().map(|l| l.join(" ")).collect();
+    assert_eq!(left, ["", "b;", "c;", "if a { b; }"]);
+    assert_eq!(
+        pieces("if a { b + c } else { d }"),
+        ["b + c", "b", "c", "d"]
+    );
+    assert_eq!(opens("x(\"\\\"{\"); }"), -1);
+    assert_eq!(pieces("(a + 1) * f(b, c)"), ["(a + 1)", "f(b, c)"]);
+    let short = shorter("    let v: i64 = (a + b) * 2_i64;");
+    for want in ["(a + b)", "2_i64", "a * 2_i64", "0 * 2_i64"] {
+        let want = format!("    let v: i64 = {want};");
+        assert!(short.contains(&want), "{want} is not in {short:#?}");
+    }
+    assert!(shorter("print(a, f(b, c));").contains(&"print( f(b, c));".to_owned()));
+}
