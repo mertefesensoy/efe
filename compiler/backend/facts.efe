@@ -1,6 +1,7 @@
 // What of a module isn't covered yet, which the backend finds out before it prints anything
 // (`backend.md`, section 3).
 
+import backend.covered;
 import backend.floats;
 import backend.globals;
 import backend.names;
@@ -11,97 +12,6 @@ import ir.words;
 
 /// Why a program isn't compiled, and the place in the source that shows it.
 pub struct Refusal { label: str; loc: m.Loc; why: str; }
-
-// ----- What is covered -----
-
-// An op is covered for certain types: the entry `add i64` is the op `add` on an `i64`.
-// One that works on no value has no type. **What isn't in the list of its role is refused.**
-// A program's list grows when a test compares the op with the interpreter, and not when
-// the backend could print it. The runtime's has what the runtime uses.
-//
-// What increment 1 has stands by itself, since the random programs of the tests have all of
-// that and nothing else.
-
-/// The types of parameters, results and variables.
-pub let FIRST_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
-let RUNTIME_TYPES = ["()", "bool", "f64", "i64", "u64"];
-
-pub let FIRST_OPS = [
-    "const ()", "const bool", "const i64", "const str", "const u64", "const u8",
-    "neg i64", "neg u64", "neg u8", "not bool", "not i64", "not u64", "not u8",
-    "add i64", "add u64", "add u8", "sub i64", "sub u64", "sub u8", "mul i64", "mul u64", "mul u8",
-    "div i64", "div u64", "div u8", "rem i64", "rem u64", "rem u8",
-    "eq bool", "eq i64", "eq u64", "eq u8", "ne bool", "ne i64", "ne u64", "ne u8",
-    "lt i64", "lt u64", "lt u8", "gt i64", "gt u64", "gt u8",
-    "le i64", "le u64", "le u8", "ge i64", "ge u64", "ge u8",
-    "convert i64", "convert u64", "convert u8", "local.get", "local.set", "call",
-    "print", "print ()", "print bool", "print i64", "print str", "print u64", "print u8",
-    "if ()", "if bool", "if i64", "if never", "if str", "if u64", "if u8",
-    "while", "condition", "yield", "return", "unreachable",
-];
-let RUNTIME_OPS = [
-    "const i64", "const u64", "const bool", "const str",
-    "not bool", "sub i64", "eq i64", "lt i64", "le i64",
-    "add u64", "sub u64", "mul u64", "div u64", "rem u64",
-    "eq u64", "ne u64", "lt u64", "gt u64", "le u64", "ge u64",
-    "convert i64", "convert u64", "local.get", "local.set", "call",
-    "if ()", "if bool", "if u64", "while", "condition", "yield", "return",
-    // For `floats.efe`.
-    "const f64", "add f64", "sub f64", "lt f64", "gt f64", "bitand u64", "bitor u64", "to_bits f64", "from_bits f64", "from_bits u64",
-];
-
-/// The types of a number without a type. Only an initializer may give one back, and no parameter, variable or
-/// loop has one: the checker gives each of those a type.
-let UNTYPED = "{integer}";
-let UNTYPED_FLOAT = "{float}";
-
-/// The whole types that increment 2 adds.
-let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
-/// Those with bits of their own: every whole type but `i4`.
-let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
-let FLOATS = ["f32", "f64"];
-
-/// The same lists with what increment 2 adds.
-pub let PROGRAM_TYPES = concat(concat(FIRST_TYPES, NARROW), FLOATS);
-pub let PROGRAM_OPS = concat(concat(
-    concat(FIRST_OPS, ["convert bool", "match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"]),
-    concat(
-        each(["match", "range", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
-        concat(
-            each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
-            concat(
-                concat(each(["to_bits", "from_bits"], WITH_BITS), each(["global.get"], PROGRAM_TYPES)),
-                concat(each(["adapt"], concat(["bool", "i4"], WITH_BITS)), each(UNTYPED_OPS, [UNTYPED])),
-            ),
-        ),
-    ),
-), concat(
-    concat(each(FLOAT_OPS, push(FLOATS, UNTYPED_FLOAT)), each(["to_bits", "from_bits"], FLOATS)),
-    concat(each(["global.get"], [UNTYPED_FLOAT]), each(["round", "floor", "ceil"], concat(["i4", UNTYPED], WITH_BITS))),
-));
-
-/// What a number without a type is covered for.
-let UNTYPED_OPS = [
-    "const", "global.get", "if", "print", "convert", "adapt", "neg", "not", "abs", "add", "sub", "mul", "div", "rem", "pow",
-    "bitand", "bitor", "bitxor", "shl", "shr", "eq", "ne", "lt", "gt", "le", "ge", "match", "range",
-];
-
-/// What floats are covered for, with a type and without one. `global.get` on a type comes from the list above.
-let FLOAT_OPS = [
-    "const", "neg", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "adapt", "if",
-    "abs", "sqrt", "round", "floor", "ceil",
-];
-
-/// Each op with each type, like `add i8`.
-fn each(ops: list[str], types: list[str]) -> list[str] {
-    let mut out: list[str] = [];
-    for o in ops {
-        for t in types {
-            out = push(out, o + " " + t);
-        }
-    }
-    out
-}
 
 /// The first word of an op's line in the IR.
 pub fn op_name(k: m.Kind) -> str {
@@ -205,8 +115,8 @@ fn looks(arms: list[m.Arm]) -> bool {
 /// initializers (`globals.with_initializers`), and they come first, as the globals do in the IR. The
 /// runtime may have no global. `types` is `type_texts` of the module.
 pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: list[bool]) -> list[Refusal] {
-    let known_types = set(match role { names.Role.Program => PROGRAM_TYPES, names.Role.Runtime => RUNTIME_TYPES });
-    let known_ops = set(match role { names.Role.Program => PROGRAM_OPS, names.Role.Runtime => RUNTIME_OPS });
+    let known_types = set(match role { names.Role.Program => covered.PROGRAM_TYPES, names.Role.Runtime => covered.RUNTIME_TYPES });
+    let known_ops = set(match role { names.Role.Program => covered.PROGRAM_OPS, names.Role.Runtime => covered.RUNTIME_OPS });
     let mut out: list[Refusal] = [];
     let mut order: list[i64] = [];
     match role {
@@ -240,7 +150,7 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
             let mut a_range = false;
             let computes = role == names.Role.Program && i >= globals.first(module);
             for t in signature(f) {
-                if computes && (types[t.n] == UNTYPED || types[t.n] == UNTYPED_FLOAT) {
+                if computes && (types[t.n] == covered.UNTYPED || types[t.n] == covered.UNTYPED_FLOAT) {
                     // The global's own type: an initializer has no parameters and no variables that change.
                 } else if types[t.n] == "range" {
                     a_range = true;
@@ -279,7 +189,7 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     out = push(out, cannot(f.label, op.loc, f"`match` on `{types[op.ty.n]}`"));
                 }
                 let variable = types[item(op, f.body).n];
-                if len(out) == before && name == "for" && (variable == UNTYPED || !has(known_ops, "range " + variable)) {
+                if len(out) == before && name == "for" && (variable == covered.UNTYPED || !has(known_ops, "range " + variable)) {
                     // The IR of a program that was checked has no such loop.
                     out = push(out, cannot(f.label, op.loc, f"`for` with a variable of type `{variable}`"));
                 }
@@ -310,7 +220,7 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
 /// Whether an op may make a `to` of a `from`. A number without a type may become any that is covered, but a
 /// float only a float, and an `f32` only if it is a constant that has one (`small`).
 fn becomes(from: str, to: str, small: bool) -> bool {
-    from == to || from == UNTYPED || from == UNTYPED_FLOAT && (to == "f64" || to == "f32" && small)
+    from == to || from == covered.UNTYPED || from == covered.UNTYPED_FLOAT && (to == "f64" || to == "f32" && small)
 }
 
 /// Whether the result of an op may have the type `to` if its operand has the type `from`. Whole numbers with a
@@ -320,7 +230,7 @@ fn is_alike(from: str, to: str) -> bool {
 }
 
 fn is_whole(t: str) -> bool {
-    t != UNTYPED && t != UNTYPED_FLOAT && t != "f32" && t != "f64"
+    t != covered.UNTYPED && t != covered.UNTYPED_FLOAT && t != "f32" && t != "f64"
 }
 
 /// For each value of `b`, whether it is a constant that an `f32` can hold.
@@ -366,8 +276,8 @@ fn source_type(op: m.Op, b: m.Body, module: m.Module, types: list[str]) -> str {
         m.Kind.Convert(a) => {
             let from = types[b.values[a.n].n];
             let to = types[op.ty.n];
-            let float = from == "f32" || from == "f64" || from == UNTYPED_FLOAT;
-            if to == UNTYPED || to == UNTYPED_FLOAT || float && is_whole(to) && to != "bool" { from } else { "" }
+            let float = from == "f32" || from == "f64" || from == covered.UNTYPED_FLOAT;
+            if to == covered.UNTYPED || to == covered.UNTYPED_FLOAT || float && is_whole(to) && to != "bool" { from } else { "" }
         }
         _ => "",
     }
@@ -379,7 +289,7 @@ fn is_too_wide(op: m.Op, types: list[str]) -> bool {
     match op.kind {
         m.Kind.Const(value) => match value {
             m.Const.Int(digits) => {
-                if types[op.ty.n] != UNTYPED {
+                if types[op.ty.n] != covered.UNTYPED {
                     return false;
                 }
                 if digits[0] == 45 {

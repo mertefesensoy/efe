@@ -9,10 +9,13 @@
 pub mod blocks;
 pub mod floats;
 pub mod flow;
+#[cfg(windows)]
+pub mod native;
 pub mod nested;
 pub mod planted;
 pub mod random;
 pub mod scan;
+pub mod texts;
 pub mod weak;
 pub mod whole;
 

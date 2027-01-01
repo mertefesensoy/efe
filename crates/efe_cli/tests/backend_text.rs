@@ -14,19 +14,15 @@ use backend_common::planted::{
     BODY, CRASHED, FINE, MARKED, MISSED, PARTS, PLANTED, RIGHT, UNEXCUSED, WAYS,
 };
 use backend_common::scan::{self, scan, ways};
+use backend_common::texts::{refused, refused_in_main, text_with_globals, tool};
 use backend_common::whole;
 use backend_common::{
-    FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in,
-    compile_tool_that_exits, compile_with, file, functions, golden, ir, modules, on_stack, program,
-    program_part, raw, real_runtime, repository, results, run, runtime, runtime_line, stops, text,
-    well_formed,
+    FRAMES, Program, Random, assemble, compile, compile_tool_in, compile_tool_that_exits,
+    compile_with, file, functions, golden, ir, modules, on_stack, program, program_part, raw,
+    real_runtime, repository, results, run, runtime, runtime_line, stops, text, well_formed,
 };
 
 use backend_common::random::{self, LIMIT, SEEDS, STOPS, compile_samples, sample, seeds};
-
-fn tool(name: &str) -> efe_ir::Module {
-    compile_tool(&text(&file(&format!("tools/{name}.efe"))))
-}
 
 // ----- The text -----
 
@@ -1140,29 +1136,6 @@ fn whole_powers() {
 
 // ----- Refusals -----
 
-/// Compiles one program for each line and compares the errors.
-fn refused(cases: &[(&str, &str)]) {
-    let programs: Vec<Program> = cases.iter().map(|c| program(c.0)).collect();
-    for ((src, want), got) in cases.iter().zip(compile(&programs)) {
-        assert_eq!(got, format!("error: {want}"), "{src}");
-    }
-}
-
-/// `cases` are the bodies of `main`, on line 3. `f` gives an `i64`.
-fn refused_in_main(cases: &[(&str, &str)]) {
-    let cases: Vec<(String, String)> = cases
-        .iter()
-        .map(|(body, want)| {
-            (
-                format!("fn f() -> i64 {{ 1 }}\n\nfn main() {{ {body} }}\n"),
-                format!("main.efe:3:{want} yet"),
-            )
-        })
-        .collect();
-    let cases: Vec<(&str, &str)> = cases.iter().map(|c| (&*c.0, &*c.1)).collect();
-    refused(&cases);
-}
-
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_ops_that_are_not_covered() {
@@ -1580,26 +1553,6 @@ fn the_text_of_globals() {
 fn the_text_of_untyped_numbers() {
     text_with_globals("weak");
     text_with_globals("weak_ops");
-}
-
-/// Compares the functions of a program, `_start` and the places of its globals with a golden.
-fn text_with_globals(name: &str) {
-    let got = compile(&[program(&text(&file(&format!("{name}.efe"))))]).remove(0);
-    well_formed(&got);
-    assert_eq!(assemble(&got, None), "");
-    let start = got.find("_start:\n").expect("_start");
-    let end = start + got[start..].find("end.0:").expect("its end");
-    let places = got.find("\n.bss\n").expect("the places");
-    let raw = places + 1 + got[places + 1..].find("\n\n").expect("their end");
-    golden(
-        &format!("{name}.s"),
-        &format!(
-            "{}{}{}\n",
-            program_part(&got),
-            &got[start..end],
-            &got[places..raw]
-        ),
-    );
 }
 
 #[test]

@@ -46,7 +46,7 @@ const COVERED_DECIMAL: [&str; 3] = ["f32", "f64", "{float}"];
 const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` yet"];
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
-/// compares it with the exact lists in `compiler/backend/facts.efe`.
+/// compares it with the exact lists in `compiler/backend/covered.efe`.
 const COVERED: &str = "whole numbers of every type, `f32`, `f64`, `bool`, constants outside \
                        functions, functions, `if`, `match`, `while` loops, `for` loops over a \
                        range and printing";
@@ -484,7 +484,7 @@ mod tests {
     /// The backend's lists of what it covers: the types, and the ops with their types. The
     /// backend puts them together from parts, so a program prints them.
     fn covered() -> (Vec<String>, Vec<String>) {
-        let show = "import backend.facts;\n\nfn main() {\n    for t in facts.PROGRAM_TYPES { print(t); }\n    print(\"\");\n    for o in facts.PROGRAM_OPS { print(o); }\n}\n";
+        let show = "import backend.covered;\n\nfn main() {\n    for t in covered.PROGRAM_TYPES { print(t); }\n    print(\"\");\n    for o in covered.PROGRAM_OPS { print(o); }\n}\n";
         let module = toolchain::beside_the_compiler(show);
         let mut out = Vec::new();
         let options = efe_interp::Options::default();

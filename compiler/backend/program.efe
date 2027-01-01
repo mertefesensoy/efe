@@ -10,6 +10,7 @@ import backend.globals;
 import backend.graph;
 import backend.names;
 import backend.scalar;
+import backend.state;
 import ir.module as m;
 
 /// What a program is made of. Both modules are ones that `check.check` has accepted.
@@ -80,7 +81,7 @@ pub fn compile(i: Input) -> Result[Output, str] {
         return Result.Err(e: shown(i.files, names.Role.Runtime, unsafe[0]));
     }
 
-    let mut out = start(body.start(i.files), app);
+    let mut out = start(state.start(i.files), app);
     out.counted = graph.counts_calls(calls_of);
     out.blocks = graph.counts_blocks(calls_of);
     out = functions(out, app, names.Role.Program, wanted, i.options);
@@ -121,7 +122,7 @@ pub fn compile(i: Input) -> Result[Output, str] {
 }
 
 /// `_start` (section 12). It is the only function that isn't called.
-fn start(out0: body.Out, program: m.Module) -> body.Out {
+fn start(out0: state.Out, program: m.Module) -> state.Out {
     let mut out = out0;
     out.calls["rt.start.begin"] = true;
     out.calls["rt.start.finish"] = true;
@@ -135,7 +136,7 @@ fn start(out0: body.Out, program: m.Module) -> body.Out {
 
 /// Adds the functions of `module` that are in `wanted`. If one can't be compiled,
 /// `problem` says why, with its place.
-fn functions(out0: body.Out, module: m.Module, role: names.Role, wanted: list[bool], options: Options) -> body.Out {
+fn functions(out0: state.Out, module: m.Module, role: names.Role, wanted: list[bool], options: Options) -> state.Out {
     let mut out = out0;
     for n in 0..len(module.funcs) {
         if wanted[n] {

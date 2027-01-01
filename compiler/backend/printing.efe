@@ -1,0 +1,63 @@
+// The code of `print`, for each type that it takes.
+
+import backend.data as data;
+import backend.number;
+import backend.state;
+import ir.module as m;
+
+/// Prints one value, as its type asks.
+pub fn printed(s: state.State, module: m.Module, b: m.Body, v: m.ValueId) -> state.State {
+    match s.values[v.n] {
+        state.Where.Range(start, end) => {
+            return bound_printed(print_text(bound_printed(s, module, b, start), ".."), module, b, end);
+        }
+        _ => {}
+    }
+    let t = b.values[v.n];
+    match module.types[t.n] {
+        m.Type.Str => state.call(s, "rt.print.text", [v]),
+        m.Type.Unit => print_text(s, "()"),
+        _ => {
+            let e = number.elem(module, t);
+            if e == m.Elem.WeakInt {
+                return weak_printed(s, s.values[v.n]);
+            }
+            let of = if e == m.Elem.Bool { "rt.print.boolean" } else if number.is_signed(e) { "rt.print.int" } else { "rt.print.uint" };
+            state.call(s, of, [v])
+        }
+    }
+}
+
+/// Prints a bound of a range, or nothing if it is left out.
+fn bound_printed(s: state.State, module: m.Module, b: m.Body, v: Option[m.ValueId]) -> state.State {
+    match v {
+        Option.Some(v: x) => {
+            if number.elem(module, b.values[x.n]) == m.Elem.WeakInt {
+                return weak_printed(s, s.values[x.n]);
+            }
+            let of = if number.is_signed(state.type_of_count(s, module, b, x)) { "rt.print.int" } else { "rt.print.uint" };
+            state.call(s, of, [x])
+        }
+        Option.None => s,
+    }
+}
+
+/// Prints a number without a type, which stands at `w`.
+fn weak_printed(s0: state.State, w: state.Where) -> state.State {
+    let mut s = s0;
+    let at = state.side(w);
+    s.code = s.code + number.moved("rax", at.code) + f"  mov qword ptr [{state.slot(0)}], rax\n" + number.moved("rax", at.payload) + f"  mov qword ptr [{state.slot(1)}], rax\n";
+    s = state.calling(s, "rt.print.weak", 2);
+    s.code = s.code + "  call rt.print.weak\n";
+    s
+}
+
+/// Prints a text that isn't a value of the program.
+pub fn print_text(s0: state.State, text: str) -> state.State {
+    let mut s = s0;
+    s.out.data = data.text(s.out.data, text);
+    s.code = s.code + state.pass(0, state.Where.Text(n: s.out.data.got));
+    s = state.calling(s, "rt.print.text", 1);
+    s.code = s.code + "  call rt.print.text\n";
+    s
+}

@@ -8,12 +8,13 @@ import backend.body;
 import backend.calls;
 import backend.data as data;
 import backend.names;
+import backend.state;
 import ir.parse;
 import object;
 
 fn main(args: list[str]) {
     let module = parse.parse(args[0]).module;
-    let mut out = body.start([data.File(label: "", path: "main.efe", text: "")]);
+    let mut out = state.start([data.File(label: "", path: "main.efe", text: "")]);
     for f in module.funcs {
         if !calls.is_raw(names.Role.Runtime, f.name) {
             out = body.function(out, module, names.Role.Runtime, f, 0);

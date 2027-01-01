@@ -1,0 +1,169 @@
+// The code of `match` patterns and of a `for` over a range (`backend.md`, section 7).
+
+import backend.convert as conversion;
+import backend.number;
+import backend.state;
+import backend.weak;
+import ir.module as m;
+
+/// Jumps to `arm` if the pattern `p` matches the number in `rax`, of the type `of`, and goes on below if
+/// not. `rax` stays as it is, for the next pattern, and `rcx` is lost. A number without a type has its high
+/// word in `rdx`, which stays too.
+pub fn pattern(s0: state.State, p: m.Pattern, of: m.Elem, arm: str) -> state.State {
+    let mut s = s0;
+    let untyped = of == m.Elem.WeakInt;
+    let signed = untyped || number.is_signed(of);
+    let below = if signed { "jl" } else { "jb" };
+    let from = if signed { "jge" } else { "jae" };
+    match p {
+        m.Pattern.Int(digits) => {
+            if untyped {
+                s.code = s.code + weak.equals(digits, arm, f".L{s.out.label}");
+                s.out.label = s.out.label + 1;
+            } else {
+                s.code = s.code + against(digits, untyped) + f"  je {arm}\n";
+            }
+        }
+        m.Pattern.Bool(value: v) => { s.code = s.code + against(if v { "1" } else { "0" }, false) + f"  je {arm}\n"; }
+        m.Pattern.Range(start, end) => {
+            if end == "" {
+                s.code = s.code + against(start, untyped) + f"  {from} {arm}\n";
+            } else if start == "" {
+                s.code = s.code + against(end, untyped) + f"  {below} {arm}\n";
+            } else {
+                let next = f".L{s.out.label}";
+                s.out.label = s.out.label + 1;
+                s.code = s.code + against(start, untyped) + f"  {below} {next}\n" + against(end, untyped) + f"  {below} {arm}\n{next}:\n";
+            }
+        }
+        m.Pattern.Any => { s.code = s.code + f"  jmp {arm}\n"; }
+        // `facts` lets no other pattern through. An `int3` in its place would be a wrong program.
+        _ => { s.out.problem = "bug in the native backend: no code for a pattern"; }
+    }
+    s
+}
+
+/// Compares `rax` with a constant, and `rdx` too for a number without a type.
+fn against(digits: str, untyped: bool) -> str {
+    if untyped {
+        return weak.against(digits);
+    }
+    let right = state.operand(state.Where.Number(digits: digits));
+    right.before + f"  cmp rax, {right.text}\n"
+}
+
+pub struct Loop { item: m.ValueId; body: m.RegionId; start: Option[m.ValueId]; }
+
+/// A bound of a loop whose variable is a `to`. A constant without a type counts as a `to` if that
+/// has the number. If not, it is an `i64` below 0, and else a `u64`.
+fn bound(s: state.State, module: m.Module, b: m.Body, v: m.ValueId, to: m.Elem) -> state.Bound {
+    let digits = state.untyped(s, module, b, v);
+    let of = if digits != "" && conversion.constant(digits, to) != "" { to } else { state.type_of_count(s, module, b, v) };
+    state.Bound(at: s.values[v.n], of: of)
+}
+
+/// The code of the `for` `o`. The body stands once, and the test for the next step after it.
+pub fn loop(s0: state.State, module: m.Module, b: m.Body, o: m.Op, l: Loop, end: Option[m.ValueId]) -> state.State {
+    let mut s = s0;
+    let to = number.elem(module, b.values[l.item.n]);
+    let high = match end {
+        Option.Some(v) => bound(s, module, b, v, to),
+        Option.None => {
+            // Nothing after this runs, so the body needs no code.
+            return state.checked(s, o, number.one(f"  jmp .L{s.out.label}\n", "rt.fail.range_open", []), l.item, l.item);
+        }
+    };
+    let low = match l.start {
+        Option.Some(v) => bound(s, module, b, v, to),
+        Option.None => state.Bound(at: state.Where.Number(digits: "0"), of: to),
+    };
+    let at = state.free(s);
+    s.homes = s.homes + 1;
+    s.values[l.item.n] = state.Where.Home(at: at);
+    let step = f".L{s.out.label}";
+    let next = f".L{s.out.label + 1}";
+    let after = f".L{s.out.label + 2}";
+    s.out.label = s.out.label + 3;
+
+    let untyped = low.of == m.Elem.WeakInt || high.of == m.Elem.WeakInt;
+    if !untyped && has_all(to, low.of) && has_all(to, high.of) {
+        // The number before is below the end, so adding 1 can't go past `to`.
+        let right = state.operand(high.at);
+        let test = right.before + f"  cmp rax, {right.text}\n";
+        let signed = number.is_signed(to);
+        let from = if signed { "jge" } else { "jae" };
+        let below = if signed { "jl" } else { "jb" };
+        s.code = s.code + state.load("rax", low.at) + test + f"  {from} {after}\n";
+        s = state.open_block(s, o);
+        s.code = s.code + f"{step}:\n  mov qword ptr [{at}], rax\n";
+        let again = f"{next}:\n  mov rax, qword ptr [{at}]\n  add rax, 1\n" + test + f"  {below} {step}\n";
+        s.todo = push(s.todo, state.Todo.Lines(text: again + after + ":\n"));
+        s.todo = push(s.todo, state.Todo.Region(id: l.body, next: 0, end: state.End(home: state.Where.Nothing, label: next)));
+        return s;
+    }
+
+    // The bounds are compared exactly. If there is a first step, `to` has to hold the first number,
+    // and then the last one.
+    let begin = f".L{s.out.label}";
+    let fits = f".L{s.out.label + 1}";
+    s.out.label = s.out.label + 2;
+    if untyped {
+        s.code = s.code + weak.ends(state.with_type(low), state.with_type(high), after);
+    } else {
+        s.code = s.code + state.load("rax", low.at) + state.load("rcx", high.at) + begins(low.of, high.of, begin, after) + begin + ":\n";
+    }
+    if low.of == m.Elem.WeakInt {
+        s.code = s.code + weak.loaded(state.side(low.at));
+        s = state.checked(s, o, weak.bound(to, "first", s.out.label), l.item, l.item);
+    } else {
+        if untyped {
+            s.code = s.code + state.load("rax", low.at);
+        }
+        s = state.checked(s, o, conversion.bound(low.of, to, "first", s.out.label), l.item, l.item);
+    }
+    if high.of == m.Elem.WeakInt {
+        s.code = s.code + weak.before(state.side(high.at), f".L{s.out.label}");
+        s.out.label = s.out.label + 1;
+    } else {
+        s.code = s.code + state.load("rax", high.at) + "  sub rax, 1\n";
+    }
+    if (low.of == m.Elem.WeakInt || number.is_signed(low.of)) && high.of != m.Elem.WeakInt && !number.is_signed(high.of) {
+        // With an end of 0 this is -1, and it fits: the first number is no larger, and it fitted.
+        s.code = s.code + f"  jb {fits}\n";
+    }
+    let code = if high.of == m.Elem.WeakInt { weak.bound(to, "last", s.out.label) } else { conversion.bound(high.of, to, "last", s.out.label) };
+    s = state.checked(s, o, code, l.item, l.item);
+    let last = state.free(s);
+    s.homes = s.homes + 1;
+    s.code = s.code + f"{fits}:\n  mov qword ptr [{last}], rax\n";
+    s = state.open_block(s, o);
+    // In this place a bound without a type is one of `to`, so its payload is enough.
+    s.code = s.code + number.moved("rax", state.with_type(low).payload) + f"{step}:\n  mov qword ptr [{at}], rax\n";
+    // The variable may have no number after the last one.
+    let again = f"{next}:\n  mov rax, qword ptr [{at}]\n  cmp rax, qword ptr [{last}]\n  je {after}\n  add rax, 1\n  jmp {step}\n";
+    s.todo = push(s.todo, state.Todo.Lines(text: again + after + ":\n"));
+    s.todo = push(s.todo, state.Todo.Region(id: l.body, next: 0, end: state.End(home: state.Where.Nothing, label: next)));
+    s
+}
+
+/// Whether `to` has every number of `from`, which may be the same type.
+fn has_all(to: m.Elem, from: m.Elem) -> bool {
+    to == from || conversion.holds(to, from)
+}
+
+/// Goes on below if the start in `rax` is below the end in `rcx`, or jumps to `begin`. If it isn't, it
+/// jumps to `after`. The words of a signed type and of `u64` can't be compared as they are, so there the
+/// sign comes first.
+fn begins(low: m.Elem, high: m.Elem, begin: str, after: str) -> str {
+    if low != m.Elem.U64 && high != m.Elem.U64 {
+        return f"  cmp rax, rcx\n  jge {after}\n";
+    }
+    let sign = if number.is_signed(low) {
+        f"  test rax, rax\n  js {begin}\n"
+    } else if number.is_signed(high) {
+        f"  test rcx, rcx\n  js {after}\n"
+    } else {
+        ""
+    };
+    sign + f"  cmp rax, rcx\n  jae {after}\n"
+}
