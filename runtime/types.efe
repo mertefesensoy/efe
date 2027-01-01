@@ -4,10 +4,14 @@
 // for each code from 1 to 20 that of its type, then "nothing known" (21), `str` (22) and `range` (23). Behind these 24
 // stands for each of them the node of a list of it, in the same order. All of them are constants.
 //
-// A function here gives a node without a count of its own, but `list_of` with one.
+// `of` gives a node without a count of its own, and the other functions one with it.
+//
+// Types can be as deep as a program builds them, so a walk over two of them has what it still has to do in
+// `pending.efe`. The first part of a node is next at once, so a list of a list of a list needs no memory.
 
 import bounds;
 import memory;
+import pending;
 import raw;
 
 /// The node that the item with this code and payload says of itself.
@@ -32,31 +36,156 @@ pub fn list_of(item: u64) -> u64 {
     p
 }
 
-/// The type that holds what `a` and what `b` says, or 0 if nothing is both. **It is always one of the two:** lists of
-/// lists go down side by side, and only at their end one may say more than the other.
+/// The type that holds what `a` says and what `b` says, or 0 if nothing is both.
 pub fn joined(a: u64, b: u64) -> u64 {
-    let mut x = a;
-    let mut y = b;
-    while x != y {
-        let kind = raw.load32(x + 4);
-        let other = raw.load32(y + 4);
-        if other == 1 { return a; }
-        if kind == 1 { return b; }
-        if kind != other { return 0; }
-        if kind == 2 { return number(a, b, raw.load64(x + 24), raw.load64(y + 24), raw.load32(x + 20) + raw.load32(y + 20)); }
-        // `str`, `()` and `range` say nothing more.
-        if kind < 6 { return a; }
-        if kind != 6 { return 0; }
-        x = raw.load64(x + 32);
-        y = raw.load64(y + 32);
+    let lacks = compared(a, b);
+    if lacks == 4 { return 0; }
+    if lacks == 3 { return mixed(a, b); }
+    if lacks == 1 {
+        raw.keep(b);
+        return b;
     }
+    raw.keep(a);
     a
 }
 
-/// `a` and `b` end in numbers with these codes, and with this rank for both together. A whole number without a type and a
-/// float without one are floats.
-fn number(a: u64, b: u64, code: u64, other: u64, ranks: u64) -> u64 {
-    if ranks != 0 { return 0; }
-    if code == other || code == 19 && other == 17 { return a; }
-    if code == 17 && other == 19 { b } else { 0 }
+/// Whether `a` says all that `b` says.
+pub fn holds(a: u64, b: u64) -> bool {
+    let lacks = compared(a, b);
+    lacks == 0 || lacks == 2
+}
+
+/// What `a` and `b` say of each other: 1 if `a` lacks something that `b` has, 2 for the other way round, 3 for both, and
+/// 4 if nothing is both.
+fn compared(a: u64, b: u64) -> u64 {
+    let mut x = a;
+    let mut y = b;
+    let mut first = false;
+    let mut second = false;
+    let mut stack: u64 = 0;
+    let mut more = true;
+    while more {
+        let part = if x == y { 0 } else { top(x, y) };
+        if part == 4 {
+            pending.done(stack);
+            return 4;
+        }
+        if part == 1 { first = true; }
+        if part == 2 { second = true; }
+        if part == 3 {
+            let mut i = raw.load32(x + 20) - 1;
+            while i > 0 {
+                stack = pending.push(stack, raw.load64(x + 32 + i * 8), raw.load64(y + 32 + i * 8), 0);
+                i = i - 1;
+            }
+            x = raw.load64(x + 32);
+            y = raw.load64(y + 32);
+        } else {
+            more = pending.size(stack) > 0;
+            if more {
+                x = pending.last(stack, 0);
+                y = pending.last(stack, 1);
+                pending.pop(stack);
+            }
+        }
+    }
+    pending.done(stack);
+    (if first { 1 } else { 0 }) + (if second { 2 } else { 0 })
+}
+
+/// The same for two nodes alone, without their parts. 0 says that they are the same, and 3 that their parts decide.
+fn top(x: u64, y: u64) -> u64 {
+    let kind = raw.load32(x + 4);
+    let other = raw.load32(y + 4);
+    if other == 1 { return if kind == 1 { 0 } else { 2 }; }
+    if kind == 1 { return 1; }
+    // At +24 stands which struct, enum or layer it is, or the type of a number.
+    if kind != other { return 4; }
+    if kind == 2 { return number(raw.load64(x + 24), raw.load64(y + 24), raw.load32(x + 20) + raw.load32(y + 20)); }
+    if raw.load64(x + 24) != raw.load64(y + 24) { return 4; }
+    let parts = raw.load32(x + 20);
+    if parts == raw.load32(y + 20) { return if parts == 0 { 0 } else { 3 }; }
+    // An enum whose variant says nothing about the type's arguments has no parts.
+    if parts == 0 { 1 } else { 2 }
+}
+
+/// The same for the types of two numbers with these codes. A whole number without a type and a float without one are
+/// floats. `ranks` is the rank of both together, and tensors aren't there yet.
+fn number(code: u64, other: u64, ranks: u64) -> u64 {
+    if ranks != 0 { return 4; }
+    if code == other { return 0; }
+    if code == 17 && other == 19 { return 1; }
+    if code == 19 && other == 17 { 2 } else { 4 }
+}
+
+/// A new node for two that each say something more than the other. Their parts are those of `a` or of `b`, and new ones
+/// where neither holds the other.
+fn mixed(a: u64, b: u64) -> u64 {
+    let out = like(a, b);
+    // The pairs whose parts are still missing, with their new node. And all new nodes, each before its parts.
+    let mut stack = pending.push(0, a, b, out);
+    let mut made = pending.push(0, out, 0, 0);
+    while pending.size(stack) > 0 {
+        let x = pending.last(stack, 0);
+        let y = pending.last(stack, 1);
+        let p = pending.last(stack, 2);
+        pending.pop(stack);
+        let mut i: u64 = 0;
+        while i < raw.load32(p + 20) {
+            let v = raw.load64(x + 32 + i * 8);
+            let w = raw.load64(y + 32 + i * 8);
+            let part = if v == w { 0 } else { top(v, w) };
+            if part == 3 {
+                let new = like(v, w);
+                raw.store64(p + 32 + i * 8, new);
+                stack = pending.push(stack, v, w, new);
+                made = pending.push(made, new, 0, 0);
+            } else {
+                if part == 1 { raw.keep(w); } else { raw.keep(v); }
+                raw.store64(p + 32 + i * 8, if part == 1 { w } else { v });
+            }
+            i = i + 1;
+        }
+    }
+    pending.done(stack);
+    while pending.size(made) > 0 {
+        inside(pending.last(made, 0));
+        pending.pop(made);
+    }
+    pending.done(made);
+    out
+}
+
+/// A new node of the kind of `a`, without its parts. Its flags are those of both, as far as they don't say that
+/// something is missing.
+fn like(a: u64, b: u64) -> u64 {
+    let parts = raw.load32(a + 20);
+    let p = memory.object(32 + parts * 8, raw.load32(a + 4), raw.types());
+    if p == 0 { bounds.memory(0); }
+    let mut flags: u64 = 0;
+    let mut bit: u64 = 1;
+    while bit < 256 {
+        // 4: an unknown part. 8: shared. 16: a number without a type.
+        if bit != 4 && bit != 8 && bit != 16 && (has(a, bit) || has(b, bit)) { flags = flags + bit; }
+        bit = bit * 2;
+    }
+    raw.store32(p + 16, flags);
+    raw.store32(p + 20, parts);
+    raw.store64(p + 24, raw.load64(a + 24));
+    p
+}
+
+fn has(node: u64, bit: u64) -> bool {
+    raw.load32(node + 16) / bit % 2 == 1
+}
+
+/// Adds to the flags of a new node what its parts lack.
+fn inside(p: u64) {
+    let mut i: u64 = 0;
+    while i < raw.load32(p + 20) {
+        let part = raw.load64(p + 32 + i * 8);
+        if has(part, 4) && !has(p, 4) { raw.store32(p + 16, raw.load32(p + 16) + 4); }
+        if has(part, 16) && !has(p, 16) { raw.store32(p + 16, raw.load32(p + 16) + 16); }
+        i = i + 1;
+    }
 }

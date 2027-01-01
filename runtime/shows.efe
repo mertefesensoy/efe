@@ -1,0 +1,67 @@
+// The text of a list, as `print` and `str(x)` show it: `[1, 2]`, with each text inside as a literal
+// (`crates/efe_interp/src/format.rs`).
+
+import bounds;
+import lists;
+import output;
+import pending;
+import raw;
+import shortest;
+import strings;
+
+/// Writes the list `xs`. Nothing here calls itself: a list whose rest comes after an inner one stands in `pending.efe`.
+pub fn list(xs: u64) {
+    let mut x = xs;
+    let mut i: u64 = 0;
+    let mut stack: u64 = 0;
+    let mut more = true;
+    output.byte(91);
+    while more {
+        if i < raw.load64(x + 16) {
+            if i > 0 { output.text(raw.text(", ")); }
+            let inner = item(x, i);
+            i = i + 1;
+            if inner != 0 {
+                stack = pending.push(stack, x, 0, i);
+                x = inner;
+                i = 0;
+                output.byte(91);
+            }
+        } else {
+            output.byte(93);
+            more = pending.size(stack) > 0;
+            if more {
+                x = pending.last(stack, 0);
+                i = pending.last(stack, 2);
+                pending.pop(stack);
+            }
+        }
+    }
+    pending.done(stack);
+}
+
+/// Writes the item `i`, or gives its address if it is a list.
+fn item(xs: u64, i: u64) -> u64 {
+    let tag = raw.load32(xs + 4);
+    if tag != 0 {
+        number(lists.code(xs, i), lists.word(xs, tag, i));
+        return 0;
+    }
+    let p = raw.load64(xs + 32 + i * 8);
+    let kind = raw.load32(raw.load64(p + 8) + 4);
+    if kind == 6 { return p; }
+    if kind != 3 { bounds.unfit(); }
+    strings.quoted(p, 0);
+    0
+}
+
+/// Writes a number by its code and its payload. No program of this increment has one of the narrow floats to print.
+pub fn number(code: u64, v: u64) {
+    if code == 1 { output.text(if v == 1 { raw.text("true") } else { raw.text("false") }); return; }
+    if code == 13 { shortest.single(v); return; }
+    if code == 14 { shortest.double(v); return; }
+    if code == 20 { output.text(raw.text("()")); return; }
+    if code % 32 == 19 { shortest.untyped(v); return; }
+    if code > 10 && code < 17 { bounds.unfit(); }
+    bounds.number(code, v);
+}
