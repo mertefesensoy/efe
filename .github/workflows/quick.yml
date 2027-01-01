@@ -50,6 +50,7 @@ jobs:
           path: fuzz/corpus
           key: fuzz-parser-${{ github.run_id }}
           restore-keys: fuzz-parser-
+      # What an earlier run found is in fuzz/found and is tried first too.
       # Longer files would be cut off, maybe in the middle of a letter.
       - name: Add the .efe files of the repository
         run: |
@@ -63,8 +64,8 @@ jobs:
       - name: Fuzz
         run: |
           export CARGO_NET_OFFLINE=true
-          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds -- \
-            -max_total_time=900 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
+          cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
+            -max_total_time=1200 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
       # The run is red already. This may fail, and the input as it was found stays.
       - name: Make the finding small
         if: ${{ failure() }}
@@ -74,6 +75,8 @@ jobs:
             [ -f "$found" ] || continue
             timeout 900 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=300 || true
           done
+          # Each step on the way left a file. Only the smallest is of use.
+          find fuzz/artifacts -name 'minimized-from-*' -printf '%s %p\n' | sort -n | tail -n +2 | cut -d ' ' -f 2- | xargs -r rm
           for found in fuzz/artifacts/parser/*; do
             [ -f "$found" ] || continue
             echo "$found"
@@ -94,3 +97,13 @@ jobs:
         with:
           path: fuzz/corpus
           key: fuzz-parser-${{ github.run_id }}
+      # Only on this branch: the commands of docs/security/fuzzing.md, with a file and with folders.
+      - name: The commands of the page
+        if: ${{ !cancelled() }}
+        run: |
+          for found in fuzz/artifacts/parser/*; do
+            [ -f "$found" ] || continue
+            cargo +nightly-2026-12-15 fuzz run --sanitizer none parser "$found" -- -timeout=10 && exit 1
+          done
+          sed -i 's/panic!("the planted panic");//' crates/efe_parser/src/parser/items.rs
+          cargo +nightly-2026-12-15 fuzz run --sanitizer none parser fuzz/corpus/parser examples fuzz/found -- -max_total_time=60 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict
