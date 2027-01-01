@@ -81,18 +81,21 @@ None. The change is purely structural.
 
 All on GitHub's machines. Nothing was built on a laptop.
 
-- **The test and its faults.** `cargo test -p efe_cli --test workflows` passes. It makes 73 changes in a sample and in the real `release.yml`, one at a time, and wants the
-  right error for each. 30 more faults were planted in the real files, and each was found with its own error
-  ([run](https://github.com/mertefesensoy/efe/actions/runs/53150684397)):
+- **The test and its faults.** `cargo test -p efe_cli --test workflows` passes. It makes 93 changes in a sample and in the real workflows, one at a time, and wants the
+  right error for each. 41 faults were planted in the real files, and each was found with its own error
+  ([run](https://github.com/mertefesensoy/efe/actions/runs/53153933068)):
   - 15 that the first version found already, such as a tag, a job without rights, and `pull_request_target`.
   - 7 that the first version missed: `attest` without its `if:`, `draft` with a script of the repository, without the check of the proofs and without `--draft`, a download that `attest`
     runs, no check that the commit is on `main`, and a right behind a carriage return.
   - 8 new ones: an action behind the character U+0085, the branch name of a pull request in a command, a whole workflow of somebody else as a job, a machine of somebody else,
     `BASH_ENV`, a comment that cuts off the flags of `gh`, a space behind a `\`, and `continue-on-error`.
-- **The steps of `unreleased` and `draft`** ran in the same run, taken out of `release.yml`, with a script in the place of `gh` that plays GitHub. In 14 runs of `draft` and 4 of `unreleased` all
+  - 11 that a second look found: another commit for an action in `attest`, `draft` and `check`, a download in `together`, a new job with one more zip, `zip` and `ubuntu-22-04` without a test,
+    `EFE_BLESS` for all of `ci.yml` and of `release.yml`, a pull request that cancels the run of a tag, and the name of a tag in the matrix.
+- **The steps of `unreleased` and `draft`** ran in the same run, taken out of `release.yml`, with a script in the place of `gh` that plays GitHub. In 22 runs of `draft` and 6 of `unreleased` all
   ended as they should: a good draft and one that shows late stay. An upload that fails, a missing file, a wrong size, a file that isn't uploaded and a sixth file end without a draft.
-  An older draft or release isn't touched. If the deletion fails or GitHub shows no draft, the log says what to do by hand. GitHub itself kept the output of a step that failed
-  afterwards, which the deletion needs.
+  An older draft or release isn't touched. If the deletion fails or GitHub shows no draft, the log says what to do by hand. A call that fails once,
+  also in the middle of its answer, doesn't end the two waiting steps. If every call fails, the draft stays and the log says that GitHub didn't answer. GitHub itself kept the output
+  of a step that failed afterwards, which the deletion needs ([run](https://github.com/mertefesensoy/efe/actions/runs/53150684397)).
 - **A rehearsal of the release** on a branch of its own, without a right to write
   ([run](https://github.com/mertefesensoy/efe/actions/runs/53139976195)). It built the four zips, used each on its system, and made the checksums. It left
   the long tests out, and had other jobs in the place of `attest` and `draft`:
