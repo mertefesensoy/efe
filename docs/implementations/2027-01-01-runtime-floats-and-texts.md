@@ -31,7 +31,7 @@ A native program can't show a float, read a number from a text, apply a format, 
 | `runtime/runtime.efe`, `crates/efe_cli/src/toolchain.rs` | Import and list the files that can be compiled today |
 | `crates/efe_cli/tests/backend_run_digits.rs`, `backend_run_texts.rs`, `backend_run_objects.rs`, `backend_text_letters.rs` | New: the tests |
 | `crates/efe_cli/tests/backend_common/objects.rs`, `lines.rs` | New: the missing lines of the backend, and a comparison of many lines |
-| `crates/efe_cli/tests/build.rs` | `primes.exe` has 512 bytes more, because the digits of a float stand in `.data` |
+| `crates/efe_cli/tests/build.rs` | `primes.exe` has 1,024 bytes more: 512 since the digits of a float stand in `.data`, and 512 with the two numbers that a hint can end with |
 
 ## 3. Implementation Approach
 
@@ -140,8 +140,8 @@ with all powers of 2 and of 10 and their neighbours. No text was wrong, and the 
 
 The numbers for Windows are medians of 7 runs each, with the `.exe` and `efe run` in turn on one of GitHub's runners (AMD64 Family 25, 4 threads), in a release build, from the start of the process to
 its end, with stdout in a file. The lines were `i * 7919 + 1000003`, `f32(i) / 7.0`, `f64(i) / 7.0` and `f64(i + 1) / 7.0 * 1e-300` for `i` from 0 to 199,999, and both files
-were the same byte for byte ([run 53144670684](https://github.com/mertefesensoy/efe/actions/runs/53144670684)). The lines of the review may have had other numbers. So a float takes two to four times as long as in the interpreter, and a very small one about
-15 times.
+were the same byte for byte ([run 53144670684](https://github.com/mertefesensoy/efe/actions/runs/53144670684)). The lines of the review may have had other numbers. So on Windows an `f32` takes twice as long as in the interpreter, an `f64` 4 times, and a very
+small one 15 times. In the review on Linux these were about 3, 5 to 6 and 19 times.
 
 **With the missing lines in their files,** the whole `quick` run passes on both systems, apart from the size and the hash of `primes.exe`, which have to be taken over
 ([run 53146362494](https://github.com/mertefesensoy/efe/actions/runs/53146362494)). That program grows from 27,648 to 39,936 bytes, because the allocator and the way to a console are then part of every
