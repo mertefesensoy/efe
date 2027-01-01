@@ -1,0 +1,57 @@
+// For the tests: which ops and types of a program, by the lists in `covered.efe`, some programs
+// don't use. The arguments are their IR. Only functions that `main` or a global reaches count, since
+// the backend compiles no others. The result has a line for each entry that is left.
+
+import backend.covered;
+import backend.facts;
+import backend.globals;
+import backend.graph;
+import ir.module as m;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let mut ops: map[str, bool] = [:];
+    let mut types: map[str, bool] = [:];
+    for text in args {
+        let module = globals.with_initializers(parse.parse(text).module);
+        let names = facts.type_texts(module);
+        let mut main = 0;
+        for n in 0..globals.first(module) {
+            if module.funcs[n].name == "main" {
+                main = n;
+            }
+        }
+        let calls = graph.graph(graph.nodes(module), globals.roots(module, main));
+        for n in 0..len(module.funcs) {
+            if graph.reaches(calls, n) {
+                let f = module.funcs[n];
+                // The type of an initializer isn't one of a program: it may have none.
+                if n < globals.first(module) {
+                    for t in facts.signature(f) {
+                        types[names[t.n]] = true;
+                    }
+                }
+                for op in f.body.ops {
+                    let on = facts.works_on(op, f.body);
+                    if len(on) == 0 {
+                        ops[facts.op_name(op.kind)] = true;
+                    }
+                    for t in on {
+                        ops[f"{facts.op_name(op.kind)} {names[t.n]}"] = true;
+                    }
+                }
+            }
+        }
+    }
+    for t in covered.PROGRAM_TYPES {
+        if !has(types, t) {
+            print("no", t);
+        }
+    }
+    for o in covered.PROGRAM_OPS {
+        if !has(ops, o) {
+            print("no", o);
+        }
+    }
+    print("--");
+}
