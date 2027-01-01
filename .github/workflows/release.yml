@@ -2,8 +2,8 @@
 # v0.1.0, starts it. It ends with a draft that only the repository's owner sees, and the
 # owner publishes it by hand. release/README.md says how.
 #
-# In a pull request that changes these files, everything runs but the last job, so mistakes
-# show before the tag. A pull request never makes a release or a draft.
+# In a pull request that changes these files, everything runs but the last two jobs, so mistakes
+# show before the tag. A pull request never makes a proof of origin, a draft or a release.
 name: release
 
 on:
@@ -20,9 +20,8 @@ on:
       - Cargo.toml
       - Cargo.lock
 
-# Every job only reads, except for `draft`.
-permissions:
-  contents: read
+# No right for the whole file. Each job names the ones it needs, and why.
+permissions: {}
 
 # A new push to a pull request cancels the older run. Nothing cancels the run of a tag.
 concurrency:
@@ -42,9 +41,11 @@ jobs:
   check:
     name: tag, version and text
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # to check out the repository
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The whole history, to see whether the tag's commit is on main.
           fetch-depth: 0
@@ -94,6 +95,8 @@ jobs:
             # Built and tested in a container with an old glibc.
             inside: bash release/old-linux.sh
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # to check out the repository
     timeout-minutes: 90
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
@@ -101,7 +104,7 @@ jobs:
       TARGET: ${{ matrix.target }}
       NAME: ${{ matrix.name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust
@@ -125,7 +128,7 @@ jobs:
       - name: Use it on other Linux systems
         if: matrix.name == 'linux-x86_64'
         run: bash release/test-linux.sh "$(tail -1 result.txt)"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zip-${{ matrix.name }}
           path: |
@@ -139,12 +142,14 @@ jobs:
     name: linux-x86_64 on Ubuntu 22.04
     needs: zip
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read # to check out the repository
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: zip-linux-x86_64
           path: dist
@@ -158,18 +163,20 @@ jobs:
     name: checksums
     needs: zip
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # to check out the repository
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: zip-*
           path: dist
           merge-multiple: true
       - run: bash release/together.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: |
@@ -178,24 +185,56 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  attest:
+    name: proof of origin
+    needs: [check, zip, ubuntu-22-04, together]
+    # Only the push of a tag comes here, never a pull request: the proof goes into a public log
+    # that nobody can delete from.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # It runs nothing from the repository, so no code of ours or of a test can use these rights.
+    permissions:
+      id-token: write # to sign as this workflow, with a certificate that lasts some minutes
+      attestations: write # to keep the signed proof at the repository
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      # It says which workflow, commit and tag made each of these files, by their SHA-256.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-files/*
+
   draft:
     name: draft release
-    needs: [check, zip, ubuntu-22-04, together]
+    needs: [check, zip, ubuntu-22-04, together, attest]
     # Only the push of a tag comes here, never a pull request.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # The only job that may write. It runs nothing from the repository.
+    # The only job that may change the repository. It runs nothing from it.
     permissions:
-      contents: write
+      contents: write # to make the draft, and to see the drafts that exist
+      attestations: read # to check the proof of each file first
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
+      # The same command as in docs/security/check-a-download.md. So a file whose proof nobody could
+      # check never gets into a draft.
+      - name: Each file has its proof
+        run: |
+          cd release-files
+          for file in ./*; do
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --deny-self-hosted-runners
+          done
       - name: Make the draft
         run: |
           # Drafts count too, and only this job can see them.
