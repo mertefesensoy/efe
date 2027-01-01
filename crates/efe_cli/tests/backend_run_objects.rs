@@ -400,11 +400,11 @@ fn letters_for_a_console() {
     let runtime = objects::runtime(&|_, text| text);
     let mut raw = objects::raw();
     for (old, new) in [
-        ("  mov eax, 1\n.L3:\n", ".L3:\n  mov eax, 1\n"),
+        ("  mov eax, 1\n.L11:\n", ".L11:\n  mov eax, 1\n"),
         ("__imp_WriteConsoleW", "__imp_WriteFile"),
         (
-            "  mov r8, qword ptr [rbp + 32]         # how many, below 2^32\n  lea r9, [rbp - 16]                   # where Windows puts how many it wrote\n  mov qword ptr [rsp + 32], 0          # the fifth argument\n  call qword ptr [rip + __imp_WriteFile]\n  test eax, eax\n  je .L4\n  mov eax, dword ptr [rbp - 16]\n",
-            "  mov r8, qword ptr [rbp + 32]\n  cmp r8, 100\n  jbe .L900\n  mov r8, 100\n.L900:\n  add r8, r8\n  lea r9, [rbp - 16]\n  mov qword ptr [rsp + 32], 0\n  call qword ptr [rip + __imp_WriteFile]\n  test eax, eax\n  je .L4\n  mov eax, dword ptr [rbp - 16]\n  shr rax, 1\n",
+            "  mov r8, qword ptr [rbp + 32]         # how many, below 2^32\n  lea r9, [rbp - 24]                   # where Windows puts how many it wrote\n  mov qword ptr [rsp + 32], 0          # the fifth argument\n  call qword ptr [rip + __imp_WriteFile]\n  cmp eax, 0\n  je .L12\n  mov eax, dword ptr [rbp - 24]\n",
+            "  mov r8, qword ptr [rbp + 32]\n  cmp r8, 100\n  jbe .L900\n  mov r8, 100\n.L900:\n  add r8, r8\n  lea r9, [rbp - 24]\n  mov qword ptr [rsp + 32], 0\n  call qword ptr [rip + __imp_WriteFile]\n  test eax, eax\n  je .L12\n  mov eax, dword ptr [rbp - 24]\n  shr rax, 1\n",
         ),
     ] {
         assert_eq!(raw.matches(old).count(), 1, "{old}");

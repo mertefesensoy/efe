@@ -331,6 +331,81 @@ fn write_letters(handle: u64, at: u64, n: u64) -> i64 {
 const ASSEMBLY: &[Change] = &[
     (
         "raw.s",
+        "rt.raw.exit:\n",
+        "# Memory from Windows, in whole pages that are all 0, or 0 if there is none.
+rt.raw.virtual_alloc:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  mov dword ptr [rbp - 4], 0
+  xor ecx, ecx                         # anywhere
+  mov rdx, qword ptr [rbp + 16]        # how many bytes
+  mov r8d, 12288                       # MEM_RESERVE and MEM_COMMIT
+  mov r9d, 4                           # PAGE_READWRITE: it never holds code
+  call qword ptr [rip + __imp_VirtualAlloc]
+  lea rsp, [rbp]
+  pop rbp
+  ret
+
+rt.raw.virtual_free:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  mov dword ptr [rbp - 4], 0
+  mov rcx, qword ptr [rbp + 16]        # the address that virtual_alloc gave
+  xor edx, edx                         # all of it
+  mov r8d, 32768                       # MEM_RELEASE
+  call qword ptr [rip + __imp_VirtualFree]
+  lea rsp, [rbp]
+  pop rbp
+  ret
+
+# 1 if the handle is a console, and else 0.
+rt.raw.is_console:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  mov dword ptr [rbp - 4], 0
+  mov rcx, qword ptr [rbp + 16]        # the handle
+  lea rdx, [rbp - 16]                  # where Windows puts the console's mode
+  call qword ptr [rip + __imp_GetConsoleMode]
+  cmp eax, 0                           # a BOOL has 32 bits
+  je .L11
+  mov eax, 1
+.L11:
+  lea rsp, [rbp]
+  pop rbp
+  ret
+
+# Like write_file, for units of UTF-16 and a console.
+rt.raw.write_console:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 64
+  mov dword ptr [rbp - 4], 0
+  mov rcx, qword ptr [rbp + 16]        # the console's handle
+  mov rdx, qword ptr [rbp + 24]        # the address of the units
+  mov r8, qword ptr [rbp + 32]         # how many, below 2^32
+  lea r9, [rbp - 24]                   # where Windows puts how many it wrote
+  mov qword ptr [rsp + 32], 0          # the fifth argument
+  call qword ptr [rip + __imp_WriteConsoleW]
+  cmp eax, 0
+  je .L12
+  mov eax, dword ptr [rbp - 24]
+.L13:
+  lea rsp, [rbp]
+  pop rbp
+  ret
+.L12:
+  call qword ptr [rip + __imp_GetLastError]
+  mov eax, eax
+  not rax                              # -1 less the error code
+  jmp .L13
+
+rt.raw.exit:\n",
+    ),
+    (
+        "raw.s",
         "for a float and its text\n",
         "for a float and its text\n  .quad 0                              # +640: the text that the buffer goes to, or 0\n",
     ),

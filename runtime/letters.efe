@@ -3,6 +3,11 @@
 // Plain numbers only, and nothing of `raw`. So the interpreter runs this file too, and a test compares it
 // with the built-in functions for text.
 
+/// The number of a letter so far, with one more byte of it. `first` starts it.
+pub fn add(letter: u64, b: u64) -> u64 {
+    letter * 64 + b % 64
+}
+
 /// What stands after the byte `b`, and before it stood `state`: 0 between two letters, 9 if `b` can't stand
 /// there, and else how the letter goes on.
 ///
@@ -39,16 +44,11 @@ pub fn size(b: u64) -> u64 {
     if b < 0xF0 { 3 } else { 4 }
 }
 
-/// What the first byte of a letter says of its number.
+/// What the first byte of a letter says of its number. `add` takes the others.
 pub fn first(b: u64) -> u64 {
     if b < 0x80 { return b; }
     if b < 0xE0 { return b - 0xC0; }
     if b < 0xF0 { b - 0xE0 } else { b - 0xF0 }
-}
-
-/// The same with one more byte of the letter.
-pub fn add(letter: u64, b: u64) -> u64 {
-    letter * 64 + b % 64
 }
 
 /// The letter in UTF-16: one unit, or the first one of two plus 2^16 times the second.

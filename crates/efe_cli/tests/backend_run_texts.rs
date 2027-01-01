@@ -104,11 +104,11 @@ fn literal(text: &str) -> String {
 /// Every type that `parse` reads, with its code, and how the interpreter shows the word of its value.
 const TYPES: [(&str, u64, &str); 16] = [
     ("bool", 1, "X"),
-    ("i4", 2, "u64_from_bits(i64(X))"),
-    ("i8", 3, "u64_from_bits(i64(X))"),
-    ("i16", 4, "u64_from_bits(i64(X))"),
-    ("i32", 5, "u64_from_bits(i64(X))"),
-    ("i64", 6, "u64_from_bits(X)"),
+    ("i4", 2, "to_bits(i64(X))"),
+    ("i8", 3, "to_bits(i64(X))"),
+    ("i16", 4, "to_bits(i64(X))"),
+    ("i32", 5, "to_bits(i64(X))"),
+    ("i64", 6, "to_bits(X)"),
     ("u8", 7, "X"),
     ("u16", 8, "X"),
     ("u32", 9, "X"),
@@ -660,7 +660,7 @@ fn specs_of_floats() {
         4503599627370496.5,
         4503599627370495.5,
         9007199254740993.0,
-        123456789.987654321,
+        123_456_789.987_654_33,
     ] {
         for spec in [
             ".0", ".1", ".2", ".3", ".8", ".9", ".10", ".17", ".18", ".27", ".60", ".1073",
@@ -690,7 +690,7 @@ fn specs_of_floats() {
             state ^= state >> 7;
             state ^= state << 17;
             line(14, state, &format!(".{}", state % 40));
-            let near_one = state % (1 << 52) | (980 + (state >> 52) % 90) << 52;
+            let near_one = (state % (1 << 52)) | ((980 + (state >> 52) % 90) << 52);
             line(14, near_one, &format!(".{}", state % 23));
             line(13, state >> 32, &format!(".{}", state % 20));
         }
