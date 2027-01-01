@@ -4,6 +4,7 @@
 import backend.covered;
 import backend.globals;
 import backend.names;
+import backend.operands;
 import ir.module as m;
 import ir.print as printer;
 import ir.token;
@@ -157,7 +158,7 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
                 }
             }
-            let ranges = in_the_frame(f.body);
+            let ranges = in_the_frame(module, f.body);
             for op in f.body.ops {
                 let name = op_name(op.kind);
                 let on = works_on(op, f.body);
@@ -277,7 +278,7 @@ fn item(op: m.Op, b: m.Body) -> m.TypeId {
 /// only a `for`, a `print`, a `match` or a slice reads it. (The arms of that `match` are all `_`.) Its
 /// bounds are two values of the same function, which never change, so the reader takes them from
 /// where they are. A slice itself isn't covered yet, and it is refused as an `index`.
-fn in_the_frame(b: m.Body) -> list[bool] {
+pub fn in_the_frame(module: m.Module, b: m.Body) -> list[bool] {
     let mut out: list[bool] = [];
     for t in b.values {
         out = push(out, true);
@@ -287,8 +288,8 @@ fn in_the_frame(b: m.Body) -> list[bool] {
             m.Kind.For(..) | m.Kind.Print(..) | m.Kind.Match(..) => {}
             m.Kind.Index(base, ..) => { out[base.n] = false; }
             _ => {
-                for v in operands(op.kind) {
-                    out[v.n] = false;
+                for x in operands.row(module, b, op.kind) {
+                    out[x.value.n] = false;
                 }
             }
         }
@@ -340,74 +341,11 @@ fn is_shift(op: m.BinOp) -> bool {
     op == m.BinOp.Shl || op == m.BinOp.Shr
 }
 
-/// Every value that an op uses. **No kind may be left out here,** or a range could get through where the op
-/// needs an object. So the last arm isn't `_`.
-fn operands(k: m.Kind) -> list[m.ValueId] {
-    match k {
-        m.Kind.Neg(a) => [a],
-        m.Kind.Not(a) => [a],
-        m.Kind.Convert(a) => [a],
-        m.Kind.Adapt(a) => [a],
-        m.Kind.Binary(a, b, ..) => [a, b],
-        m.Kind.Array(items) => items,
-        m.Kind.ListNew(items) => items,
-        m.Kind.MapNew(entries) => {
-            let mut out: list[m.ValueId] = [];
-            for e in entries {
-                out = push(push(out, e.key), e.value);
-            }
-            out
-        }
-        m.Kind.Range(start, end) => concat(given(start), given(end)),
-        m.Kind.Index(base, at) => push(at, base),
-        m.Kind.IndexSet(base, at, value) => push(push(at, base), value),
-        m.Kind.Dim(base, ..) => [base],
-        m.Kind.Field(base, ..) => [base],
-        m.Kind.FieldByName(base, ..) => [base],
-        m.Kind.FieldSet(base, value, ..) => [base, value],
-        m.Kind.FieldSetByName(base, value, ..) => [base, value],
-        m.Kind.StructNew(fields, ..) => fields,
-        m.Kind.LayerNew(members, ..) => members,
-        m.Kind.EnumNew(fields, ..) => fields,
-        m.Kind.Call(args, ..) => args,
-        m.Kind.CheckCall(args, ..) => args,
-        m.Kind.CallMethod(base, args, ..) => push(labelled(args), base),
-        m.Kind.Builtin(args, options, ..) => {
-            let mut out = args;
-            for s in options {
-                out = push(out, s.value);
-            }
-            out
-        }
-        m.Kind.Print(args) => labelled(args),
-        m.Kind.Grad(loss, wrt) => [loss, wrt],
-        m.Kind.Check(value, ..) => [value],
-        m.Kind.LocalSet(value, ..) => [value],
-        m.Kind.If(cond, ..) => [cond],
-        m.Kind.Match(value, ..) => [value],
-        m.Kind.For(items, ..) => [items],
-        m.Kind.AndThen(left, ..) => [left],
-        m.Kind.OrElse(left, ..) => [left],
-        m.Kind.Yield(value) => given(value),
-        m.Kind.Return(value) => given(value),
-        m.Kind.Condition(value) => [value],
-        m.Kind.Const(..) | m.Kind.GlobalGet(..) | m.Kind.DimUnbound(..) | m.Kind.LocalGet(..) | m.Kind.While(..) | m.Kind.Unreachable => [],
-    }
-}
-
 fn given(value: Option[m.ValueId]) -> list[m.ValueId] {
     match value {
         Option.Some(v) => [v],
         Option.None => [],
     }
-}
-
-fn labelled(args: list[m.Arg]) -> list[m.ValueId] {
-    let mut out: list[m.ValueId] = [];
-    for a in args {
-        out = push(out, a.value);
-    }
-    out
 }
 
 fn cannot(label: str, loc: m.Loc, what: str) -> Refusal {
