@@ -10,6 +10,7 @@ import backend.facts;
 import backend.globals;
 import backend.graph;
 import backend.names;
+import backend.ranges;
 import backend.scalar;
 import backend.state;
 import ir.module as m;
@@ -122,7 +123,7 @@ pub fn compile(i: Input) -> Result[Output, str] {
         Option.None => {}
     }
     let text = ".intel_syntax noprefix\n.text\n" + out.text + unwinding(out.functions)
-        + "\n.section .rdata,\"dr\"\n" + data.tables(out.data, count.number(out, -1)) + globals.places(app) + "\n" + parts.rest
+        + "\n.section .rdata,\"dr\"\n" + data.tables(out.data, count.number(out, -1), has(out.calls, ranges.NEW)) + globals.places(app) + "\n" + parts.rest
         + (if out.other_counts { "\n.bss\n.p2align 3\nrt.raw.alive:\n  .zero 8\n" } else { "" });
     Result.Ok(v: Output(text: text, stack: stack_need(calls_of, frames, rest)))
 }
@@ -134,7 +135,7 @@ fn start(out0: state.Out, program: m.Module) -> state.Out {
     out.calls["rt.start.finish"] = true;
     let mut end = "";
     if out.other_counts {
-        let s = count.last(state.fresh(out, program, names.Role.Program, ""), globals.texts(program));
+        let s = count.last(state.fresh(out, program, names.Role.Program, ""), globals.objects(program));
         out = s.out;
         end = s.code;
     }

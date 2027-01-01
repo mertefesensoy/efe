@@ -1,7 +1,7 @@
 # Native code: memory and text
 
 - **Date:** 2027-01-01
-- **Status:** steps 1 to 4 of 5 are implemented, step 5 is planned
+- **Status:** steps 1 to 4 of 5 are implemented, step 5 is written and not finished
 - **Scope:** `compiler/backend/`, `runtime/`, `crates/efe_cli/src/toolchain.rs`, the tests of the backend
 
 ## 1. Problem / Motivation
@@ -28,6 +28,8 @@ steps for increment 3:
 | `compiler/backend/texts.efe` | New, step 3. The code of `+`, comparisons, `len`, `index`, slices and patterns on a `str`. |
 | `compiler/backend/formats.efe` | New, step 4. The code of `str(x)`, of each part of an f-string, and of `parse_…`. |
 | `compiler/backend/specs.efe` | New, step 4. It reads a format spec. |
+| `compiler/backend/ranges.efe`, `runtime/ranges.efe` | New, step 5. Ranges with an object: the code that makes and reads one, and the runtime's side. |
+| `compiler/backend/flow.efe`, `state.efe`, `calls.efe`, `printing.efe`, `data.efe`, `runtime/free.efe` | Step 5: a loop takes its bounds from either kind of range, `raw.node` names the type node it wants, and a range's block is given back. |
 | `compiler/backend/number.efe`, `convert.efe` | Step 4: the codes and the widths of the four narrow floats, for `parse` and `to_bits`. |
 | `compiler/backend/data.efe` | Step 3: +8 of a constant text has the address of its type node. |
 | `compiler/backend/facts.efe`, `covered.efe`, `globals.efe`, `program.efe` | Step 3: the ops on texts are covered, and a few lines that only somebody who writes IR by hand can make are refused. |
@@ -36,7 +38,8 @@ steps for increment 3:
 | `crates/efe_cli/tests/backend_common/steps.rs` | New. The checker of the steps. |
 | `crates/efe_cli/tests/backend_text_holds.rs`, `backend_files/holds.*`, `tools/steps.efe` | New. The tests of the steps. |
 | `crates/efe_cli/tests/backend_run_held.rs`, `backend_common/held.rs`, `backend_files/texts.*` | New, step 3. Programs with texts, by hand and at random. |
-| `crates/efe_cli/tests/backend_run_formats.rs`, `backend_files/formats.*` | New, step 4. Each spec on each type, `parse` at its limits, and random ones in each run. |
+| `crates/efe_cli/tests/backend_run_formats.rs`, `backend_files/formats.*` | New, step 4. Each spec on each type, `parse` at its limits, and random ones. |
+| `crates/efe_cli/tests/backend_run_ranges.rs`, `backend_files/ranges.*` | New, step 5. Ranges in variables, arms, globals and texts, with bounds of each type. |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `native.rs`, `tools/compile.efe` | Step 3: a program, or with `EFE_COUNTS=other` every program, gets the other encoding of counts. |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | Step 3: a call of `rt.free.object` belongs behind a count that has become 0, and nowhere else. |
 | `crates/efe_cli/tests/backend_run_check.rs` | Step 3: the test of the allocator drops the texts of its table and the table itself at the end, so that the check at exit finds none. All that it checked before is still there. |
@@ -83,6 +86,17 @@ before it. So between the two calls stand only calls that write one value.
 
 **The specs are read twice.** The checker has refused every wrong one, but an IR file that somebody wrote may have one, and the
 runtime looks for no mistake. So `facts.efe` reads each spec too. It also refuses one that isn't a constant.
+
+**Ranges with an object** (step 5). A range that only a loop, a `print`, a `match` or a slice reads stays in the frame, as before. Any
+other one is an object of 48 bytes: a header like that of every object, the two numbers, and their codes. A bound that is left
+out has the code 0. The op `range` calls `rt.ranges.new`, and `print` and an f-string call `rt.ranges.shown`.
+A slice never reads one: the type checker wants its range inside the brackets. An IR file in which one does is refused.
+
+A `for` over such an object copies both bounds into the frame, drops the object if nobody reads it later, and only then starts. So
+`let mut r = 0..3; for i in r { r = 5..9; print(i); }` prints 0, 1 and 2. `rt.ranges.code` gives a bound the code 17 or 18, as a
+number without a type has it, whatever type it was made with. So from there on the loop is the one that a range in the frame has.
+
+**The type node of a range** is in the tables only if the program makes such an object. So no other program changes.
 
 **The other encoding of counts** is the first net of [`backend.md`](../self-hosting/backend.md), section 6. A count of n is the
 number 4n + 1 there, and that of a constant -3. Only `count.efe` knows that, so an instruction anywhere else that adds 1 leaves
@@ -183,7 +197,8 @@ body one after the other.
   one to four bytes, zeros, base and precision. The narrow floats only have those with a precision.
 - `an_f_string_inside_another` has parts that call functions with f-strings of their own, and `print`s whose arguments do.
 - `parse_of_each_type` reads the limits of each type, what lies behind them, `+-5`, and texts that are no number.
-- `random_formats` has 600 other values and specs in each run, and shows its seed.
+- `random_formats` has two programs with 600 random values and specs each. The seeds are fixed, so every run has the same ones,
+  and `EFE_SEED=5` takes another one by hand.
 - `refuses_wrong_specs` in `backend_text.rs` changes the IR by hand, and the backend refuses each wrong spec.
 - `nothing_is_dropped_behind_a_jump` in `backend_text_holds.rs` gives the code generator an `and_then` that `facts.efe` would refuse.
 
@@ -194,3 +209,9 @@ body one after the other.
   only a whole number had one in `refuses_wrong_specs`, and it is refused for its precision anyway. An `f64` has two such specs since then.
 - **Programs that can be built:** 12 of 37, one more than before: the first program of `docs/guide/variables-and-types.md`.
 - **Goldens:** `formats.s` is new, and no other one changed.
+
+### Step 5: ranges with an object
+
+`cargo test --release -p efe_cli --test backend_run_ranges -- --include-ignored`
+
+**Open:** the words ``there isn't enough memory for a `range` `` are provisional. They stand in `runtime/ranges.efe` alone.

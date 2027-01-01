@@ -1,0 +1,50 @@
+// Ranges that need an object, because a variable that can change holds one, for example (`backend.md`, section 7,
+// "Where a range is").
+//
+// Behind the header stand the start at +16, the end at +24, and their codes at +32 and +36, of 4 bytes each. A bound that
+// is left out has the code 0, and 0 for its number.
+
+import memory;
+import output;
+import print;
+import raw;
+import report;
+
+pub fn new(a_code: u64, a: u64, b_code: u64, b: u64) -> u64 {
+    let p = memory.object(48, 5, raw.node("range"));
+    if p == 0 {
+        report.begin();
+        output.text(raw.text("there isn't enough memory for a `range`"));
+        report.finish(0);
+    }
+    raw.store64(p + 16, a);
+    raw.store64(p + 24, b);
+    raw.store32(p + 32, a_code);
+    raw.store32(p + 36, b_code);
+    p
+}
+
+/// The code of the start of `r`, or of its end, as a number without a type has it: 17 if an `i64` holds the number, and
+/// else 18. 0 for a bound that is left out. So a loop needs to know only two codes.
+pub fn code(r: u64, end: bool) -> u64 {
+    let code = raw.load32(r + 32 + if end { 4 } else { 0 });
+    if code == 0 || code > 16 {
+        return code;
+    }
+    let number = raw.load64(r + 16 + if end { 8 } else { 0 });
+    // Up to 6 the types have a sign.
+    if code <= 6 || number < 9223372036854775808 { 17 } else { 18 }
+}
+
+/// What `print` shows of `r`.
+pub fn shown(r: u64) {
+    bound(code(r, false), raw.load64(r + 16));
+    output.text(raw.text(".."));
+    bound(code(r, true), raw.load64(r + 24));
+}
+
+fn bound(code: u64, payload: u64) {
+    if code != 0 {
+        print.weak(code, payload);
+    }
+}

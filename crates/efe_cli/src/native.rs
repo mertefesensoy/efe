@@ -36,10 +36,6 @@ const DECIMAL: [&str; 4] = ["f16", "bf16", "f8e4m3", "f8e5m2"];
 /// The other types of decimal numbers, the last one for a number that has none.
 const COVERED_DECIMAL: [&str; 3] = ["f32", "f64", "{float}"];
 
-/// How its text ends for a range that is used in a way that isn't covered, at the range or at what
-/// gives it.
-const ON_RANGE: [&str; 2] = ["a `range` that needs an object yet", " on `range` yet"];
-
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/covered.efe`.
 const COVERED: &str = "whole numbers of every type, `f32`, `f64`, `bool`, `str`, f-strings, constants \
@@ -362,13 +358,6 @@ fn refused(told: &str, entry: &str, files: &[Source]) -> Option<String> {
             note(text);
         }
     }
-    if library.is_empty() && covered && ON_RANGE.iter().any(|end| why.ends_with(end)) {
-        note(
-            "a range is used here in a way that isn't covered, for example in a variable that can \
-             change (`let mut`). A `for` loop or a `print` can take one directly, or from a `let` \
-             without `mut`",
-        );
-    }
     note(&format!("for a bug report: {why}"));
     Some(report)
 }
@@ -438,7 +427,7 @@ mod tests {
         types.sort_unstable();
         let mut all = vec![
             "()", "bool", "str", "i4", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32",
-            "f64",
+            "f64", "range",
         ];
         all.sort_unstable();
         assert_eq!(types, all);
@@ -450,8 +439,8 @@ mod tests {
         }
         let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
                    local.set call print if while condition yield return unreachable match range \
-                   for pow bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
-                   from_bits global.get adapt sqrt round floor ceil len index format parse";
+                   for format pow bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
+                   from_bits global.get adapt sqrt round floor ceil len index parse";
         assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");

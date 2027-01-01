@@ -1,0 +1,51 @@
+// The code of ranges that need an object (`backend.md`, section 7, "Where a range is"). The runtime makes and reads them
+// (`runtime/ranges.efe`). What an op takes and borrows is in `operands.efe`.
+
+import backend.count;
+import backend.flow;
+import backend.number;
+import backend.state;
+import backend.texts;
+import ir.module as m;
+
+/// What makes the object. Only a program with this call needs the type node of a range.
+pub let NEW = "rt.ranges.new";
+
+/// `start..end` as an object.
+pub fn made(s0: state.State, b: m.Body, o: m.Op, start: Option[m.ValueId], end: Option[m.ValueId]) -> state.State {
+    let mut s = state.placed(s0, o);
+    // Made before `s.code` is read, as in `state.store`.
+    let bounds = texts.words(0, texts.bound(s, b, start)) + texts.words(2, texts.bound(s, b, end));
+    s.code = s.code + bounds;
+    s = state.calling(s, NEW, 4);
+    s.code = s.code + f"  call {NEW}\n";
+    state.store(s, o)
+}
+
+/// The `for` `o` over the range object `r`. It copies the bounds into the frame first, and drops what is in `gone`: the
+/// body may give the variable another range, and then nobody may hold this one any more.
+pub fn loop(s0: state.State, b: m.Body, o: m.Op, item: m.ValueId, body: m.RegionId, r: m.ValueId, gone: list[i64]) -> state.State {
+    let mut s = state.placed(s0, o);
+    let mut bounds: list[state.Bound] = [];
+    for k in 0..2 {
+        let at = state.free(s);
+        s.homes = s.homes + 1;
+        let code = state.free(s);
+        s.homes = s.homes + 1;
+        bounds = push(bounds, state.Bound(at: state.Where.Pair(at: at, code: code), of: m.Elem.WeakInt));
+        let args = state.pass(0, s.values[r.n]) + state.pass(1, state.Where.Number(digits: f"{k}"));
+        let payload = state.load("rax", s.values[r.n]) + f"  mov rax, qword ptr [rax + {16 + 8 * k}]\n  mov qword ptr [{at}], rax\n";
+        s = state.calling(s, "rt.ranges.code", 2);
+        s.code = s.code + args + f"  call rt.ranges.code\n  mov qword ptr [{code}], rax\n" + payload;
+    }
+    s = count.released(s, gone);
+    let start = state.side(bounds[0].at).code;
+    let end = state.side(bounds[1].at).code;
+    s = state.checked(s, o, number.one(f"  cmp {end}, 0\n  je .L{s.out.label}\n", "rt.fail.range_open", []), item, item);
+    // A start that is left out is 0, and the object has that number already.
+    let given = f".L{s.out.label}";
+    s.out.label = s.out.label + 1;
+    s.code = s.code + f"  cmp {start}, 0\n  jne {given}\n  mov {start}, 17\n{given}:\n";
+    let module = s.module;
+    flow.steps(s, module, b, o, flow.Loop(item: item, body: body, low: bounds[0], high: bounds[1]))
+}

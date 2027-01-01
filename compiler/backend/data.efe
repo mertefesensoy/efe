@@ -206,7 +206,7 @@ fn joined(label: str, by: str) -> str {
 
 /// Everything kept so far, for `.rdata`. A table without an entry gets one of zeros,
 /// because a label needs bytes behind it. `constant` is the count of a constant.
-pub fn tables(d: Data, constant: i64) -> str {
+pub fn tables(d: Data, constant: i64, ranges: bool) -> str {
     let mut out = "";
     for i in 0..len(d.texts) {
         // A `str` object (section 5). Its count says that it is a constant. After that come
@@ -216,6 +216,10 @@ pub fn tables(d: Data, constant: i64) -> str {
     }
     // The type node of `str` (section 4): an object of kind 3 that says nothing more.
     out = out + f".p2align 4\ntype.str:\n  .long {constant}, 3\n  .quad 0, 0, 0\n";
+    if ranges {
+        // And that of a range, of kind 5.
+        out = out + f".p2align 4\ntype.range:\n  .long {constant}, 5\n  .quad 0, 0, 0\n";
+    }
     let mut places: list[str] = [];
     for p in d.places {
         places = push(places, f"  .long {p.line}, {p.col}, {p.carets}\n");

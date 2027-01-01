@@ -28,6 +28,7 @@ import backend.names;
 import backend.number;
 import backend.numbers;
 import backend.printing;
+import backend.ranges;
 import backend.scalar;
 import backend.state;
 import backend.texts;
@@ -55,6 +56,7 @@ pub fn function(out0: state.Out, module: m.Module, role: names.Role, f: m.Func, 
         out.problem = "the native backend can't compile an op that leaves its region and then has something to drop";
         return out;
     }
+    s.framed = facts.in_the_frame(module, f.body);
     s.depths = graph.depths(f.body);
     s.todo = [state.Todo.Region(id: m.RegionId(n: 0), next: 0, end: state.End(home: state.Where.Nothing, label: ""))];
     for i in 0..len(f.body.values) {
@@ -176,7 +178,7 @@ fn op(s0: state.State, module: m.Module, b: m.Body, at: i64, end: state.End) -> 
             if o.ty.n != m.UNIT {
                 s.code = s.code + state.load("rax", state.Where.Home(at: "rip + " + place));
             }
-            if is_text(module, o.ty) {
+            if is_text(module, o.ty) || module.types[o.ty.n] == m.Type.Range {
                 s = count.keep(s);
             }
             numbers.met(s, o, number.elem(module, module.globals[global.n].ty))
@@ -270,6 +272,14 @@ fn op(s0: state.State, module: m.Module, b: m.Body, at: i64, end: state.End) -> 
                 return match table.replacement(name) {
                     table.Raw.Call(name: stub) => state.store(state.call(s, stub, args), o),
                     table.Raw.Count(name: what) => state.store(count.printed(s, what, args), o),
+                    table.Raw.Node => match s.values[args[0].n] {
+                        state.Where.Text(n) => {
+                            let node = f"  lea rax, [rip + type.{s.out.data.texts[n]}]\n";
+                            s.code = s.code + node;
+                            state.store(s, o)
+                        }
+                        _ => state.missing(s, o),
+                    },
                     table.Raw.Code(lines) => {
                         if len(args) > 0 {
                             s.code = s.code + state.load("rax", s.values[args[0].n]);
@@ -346,15 +356,28 @@ fn op(s0: state.State, module: m.Module, b: m.Body, at: i64, end: state.End) -> 
             }
             s
         }
-        // No code: whoever reads the range reads its bounds.
-        m.Kind.Range(start, end) => state.stands(s, o, state.Where.Range(start: start, end: end)),
+        m.Kind.Range(start, end) => match o.result {
+            Option.Some(v: r) => if s.framed[r.n] {
+                // No code: whoever reads the range reads its bounds.
+                state.stands(s, o, state.Where.Range(start: start, end: end))
+            } else {
+                ranges.made(s, b, o, start, end)
+            },
+            Option.None => s,
+        },
         m.Kind.For(item, items, body: inner) => {
             match s.values[items.n] {
                 state.Where.Range(start, end) => {
                     if s.role == names.Role.Program {
                         s.todo = push(s.todo, state.Todo.Drops(roots: s.plan.leave[at]));
                     }
-                    flow.loop(s, module, b, o, flow.Loop(item: item, body: inner, start: start), end)
+                    flow.loop(s, module, b, o, item, inner, start, end)
+                }
+                state.Where.Home(..) => {
+                    // Only a program has such a range.
+                    let gone = s.plan.before[at];
+                    s.todo = push(s.todo, state.Todo.Drops(roots: s.plan.leave[at]));
+                    ranges.loop(s, b, o, item, inner, items, gone)
                 }
                 _ => state.missing(s, o),
             }

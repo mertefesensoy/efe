@@ -7,6 +7,7 @@
 mod backend_common;
 
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use backend_common::held;
@@ -202,7 +203,49 @@ fn main() {
     );
 }
 
-/// Random programs that share, change, return early and drop texts (`held.rs`).
+/// A variable that changes inside an expression that has read it, a `return` inside an operand, and recursion: each
+/// of the forms of `held.rs` once more, small and written by hand.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn forms_by_hand() {
+    let src = "fn two(a: str, b: str) -> str { a + b }
+fn grows(t: str, c: bool) -> str {
+    let mut s = t + \".\";
+    let sum = s + (if c { s = s + \"x\"; s } else { s });
+    let pair = two(s, if c { s = \"new\"; s + sum } else { \"old\" });
+    let less = s < (if c { s = s + s; s } else { t });
+    let slice = s[(if c { s = \"\"; 1 } else { 0 })..];
+    f\"{sum} {pair} {less} {slice} {s}\"
+}
+fn leaves(a: str, b: str, n: i64) -> str {
+    let one = two(a + b, if n == 1 { return a; } else { b });
+    let two = one + b + (match a { \"q\" => { if n == 2 { return b + a; } b } _ => { if n == 3 { return one; } a } });
+    for i in 0..3 {
+        if two + a == (if i == n - 4 { return two + b; } else { one }) { print(\"no\"); }
+    }
+    two
+}
+fn down(a: str, n: i64) -> str { if n == 0 { a } else { down(a + \"d\", n - 1) } }
+fn up(a: str, n: i64) -> str { if n == 0 { return a; } a + up(a, n - 1) + \"u\" }
+fn both(a: str, b: str, n: i64) -> str {
+    let s = a + b;
+    if n == 0 { return s; }
+    let below = both(s, if n == 5 { return s + \"!\"; } else { a }, n - 1);
+    s + below
+}
+fn main() {
+    for c in 0..2 { print(grows(\"t\", c == 0), grows(\"u\" + \"v\", c == 1)); }
+    for n in 0..8 {
+        print(leaves(\"p\" + \"q\", \"r\", n), leaves(\"q\", \"r\" + \"s\", n));
+        print(down(\"a\" + \"b\", n), up(\"c\" + \"d\", n), both(\"e\" + \"f\", \"g\", n));
+    }
+}
+";
+    agrees_twice("held_forms", &program(src));
+}
+
+/// Random programs that share, change, return early and drop texts (`held.rs`). A program that doesn't end in a
+/// minute fails, natively and in the interpreter.
 ///
 /// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run_held random_holders` runs others.
 #[test]
@@ -213,6 +256,7 @@ fn random_holders() {
     } else {
         (1..=12).collect()
     };
+    let ran = &AtomicUsize::new(0);
     for few in seeds.chunks(4) {
         std::thread::scope(|scope| {
             for &seed in few {
@@ -224,14 +268,18 @@ fn random_holders() {
                     let other = Cases::of(&format!("held{seed}_other"), &both[1], &source);
                     for case in 0..held::CASES {
                         let got = usual.agree(case);
-                        if seed % 2 == 0 {
+                        if seed % 2 == 0 || case < held::FORMS {
                             assert_eq!(got.status.code(), Some(0), "seed {seed}: {}", show(&got));
                         }
                         let again = output(&mut other.native(case));
                         same(&again, &got, &format!("seed {seed}, case {case}"));
+                        ran.fetch_add(1, Ordering::Relaxed);
                     }
                 });
             }
         });
     }
+    let ran = ran.load(Ordering::Relaxed);
+    println!("{} programs, {ran} cases", seeds.len());
+    assert_eq!(ran, seeds.len() * held::CASES);
 }

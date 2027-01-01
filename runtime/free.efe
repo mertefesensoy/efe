@@ -1,11 +1,16 @@
 // What happens when nobody holds an object any more. `raw.drop` calls `object`, and nobody else does.
 //
-// So far every object is a text, which holds no others.
+// So far every object is a text or a range, which hold no others.
 
 import memory;
 import raw;
 
-/// Gives back the block of a text: its header has 32 bytes, and +24 says how many follow.
+/// Gives back the block of a range, which has one size, or that of a text: its header has 32 bytes, and +24 says how many
+/// follow. The tag says which one it is.
 pub fn object(p: u64) {
+    if raw.load32(p + 4) == 5 {
+        memory.release(p, 48);
+        return;
+    }
     memory.release(p, 32 + raw.load64(p + 24));
 }

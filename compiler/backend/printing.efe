@@ -17,6 +17,7 @@ pub fn printed(s: state.State, module: m.Module, b: m.Body, v: m.ValueId) -> sta
     let t = b.values[v.n];
     match module.types[t.n] {
         m.Type.Str => state.call(s, "rt.print.text", [v]),
+        m.Type.Range => state.call(s, "rt.ranges.shown", [v]),
         m.Type.Unit => print_text(s, "()"),
         _ => {
             let e = number.elem(module, t);
