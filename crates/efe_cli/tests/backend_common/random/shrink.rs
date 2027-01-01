@@ -11,9 +11,12 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use efe_check::ty::{Dt, Ty as Type, is_float};
+use efe_ir::{Builtin, Function as Lowered, OpKind, ValueId};
 use efe_resolve::Sources;
 
 use super::super::Program;
+use super::look;
 
 /// Both files of a program, as lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +73,7 @@ fn tidy(line: &str) -> String {
     code.trim_end().to_owned()
 }
 
-/// The program, if the checker takes it.
+/// The program, if the checker takes it and nothing but `bits32` and `bits64` takes the bits of a float.
 fn checked(files: &Files) -> Option<Program> {
     let [main, part] = [0, 1].map(|n| files.0[n].join("\n") + "\n");
     let mut sources = Sources::default();
@@ -89,12 +92,31 @@ fn checked(files: &Files) -> Option<Program> {
         return None;
     }
     let module = efe_ir::lower_sources(&sources, &parsed.file, &resolved, &checked)?;
+    if module.functions.iter().any(shows_nan) {
+        return None;
+    }
     Some(Program {
         path: "main.efe".to_owned(),
         ir: efe_ir::print_sources(&module, &sources),
         files: vec![(String::new(), main), ("part".to_owned(), part)],
         frames: String::new(),
     })
+}
+
+/// Whether a function has the bits of a float that may be a NaN. The processor may give another one
+/// than the interpreter has, which is no fault.
+fn shows_nan(f: &Lowered) -> bool {
+    let mut found = false;
+    look(&f.body, &mut |op| {
+        if let OpKind::Builtin { func, args, .. } = &op.kind {
+            let float = |v: &ValueId| match &f.values[v.0 as usize] {
+                Type::Tensor(t) => matches!(t.dtype, Dt::Known(e) if is_float(e)),
+                _ => false,
+            };
+            found |= *func == Builtin::ToBits && args.iter().any(float);
+        }
+    });
+    found && !f.name.ends_with("bits32") && !f.name.ends_with("bits64")
 }
 
 struct Work<'a> {

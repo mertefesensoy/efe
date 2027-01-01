@@ -4,10 +4,13 @@
 
 mod backend_common;
 
+use std::sync::Mutex;
 use std::time::Duration;
 
 use backend_common::program;
-use backend_common::random::{SEEDS, Sample, compile_samples, each, seeds, shrink, wide_sample};
+use backend_common::random::{
+    Case, SEEDS, Sample, compile_samples, each, seeds, shrink, wide_sample,
+};
 use backend_common::results;
 use backend_common::texts::tool;
 use backend_common::well_formed;
@@ -15,6 +18,82 @@ use backend_common::well_formed;
 /// What the lists in `covered.efe` have and no program can: the checker never makes a `bool` of a
 /// number without a type.
 const NEVER: [&str; 1] = ["no adapt bool"];
+
+/// Each report of the runtime (`runtime/fail.efe`) that a checked program can reach: how the name of a
+/// case starts, and what the error has. The variable of a loop over typed numbers is an `i64` if it isn't of
+/// their type, and holds every number of a type with a sign. So nothing gets to `range_first_i64` and
+/// `range_last_i64`.
+const ERRORS: [(&str, &str); 51] = [
+    ("Overflow(I64, \"+\")", "`+` overflows `i64`: "),
+    ("Overflow(I64, \"-\")", "`-` overflows `i64`: "),
+    ("Overflow(I64, \"*\")", "`*` overflows `i64`: "),
+    (
+        "Overflow(I64, \"neg\")",
+        "`-` overflows `i64`: 9223372036854775808 ",
+    ),
+    (
+        "Overflow(I64, \"/\")",
+        "`/` overflows `i64`: 9223372036854775808 ",
+    ),
+    (
+        "Overflow(I64, \"abs\")",
+        "`abs` overflows `i64`: 9223372036854775808 ",
+    ),
+    ("Overflow(I64, \"**\")", "`**` overflows `i64`: "),
+    ("Overflow(U64, \"+\")", "`+` overflows `u64`: "),
+    ("Overflow(U64, \"-\")", "`-` overflows `u64`: -"),
+    ("Overflow(U64, \"*\")", "`*` overflows `u64`: "),
+    ("Overflow(U64, \"far\")", "` overflows `u64`, which holds "),
+    ("Overflow(U64, \"neg\")", "`-` overflows `u64`: -"),
+    (
+        "Overflow(U64, \"**\")",
+        "`**` overflows `u64`: 18446744073709551616 ",
+    ),
+    ("Overflow(U32, \"*\")", "`*` overflows `u32`: "),
+    ("Overflow(U32, \"far\")", "`*` overflows `u32`: 184467440"),
+    ("Overflow(I4, \"+\")", "`+` overflows `i4`: "),
+    ("Overflow(U16, \"-\")", "`-` overflows `u16`: -"),
+    ("Overflow(I8, \"*\")", "`*` overflows `i8`: "),
+    ("Overflow(U8, \"neg\")", "`-` overflows `u8`: -"),
+    ("Overflow(I8, \"/\")", "`/` overflows `i8`: 128 "),
+    ("Overflow(I16, \"abs\")", "`abs` overflows `i16`: 32768 "),
+    ("Overflow(I32, \"**\")", "`**` overflows `i32`: 2147483648 "),
+    ("LargePower(true)", "`3 ** 100` overflows `i"),
+    ("LargePower(false)", "`3 ** 100` overflows `u"),
+    ("NegativePower", " can't be raised to a negative power: "),
+    ("Zero(\"/\", I64)", "integer division by zero: "),
+    ("Zero(\"%\", I64)", "integer remainder by zero: "),
+    ("Zero(\"/\", I16)", "integer division by zero: "),
+    ("Zero(\"%\", I16)", "integer remainder by zero: "),
+    ("Zero(\"/\", U64)", "integer division by zero: "),
+    ("Zero(\"%\", U64)", "integer remainder by zero: "),
+    ("Convert(I32, true)", " to `i32`, which holds "),
+    ("Convert(I32, false)", " to `i32`, which holds "),
+    ("Convert(U64, true)", " to `u64`, which holds "),
+    ("ConvertUntyped", "can't convert "),
+    ("CutOff(U64)", " to `u64`"),
+    ("NaN", "can't convert NaN to `"),
+    (
+        "NegativeCount(\"<<\")",
+        "a shift count can't be negative: -",
+    ),
+    ("LargeCount(\">>\", Signed)", "shift count "),
+    ("LargeCount(\">>\", Unsigned)", "shift count "),
+    ("LargeCount(\"<<\", Untyped)", "shift count "),
+    ("OpenRange", "a `for` loop needs a range with an end"),
+    ("FirstNumber(U64)", "this range starts at 92233720368547758"),
+    ("LastNumber(U64)", "this range goes to 92233720368547758"),
+    (
+        "FirstNumber(Whole)",
+        "this range starts at 92233720368547758",
+    ),
+    ("LastNumber(Whole)", "this range goes to 92233720368547758"),
+    ("Divided(F32, true)", "can't become `f32`"),
+    ("Divided(F32, false)", "can't become `f32`"),
+    ("Divided(Real, true)", "can't become `a float`"),
+    ("LargeFloat(", " to `f32`, whose largest finite value is "),
+    ("one block more", "too deeply nested: more than 5000 blocks"),
+];
 
 /// The same seed gives the same program on every system.
 #[test]
@@ -33,10 +112,28 @@ fn wide_programs_are_the_same_everywhere() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn wide_programs_end_as_they_have_to() {
+    let all = Mutex::new(Vec::new());
     each(&seeds(), |seed| {
         let sample = wide_sample(seed);
-        sample.guard(|| sample.ends());
+        let ends = sample.guard(|| sample.ends());
+        for (case, end) in sample.cases.iter().zip(ends) {
+            if let Case::Says { what, .. } = case {
+                all.lock().expect("no panic").push((what.clone(), end));
+            }
+        }
     });
+    if seeds().len() < 2 {
+        return;
+    }
+    let all = all.into_inner().expect("no panic");
+    let left: Vec<_> = ERRORS
+        .iter()
+        .filter(|(what, part)| {
+            !all.iter()
+                .any(|(w, e)| w.starts_with(what) && e.contains(part))
+        })
+        .collect();
+    assert!(left.is_empty(), "no case stops with these: {left:#?}");
 }
 
 /// Two seeds in a row have every op and every type that the backend covers.

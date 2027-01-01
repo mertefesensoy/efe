@@ -63,13 +63,16 @@ fn compare(sample: &Sample, text: &str) {
                 let files: Vec<String> = small
                     .files
                     .iter()
-                    .map(|(label, text)| format!("----- {label}.efe, smaller -----\n{text}"))
+                    .map(|(label, text)| {
+                        let name = if label.is_empty() { "main" } else { label };
+                        format!("----- {name}.efe, smaller -----\n{text}")
+                    })
                     .collect();
                 format!("{}\n{}", files.join("\n"), both(&native, &want))
             }
         };
         panic!(
-            "case {case}, {what:?}, differs: {}\n{small}",
+            "case {case}, {what:?}, differs.\n{small}\n----- The whole program -----\n{}",
             both(&native, &want)
         );
     }

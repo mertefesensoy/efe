@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: never
+  PYTHONUTF8: 1
   RUST_VERSION: 1.95.0
   CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
 defaults:
@@ -23,6 +24,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7]
     steps:
@@ -40,6 +42,7 @@ jobs:
           for k in $(seq ${{ matrix.part }} 7 52); do
             what=$(python .github/fault.py "$k")
             if t > out.txt 2>&1; then echo "FAULT $k NOT FOUND: $what"
-            else echo "FAULT $k found: $what"; python .github/small.py out.txt; fi
+            elif grep -q "differs\.$" out.txt; then echo "FAULT $k found by running: $what"; python .github/small.py out.txt || true
+            else echo "FAULT $k breaks the build or a check: $what"; python .github/small.py out.txt || true; fi
             git checkout -q -- compiler runtime
           done
