@@ -71,9 +71,13 @@ const COMPILER: Files = files![
 /// The files of `runtime/` in Efe.
 const RUNTIME: Files = files![
     "runtime",
+    "decimals.efe",
     "fail.efe",
     "floats.efe",
+    "format.efe",
+    "letters.efe",
     "output.efe",
+    "parse.efe",
     "power.efe",
     "print.efe",
     "raw.efe",
@@ -81,6 +85,8 @@ const RUNTIME: Files = files![
     "runtime.efe",
     "shortest.efe",
     "start.efe",
+    "strings.efe",
+    "tens.efe",
     "wide.efe",
 ];
 

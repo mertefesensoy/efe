@@ -1,0 +1,91 @@
+// UTF-8 and UTF-16, a byte or a letter at a time.
+//
+// Plain numbers only, and nothing of `raw`. So the interpreter runs this file too, and a test compares it
+// with the built-in functions for text.
+
+/// What stands after the byte `b`, and before it stood `state`: 0 between two letters, 9 if `b` can't stand
+/// there, and else how the letter goes on.
+///
+/// From 1 to 3, that many bytes are missing, each from 0x80 to 0xBF. From 5 to 8, the next byte has less
+/// room: behind 0xE0 and 0xF0 a letter would have a shorter form, 0xED starts half a pair of UTF-16, and
+/// behind 0xF4 the letters end.
+///
+/// A text is valid if no byte gives 9 and it ends with 0. A letter that is cut by a wrong byte ends before
+/// it, and that byte may start the next one.
+pub fn next(state: u64, b: u64) -> u64 {
+    if state == 0 {
+        if b < 0x80 { return 0; }
+        if b < 0xC2 || b > 0xF4 { return 9; }
+        if b < 0xE0 { return 1; }
+        if b == 0xE0 { return 5; }
+        if b == 0xED { return 6; }
+        if b < 0xF0 { return 2; }
+        if b == 0xF0 { return 7; }
+        if b == 0xF4 { return 8; }
+        return 3;
+    }
+    if b < 0x80 || b > 0xBF { return 9; }
+    if state < 4 { return state - 1; }
+    if state == 5 { return if b < 0xA0 { 9 } else { 1 }; }
+    if state == 6 { return if b < 0xA0 { 1 } else { 9 }; }
+    if state == 7 { return if b < 0x90 { 9 } else { 2 }; }
+    if b < 0x90 { 2 } else { 9 }
+}
+
+/// How many bytes the letter has whose first byte is `b`. The text has to be valid.
+pub fn size(b: u64) -> u64 {
+    if b < 0x80 { return 1; }
+    if b < 0xE0 { return 2; }
+    if b < 0xF0 { 3 } else { 4 }
+}
+
+/// What the first byte of a letter says of its number.
+pub fn first(b: u64) -> u64 {
+    if b < 0x80 { return b; }
+    if b < 0xE0 { return b - 0xC0; }
+    if b < 0xF0 { b - 0xE0 } else { b - 0xF0 }
+}
+
+/// The same with one more byte of the letter.
+pub fn add(letter: u64, b: u64) -> u64 {
+    letter * 64 + b % 64
+}
+
+/// The letter in UTF-16: one unit, or the first one of two plus 2^16 times the second.
+pub fn units(letter: u64) -> u64 {
+    if letter < 0x10000 {
+        return letter;
+    }
+    let rest = letter - 0x10000;
+    0xD800 + rest / 1024 + (0xDC00 + rest % 1024) * 65536
+}
+
+/// How the letter stands in a literal: 0 as it is, 1 as `\u{…}`, and else the byte behind a `\`.
+pub fn escape(letter: u64) -> u64 {
+    if letter == 34 || letter == 92 { return letter; }
+    if letter == 10 { return 110; }
+    if letter == 9 { return 116; }
+    if letter == 13 { return 114; }
+    if letter == 0 { return 48; }
+    if invisible(letter) { 1 } else { 0 }
+}
+
+/// Whether nothing would be seen of the letter: control characters, and those that only say how others
+/// look. They are the ones of `is_invisible` in `crates/efe_lexer/src/chars.rs`.
+fn invisible(letter: u64) -> bool {
+    if letter < 0x300 {
+        return letter < 0x20 || letter >= 0x7F && letter < 0xA0 || letter == 0xAD;
+    }
+    if letter < 0x10000 {
+        return letter == 0x34F || letter == 0x61C || within(letter, 0x180B, 0x180F)
+            || within(letter, 0x200B, 0x200F) || within(letter, 0x202A, 0x202E)
+            || within(letter, 0x2060, 0x2064) || within(letter, 0x2066, 0x206F)
+            || within(letter, 0xFE00, 0xFE0F) || letter == 0xFEFF || within(letter, 0xFFF9, 0xFFFB);
+    }
+    within(letter, 0x13430, 0x1343F) || within(letter, 0x1BCA0, 0x1BCA3) || within(letter, 0x1D173, 0x1D17A)
+        || letter == 0xE0001 || within(letter, 0xE0020, 0xE007F) || within(letter, 0xE0100, 0xE01EF)
+}
+
+fn within(letter: u64, low: u64, high: u64) -> bool {
+    letter >= low && letter <= high
+}

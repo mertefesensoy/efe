@@ -29,17 +29,21 @@ pub fn single(bits: u64) {
 /// Adds the text of a float without a type, whose bits as an `f64` are `bits`. It is shown as an `f32`, or
 /// as an `f64` if it is finite and the `f32` isn't.
 pub fn untyped(bits: u64) {
-    let near = nearest_single(bits);
-    if near % 0x80000000 == 0x7F800000 && bits % 0x8000000000000000 < 0x7FF0000000000000 {
-        double(bits);
+    if fits_single(bits) {
+        single(nearest_single(bits));
     } else {
-        single(near);
+        double(bits);
     }
+}
+
+/// False for a finite `f64` that is an infinity as an `f32`.
+pub fn fits_single(bits: u64) -> bool {
+    nearest_single(bits) % 0x80000000 != 0x7F800000 || bits % 0x8000000000000000 == 0x7FF0000000000000
 }
 
 /// The bits of the `f32` nearest to the `f64` with these bits, and of the even one of two that are equally
 /// near. Past the largest one that is an infinity.
-fn nearest_single(bits: u64) -> u64 {
+pub fn nearest_single(bits: u64) -> u64 {
     let sign = bits / 0x8000000000000000 * 0x80000000;
     let exponent = bits / 0x10000000000000 % 2048;
     let fraction = bits % 0x10000000000000;
