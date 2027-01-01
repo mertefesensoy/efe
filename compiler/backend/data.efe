@@ -205,18 +205,17 @@ fn joined(label: str, by: str) -> str {
 // ----- The tables -----
 
 /// Everything kept so far, for `.rdata`. A table without an entry gets one of zeros,
-/// because a label needs bytes behind it.
-pub fn tables(d: Data) -> str {
+/// because a label needs bytes behind it. `constant` is the count of a constant.
+pub fn tables(d: Data, constant: i64) -> str {
     let mut out = "";
     for i in 0..len(d.texts) {
-        // A `str` object (section 5). Its count of 0 says that it is a constant. After
-        // that come the tag, the address of its type, the length and the capacity. The
-        // type stays 0 until increment 3, since nothing reads it before.
+        // A `str` object (section 5). Its count says that it is a constant. After that come
+        // the tag, the address of its type, the length and the capacity.
         let n = len(d.texts[i]);
-        out = out + f".p2align 4\nstr.{i}:\n  .long 0, 0\n  .quad 0, {n}, {n}\n" + ascii(d.texts[i]);
+        out = out + f".p2align 4\nstr.{i}:\n  .long {constant}, 0\n  .quad type.str\n  .quad {n}, {n}\n" + ascii(d.texts[i]);
     }
     // The type node of `str` (section 4): an object of kind 3 that says nothing more.
-    out = out + ".p2align 4\ntype.str:\n  .long 0, 3\n  .quad 0, 0, 0\n";
+    out = out + f".p2align 4\ntype.str:\n  .long {constant}, 3\n  .quad 0, 0, 0\n";
     let mut places: list[str] = [];
     for p in d.places {
         places = push(places, f"  .long {p.line}, {p.col}, {p.carets}\n");

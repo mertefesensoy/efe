@@ -1,7 +1,7 @@
 # Native code: memory and text
 
 - **Date:** 2027-01-01
-- **Status:** steps 1 and 2 of 5 are implemented, steps 3 to 5 are planned
+- **Status:** steps 1 to 3 of 5 are implemented, steps 4 and 5 are planned
 - **Scope:** `compiler/backend/`, `runtime/`, `crates/efe_cli/src/toolchain.rs`, the tests of the backend
 
 ## 1. Problem / Motivation
@@ -23,11 +23,20 @@ steps for increment 3:
 | `runtime/`, `compiler/backend/count.efe`, `calls.efe` | Step 1: what [the record of the runtime](2027-01-01-runtime-floats-and-texts.md) describes is now in every build. |
 | `compiler/backend/operands.efe` | New. For each op its operands, and whether the op takes or borrows each one. |
 | `compiler/backend/hold.efe` | New. The steps of a function: how each op gets its operands, and what is dropped where. |
-| `compiler/backend/body.efe`, `state.efe` | A function of the program gets its steps. So far nothing is printed from them. |
+| `compiler/backend/body.efe`, `state.efe` | A function of the program gets its steps. From step 3 on it prints them: a count before the op, and the drops behind it, on the way into a region, and on the way out of a loop. |
+| `compiler/backend/count.efe` | Step 3: it prints every step that changes a count. For a test it has another encoding of counts, and the end of a program that looks for objects that are left. |
+| `compiler/backend/texts.efe` | New, step 3. The code of `+`, comparisons, `len`, `index`, slices and patterns on a `str`. |
+| `compiler/backend/data.efe` | Step 3: +8 of a constant text has the address of its type node. |
+| `compiler/backend/facts.efe`, `covered.efe`, `globals.efe`, `program.efe` | Step 3: the ops on texts are covered, and a few lines that only somebody who writes IR by hand can make are refused. |
 | `compiler/backend/facts.efe` | It takes the operands of an op from `operands.efe`, and has no list of its own. |
 | `crates/efe_cli/src/toolchain.rs` | The list of the compiler's files has the two new ones. |
 | `crates/efe_cli/tests/backend_common/steps.rs` | New. The checker of the steps. |
 | `crates/efe_cli/tests/backend_text_holds.rs`, `backend_files/holds.*`, `tools/steps.efe` | New. The tests of the steps. |
+| `crates/efe_cli/tests/backend_run_held.rs`, `backend_common/held.rs`, `backend_files/texts.*` | New, step 3. Programs with texts, by hand and at random. |
+| `crates/efe_cli/tests/backend_common/mod.rs`, `native.rs`, `tools/compile.efe` | Step 3: a program, or with `EFE_COUNTS=other` every program, gets the other encoding of counts. |
+| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | Step 3: a call of `rt.free.object` belongs behind a count that has become 0, and nowhere else. |
+| `crates/efe_cli/tests/backend_run_check.rs` | Step 3: the test of the allocator drops the texts of its table and the table itself at the end, so that the check at exit finds none. All that it checked before is still there. |
+| `README*.md`, `crates/efe_cli/tests/docs.rs` | Step 3: how many programs `main` can build. The test shows which ones they are when it fails. |
 
 ## 3. Implementation Approach
 
@@ -51,6 +60,22 @@ all built-ins, without an arm `_`. So an op without a row is an error of the typ
 Two passes find this. The first goes from the innermost regions outwards, and says of each region what it reads before it
 fills it, what every way through it fills, and whether a way leads to its end. The second goes inwards. At each op it
 knows what is held after it, and from that follow the steps.
+
+**From the steps to the code** (step 3). Each op of a program has its code in this order: the comment, one count more for each
+operand with `Copy`, the code of the op with the store of its result, and behind all of its regions the drops of `after`. A
+`local.get` and a `global.get` read first and count then, since only then the address is in a register. The drops of `enter`
+stand before a region's first op, and those of `leave` behind the label where a loop ends.
+
+**The other encoding of counts** is the first net of [`backend.md`](../self-hosting/backend.md), section 6. A count of n is the
+number 4n + 1 there, and that of a constant -3. Only `count.efe` knows that, so an instruction anywhere else that adds 1 leaves
+a number that isn't 1 more than a multiple of 4. Each change looks at the number first, and ends the program with the status
+97 if it can't be a count. Three more things happen only in this encoding:
+
+- `raw.fresh` counts the objects that live, and `drop` takes one off. At the end the globals are dropped, and if an
+  object is left, the status is 98.
+- `memory.release`, which gives every block back, writes over the whole block first. So whoever reads the object later gets
+  other bytes, and a count that can't be. The backend prints these instructions at the start of that function, so the
+  runtime's source and every normal program stay as they are.
 
 ## 4. Mathematical / Statistical Details
 
@@ -79,6 +104,8 @@ body one after the other.
 
 ## 6. Verification
 
+### Step 2: who holds what
+
 `cargo test --release -p efe_cli --test backend_text_holds -- --include-ignored`
 
 - `nothing_is_left_or_dropped_twice` goes every way through each function of the IR files of the seed's tests, the examples and the
@@ -87,3 +114,33 @@ body one after the other.
 - `the_compiler_s_own_functions` does the first part with the whole compiler.
 - `the_steps_of_each_rule` has the steps of one small function for each rule, in `holds.txt`.
 - `a_variable_that_is_read_before_it_is_set` changes an IR by hand, and the backend refuses it.
+
+**Results of step 2** (commit 2cac4bb):
+
+- All tests pass on both systems ([run 53179929048](https://github.com/mertefesensoy/efe/actions/runs/53179929048)): 1,561 on
+  Linux, and 77 and 76 on Windows.
+- Each of 29 planted faults in `hold.efe`, `operands.efe` and `body.efe` makes a test of `backend_text_holds` fail
+  ([run 53179168652](https://github.com/mertefesensoy/efe/actions/runs/53179168652)). Among them are the left side of an
+  `and_then` that is dropped before the region, before the result has its home, not at all past the region or through it, and
+  twice through it. Two of the 29 show only in one place: a binding that nothing reads, only in the compiler's own functions,
+  and a loop that holds a range in the frame, only in `holds.txt`.
+- **Against the model of the rules,** a program in Python by somebody else, which has its own way to the held sets: 186,690 steps in
+  1,071 functions of 47 IR files are the same, the compiler's own among them, and none differs. Before the left side of an `and_then`
+  was decided, three did.
+
+### Step 3: texts that live
+
+`cargo test --release -p efe_cli --test backend_run_held -- --include-ignored`, and all native tests with the other encoding:
+`EFE_COUNTS=other cargo test --release -p efe_cli --test 'backend_run*' -- --include-ignored`
+**Goldens that changed,** each line read:
+
+| Golden | What changed | Why |
+|---|---|---|
+| `flow.s` | `fn.flow.text`: a count for the `s` that a side of the `if` gives while the other still reads it, and a drop on each side for what only the other one reads | `s` is no constant there |
+| | `fn.flow.show`: a drop behind two `print`s for the texts that calls gave | They were read for the last time |
+| | `fn.flow.t_is_wanted`, `fn.flow.variables`: only other numbers of labels | They stand behind |
+| `globals.s` | `fn.seven`, `fn.print_all`: the drop of the parameter. `fn.main`, `fn.NOTHING$20$init`: a count for the text that they read from a global, and in `main` its drop | As above |
+| | `fn.BIG$20$init`: only other numbers of labels | It stands behind |
+| `match.s` | `fn.nothing`: the drop of the parameter in the arm, and no load of a value that no pattern looks at. `fn.main`: a drop behind a `print` | As above |
+| `texts.s` | New | |
+| `primes.exe` | The same size, another hash | +8 of each constant text has the address of its type node |

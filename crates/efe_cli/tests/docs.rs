@@ -459,6 +459,10 @@ fn builds(dir: &Path, name: &str) -> Option<bool> {
         ),
         other => panic!("{name}: `efe build` ended with {other:?}: {said}"),
     }
+    if out.status.success() {
+        // A test that fails shows which ones they are.
+        println!("built: {} in {}", name, dir.display());
+    }
     Some(out.status.success())
 }
 
@@ -517,7 +521,7 @@ fn the_start_page_says_what_efe_build_covers() {
     std::fs::create_dir_all(&folder).expect("make a folder");
     std::fs::write(
         folder.join("app.efe"),
-        "fn main() {\n    print(len(\"a\"));\n}\n",
+        "fn main() {\n    print(exp(1.0));\n}\n",
     )
     .expect("write");
     let out = Command::new(env!("CARGO_BIN_EXE_efe"))
