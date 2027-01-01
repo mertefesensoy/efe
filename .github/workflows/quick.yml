@@ -36,23 +36,14 @@ jobs:
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-      - name: Build both
+      - name: The tests of the patch, with the repairs
+        run: cargo test --release --locked -p efe_lexer -p efe_parser -p efe_cli --no-fail-fast --test positions --test strings --test fuzz --test exprs --test recovery --test fuzz_folder 2>&1 | grep -a 'test result\|FAILED\|panicked\|Running\|error'
+      - name: workflows.rs with the changed fuzz.yml
         run: |
-          git worktree add -q ../old fe66f4aec88a014faf6fb0e794d20810e54ec71b
-          git worktree add -q ../new 7353136
-          for v in old new; do
-            mkdir -p ../$v/crates/efe_parser/examples
-            cp g2check/g2dump.rs ../$v/crates/efe_parser/examples/
-            (cd ../$v && cargo build --release --locked -p efe_parser --example g2dump)
-            cp ../$v/target/release/examples/g2dump ../$v.exe
-          done
-          # Both read the same files: those of the newer version, without what was put there just now.
-          git worktree add -q ../texts 7353136
-      - name: Read all texts with both
+          git checkout -q 7353136 -- .github/workflows/quick.yml
+          cargo test --release --locked -p efe_cli --test workflows 2>&1 | grep -a 'test result\|FAILED\|panicked\|error\|yml:'
+      - name: The placeholder one character too early
         run: |
-          cd ..
-          for v in old new; do time ./$v.exe hash texts > $v.hash; done
-      - name: Compare
-        run: |
-          cd ..
-          python3 -I efe/g2check/compare.py ./old.exe ./new.exe texts
+          sed -i 's/sub.from = base + start;/sub.from = base + start - 1;/' crates/efe_parser/src/parser/exprs.rs
+          git diff --stat -- crates
+          cargo test --release --locked -p efe_parser --test exprs 2>&1 | grep -a 'test result\|FAILED\|panicked' || true

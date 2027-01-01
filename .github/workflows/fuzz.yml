@@ -82,7 +82,7 @@ jobs:
           export CARGO_NET_OFFLINE=true
           for found in fuzz/artifacts/parser/*; do
             [ -f "$found" ] || continue
-            timeout 900 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=300 || true
+            timeout 900 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=300 -timeout=10 || true
           done
           # Each step on the way left a file. Only the smallest is of use.
           find fuzz/artifacts -name 'minimized-from-*' -printf '%s %p\n' | sort -n | tail -n +2 | cut -d ' ' -f 2- | xargs -r rm
@@ -100,9 +100,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
       # A run adds thousands of files, and most reach nothing that another one doesn't. If this fails, all of
-      # them stay.
+      # them stay. Not after a finding: it would also drop each input that reaches the fault.
       - name: Drop the inputs that add nothing
-        if: ${{ !cancelled() }}
         run: |
           export CARGO_NET_OFFLINE=true
           cargo fuzz cmin --sanitizer none parser fuzz/corpus/parser -- -max_len=8192 || true

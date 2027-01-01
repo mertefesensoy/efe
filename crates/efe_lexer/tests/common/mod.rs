@@ -216,7 +216,7 @@ pub fn check_invariants(src: &str, out: &LexOutput<'_>) {
                     efe_lexer::FStrPart::Hole { start, end, spec } => {
                         assert_eq!(raw.get(start - 1..start), Some("{"), "{raw:?}");
                         assert!(
-                            efe_lexer::lex(&raw[start..end]).errors.is_empty(),
+                            efe_lexer::lex_part(&raw[start..end]).errors.is_empty(),
                             "{raw:?}"
                         );
                         at = spec.map_or(end, |(_, b)| b) + 1;

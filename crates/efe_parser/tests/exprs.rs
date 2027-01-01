@@ -534,6 +534,30 @@ fn a_hole_without_a_value_keeps_its_place() {
     }
 }
 
+/// The placeholder for a missing value stands exactly where its hole's text begins.
+#[test]
+fn a_missing_value_begins_where_its_hole_begins() {
+    use efe_parser::{ExprKind, InterpPart, ItemKind, Span};
+    for (src, at) in [
+        ("let s = f\"ab{;}\";", 13),
+        ("let s = f\"{x} {let y}\";", 15),
+        ("let s = f\"ab{///x}\";", 13),
+        ("\u{FEFF}let s = f\"\u{e9}{)}\";", 16),
+    ] {
+        let out = common::parsed(src);
+        let ItemKind::Const(decl) = &out.file.items[0].kind else {
+            panic!("{src:?}")
+        };
+        let ExprKind::Interp(parts) = &decl.value.kind else {
+            panic!("{src:?}")
+        };
+        let Some(InterpPart::Hole { expr, .. }) = parts.last() else {
+            panic!("{src:?}")
+        };
+        assert_eq!(expr.span, Span::new(at, at), "{src:?}");
+    }
+}
+
 /// Before, Efe skipped a byte order mark at the start of a hole and accepted the program.
 #[test]
 fn a_hole_may_not_start_with_a_byte_order_mark() {

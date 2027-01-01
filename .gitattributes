@@ -2,3 +2,5 @@
 # Windows. The lexer tests compare byte offsets inside examples/*.efe, so a silent
 # CRLF conversion on checkout would shift every span after the first line.
 * text=auto eol=lf
+# What the fuzzing found keeps every byte: a finding can need a CR.
+fuzz/found/* -text

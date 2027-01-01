@@ -132,6 +132,16 @@ fn only_the_parser_is_fuzzed() {
     assert_eq!(files, ["parser.rs"], "see docs/security/fuzzing.md first");
 }
 
+/// Git would change a CR LF in a finding to LF, and then it might find nothing any more.
+#[test]
+fn a_finding_keeps_every_byte() {
+    assert!(
+        read(".gitattributes")
+            .lines()
+            .any(|l| l == "fuzz/found/* -text")
+    );
+}
+
 /// Each change of a lock file gives its error.
 #[test]
 fn each_change_of_a_lock_file_is_found() {
