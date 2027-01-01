@@ -22,7 +22,7 @@ Nobody had written down who could attack Efe and what protects against it. Three
 | `.github/workflows/ci.yml`, `quick.yml`, `llvm-mc.yml` | Each action is named by its commit, each job by its rights. No checkout leaves a token behind |
 | `.github/workflows/release.yml` | The same. The new job `attest` signs the origin of each file. `draft` checks each proof first, and afterwards that the draft is complete. The new job `unreleased` stops a second run for a version that is out. The long tests of the backend run for all files `backend_run*` and `backend_text*` |
 | `crates/efe_cli/tests/workflows.rs` | New: fails for everything in a workflow that isn't on its lists |
-| `crates/efe_cli/tests/workflows/held-jobs.txt` | New: the four jobs that decide what is signed and offered, word for word |
+| `crates/efe_cli/tests/workflows/held-jobs.txt` | New: every job of `release.yml`, word for word |
 
 ## 3. Implementation Approach
 
@@ -38,13 +38,16 @@ few forms that our files use. It doesn't search for bad forms: each key, action,
 can't read is an error. Its first version looked only at the lines with `uses` and `permissions`. An independent check got past it in several ways, such as a lone carriage
 return in a comment, which ends a line in YAML and not in Rust.
 
-**Four jobs are held word for word.** No list can say whether a command in `run:` is harmless. So the test compares `check`, `unreleased`, `attest` and
-`draft` with a text beside it. Comments of YAML and the commits of the actions are left out of it. Comments in a command count, because one behind a `\` cuts the command off.
-For the other jobs the test can't see what a command does. They can only read.
+**Every job of `release.yml` is held word for word.** No list can say whether a command in `run:` is harmless. So the test compares all seven jobs with a text beside it, and another
+job in that file is an error: `together` signs nothing, but it collects the files that are signed. Comments of YAML are left out. Comments in a command count, because one behind a
+`\` cuts the command off. The commits of the actions aren't in that text, because the list of actions has them for all workflows. What starts a release and the block
+`concurrency` are compared too. The scripts in `release/` aren't. In the other workflows the test can't see what a command does. Their jobs can only read.
 
 **No incomplete draft, as far as the workflow can help it.** `gh release create --draft` leaves the draft behind when an upload fails (read: its source at v2.108.0), and a published release can't be completed
 later. So `draft` compares the names and sizes at GitHub with its files, and deletes the draft if they differ. It deletes only a draft of this tag that GitHub's own
-account for workflows made, and only if this run had begun to make one. Before that, it has made sure that there was none. If the deletion fails too, the run
+account for workflows made, and only if this run had begun to make one. In both steps a call that fails, also after a part of the answer, means "not yet". The first
+look, before the draft is made, stops at any error. GitHub also gives a SHA-256 of each file (`digest`, seen for 0.1.0). Comparing that would be stronger than sizes.
+Nobody has seen yet whether a draft has it. Before that, it has made sure that there was none. If the deletion fails too, the run
 says that somebody has to delete the draft by hand.
 
 **A version that is out isn't signed again.** "Re-run all jobs" builds new bytes. Without `unreleased` they would be signed before `draft` sees that the version is out. It is a job of its
@@ -71,7 +74,8 @@ None. The change is purely structural.
 - **The signing wasn't tried out.** For a public repository each signature stays in a public log for ever. One for a file that is no release would only
   confuse.
 - **No Dependabot.** It would open pull requests by itself. Whether it may is the owner's choice.
-- **A comment with the version and no list of hashes in the test.** A list would be a second place to change, and it wouldn't show either whether a hash is right.
+- **The commits of the actions are on a list in the test.** It is a second place to change, and it can't show whether a hash is right. But a job that is held word for word would be worth
+  little if its action could become another one without a word. A commit of a fork can be reached under the name of the original.
 
 ## 6. Verification
 

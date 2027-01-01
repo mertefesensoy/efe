@@ -5,8 +5,8 @@
 # In a pull request that changes these files, everything runs but `unreleased`, `attest` and `draft`, so
 # mistakes show before the tag. A pull request never makes a proof of origin, a draft or a release.
 #
-# crates/efe_cli/tests/workflows/held-jobs.txt has the four jobs that decide what is signed and offered,
-# word for word. Whoever changes one of them changes it there too.
+# crates/efe_cli/tests/workflows/held-jobs.txt has every job of this file, word for word. Whoever changes
+# one of them changes it there too.
 name: release
 
 on:
@@ -286,14 +286,16 @@ jobs:
             cat ../built.txt
             exit 1
           fi
-          # GitHub may need a moment to show them.
+          # GitHub may need a moment to show them, and a call that fails only means "not yet".
           for wait in 0 5 10 20 40; do
             sleep "$wait"
-            gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft)
-              | .assets[] | "\(.name) \(.size) \(.state)"' | sort > ../there.txt
-            if diff ../built.txt ../there.txt; then exit 0; fi
+            if gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft)
+              | .assets[] | "\(.name) \(.size) \(.state)"' > ../answer.txt; then
+              sort ../answer.txt > ../there.txt
+              if diff ../built.txt ../there.txt; then exit 0; fi
+            fi
           done
-          echo "error: the draft doesn't have exactly the files that were built"
+          echo "error: GitHub didn't show exactly the files that were built, or didn't answer"
           exit 1
       - name: Delete an incomplete draft
         if: (failure() || cancelled()) && steps.make.outputs.started == 'yes'
@@ -301,10 +303,19 @@ jobs:
           echo "If this step fails too, delete the draft of $TAG by hand, before anybody publishes it."
           for wait in 0 5 10 20 40; do
             sleep "$wait"
-            gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft
-              and .author.login == "github-actions[bot]") | .id' > drafts.txt
-            if [ -s drafts.txt ]; then break; fi
+            # A call that fails says nothing about drafts, even if it has printed some.
+            if gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG and .draft
+              and .author.login == "github-actions[bot]") | .id' > drafts.txt; then
+              answer=yes
+              if [ -s drafts.txt ]; then break; fi
+            else
+              answer=no
+            fi
           done
+          if [ "$answer" = no ]; then
+            echo "error: GitHub didn't answer, so a draft of $TAG can still be there. Look at the page of releases."
+            exit 1
+          fi
           if [ ! -s drafts.txt ]; then
             echo "error: GitHub shows no draft of $TAG. Look at the page of releases whether there is one."
             exit 1

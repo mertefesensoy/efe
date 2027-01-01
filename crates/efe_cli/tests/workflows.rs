@@ -6,18 +6,20 @@
 //! way to write a line, another key, action, event, machine, variable or expression. So a new
 //! thing in a workflow needs a line here too, and somebody has to think about it. In short:
 //!
-//! - **Every `uses:` names an action of [`ACTIONS`] by a full commit hash,** with its version as a comment.
-//!   A tag like `v7` can be moved to other code, and a commit hash can't.
+//! - **Every `uses:` names an action of [`ACTIONS`] by the commit hash that stands there,** with its version as
+//!   a comment. A tag like `v7` can be moved to other code, and a commit hash can't.
 //! - **Every workflow starts without rights,** and every job names its own, each with a reason. A
 //!   right that is more than reading the repository stands in [`MORE`] too.
 //! - **Every checkout leaves no token behind** in the folder where the tests run.
-//! - **The jobs of [`HELD`] are held word for word.** They decide what is signed and offered as a release.
+//! - **Every job of `release.yml` is held word for word** in `workflows/held-jobs.txt`, and no other job may
+//!   stand in that file. They make, sign and offer the files of a release.
 //!
 //! **What it can't see:**
 //!
-//! - **What a command in `run:` does.** It can download something and start it, in a container too. Only the held
-//!   jobs are safe from that, because every word of them is compared. In the others the small rights limit the harm.
-//! - Whether a hash belongs to the version in its comment. `docs/security/workflows.md` says how to check that.
+//! - **What a command in `run:` does.** It can download something and start it, in a container too, or use a
+//!   text that a stranger wrote, such as `$GITHUB_HEAD_REF`. In `release.yml` every change of a command is an error.
+//!   In the other workflows the small rights limit the harm.
+//! - Whether a hash in [`ACTIONS`] belongs to its version. `docs/security/workflows.md` says how to check that.
 //! - What a script of the repository does, and what an action does.
 //! - Whether GitHub reads a file as this test does. So the test takes few forms, and only plain ones.
 
@@ -34,22 +36,67 @@ const MORE: [(&str, &str, &str); 5] = [
     ("release.yml", "draft", "attestations: read"),
 ];
 
-/// The jobs of `release.yml` that have to be exactly as `workflows/held-jobs.txt` says, in this order.
-const HELD: [&str; 4] = ["check", "unreleased", "attest", "draft"];
+/// The jobs of `release.yml`. They have to be exactly as `workflows/held-jobs.txt` says, in this order.
+const HELD: [&str; 7] = [
+    "check",
+    "unreleased",
+    "zip",
+    "ubuntu-22-04",
+    "together",
+    "attest",
+    "draft",
+];
 const HELD_TEXT: &str = include_str!("workflows/held-jobs.txt");
 
-/// The actions, each with what may stand under its `with:`.
-const ACTIONS: [(&str, &[&str]); 4] = [
-    ("actions/checkout", &["fetch-depth", "persist-credentials"]),
-    (
-        "actions/upload-artifact",
-        &["name", "path", "if-no-files-found", "retention-days"],
-    ),
-    (
-        "actions/download-artifact",
-        &["name", "pattern", "path", "merge-multiple"],
-    ),
-    ("actions/attest", &["subject-path"]),
+/// What starts a release. Any other trigger could start one without a tag.
+const RELEASE_PUSH: [&str; 2] = ["  push:", "    tags: ['v*']"];
+
+/// One group for everything would let a pull request cancel the run of a tag.
+const RELEASE_GROUP: [&str; 3] = [
+    "concurrency:",
+    "  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
+    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+];
+
+/// Stands under every list of errors, for somebody who changes a workflow.
+const HELP: &str = "The lists are in `crates/efe_cli/tests/workflows.rs`. Write values without quotes, \
+    lists of machines as `[a, b]`, longer commands under `run: |`, comments on a line of their own, and \
+    `if:` without `${{ }}`.";
+
+/// An action with the one version and commit that every workflow uses, and with what may stand under
+/// its `with:`.
+struct Action {
+    name: &'static str,
+    version: &'static str,
+    commit: &'static str,
+    with: &'static [&'static str],
+}
+
+static ACTIONS: [Action; 4] = [
+    Action {
+        name: "actions/checkout",
+        version: "v7.0.1",
+        commit: "3d3c42e5aac5ba805825da76410c181273ba90b1",
+        with: &["fetch-depth", "persist-credentials"],
+    },
+    Action {
+        name: "actions/upload-artifact",
+        version: "v7.0.2",
+        commit: "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+        with: &["name", "path", "if-no-files-found", "retention-days"],
+    },
+    Action {
+        name: "actions/download-artifact",
+        version: "v8.0.2",
+        commit: "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+        with: &["name", "pattern", "path", "merge-multiple"],
+    },
+    Action {
+        name: "actions/attest",
+        version: "v4.2.2",
+        commit: "1e69f48acb82d1966a394da916b4c1698aa569d6",
+        with: &["subject-path"],
+    },
 ];
 
 /// The events that start a workflow. Others, like `pull_request_target`, can give something that a
@@ -72,10 +119,9 @@ const MACHINES: [&str; 8] = [
 ];
 
 /// The variables. Some others, like `BASH_ENV`, would run code in every step.
-const VARIABLES: [&str; 13] = [
+const VARIABLES: [&str; 12] = [
     "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS",
     "CARGO_TERM_COLOR",
-    "EFE_BLESS",
     "EFE_LLVM_MC",
     "GH_REPO",
     "GH_TOKEN",
@@ -87,6 +133,10 @@ const VARIABLES: [&str; 13] = [
     "TAG",
     "TARGET",
 ];
+
+/// With `EFE_BLESS` the tests rewrite their expected files and don't compare them. So only this step of
+/// this workflow may have it.
+const BLESS: (&str, &str) = ("quick.yml", "What the expected files would be now");
 
 /// What may stand in `${{ … }}` outside `run:`, besides `matrix.…`. Inside `run:` only `matrix.…` may:
 /// GitHub puts the value into the script before the shell reads it, so a title of a pull request
@@ -309,9 +359,6 @@ fn tree(lines: &mut Peekable<IntoIter<Node>>, column: usize, wrong: &mut Vec<Str
         }
         if node.value.is_empty() {
             node.under = tree(lines, column + 2, wrong);
-            if node.under.is_empty() && node.key != "pull_request" {
-                wrong.push(format!("line {line}: `{}` says nothing", node.key));
-            }
         }
         out.push(node);
     }
@@ -346,6 +393,16 @@ fn show(node: &Node, out: &mut Vec<String>) {
 
 // ---- The rules ----
 
+/// A key with nothing behind it and nothing under it.
+fn empty_problems(node: &Node, wrong: &mut Vec<String>) {
+    if node.value.is_empty() && node.under.is_empty() {
+        wrong.push(format!("line {}: `{}` says nothing", node.line, node.key));
+    }
+    for child in &node.under {
+        empty_problems(child, wrong);
+    }
+}
+
 /// Every key of `nodes` has to be one of `known`.
 fn only(place: &str, nodes: &[Node], known: &[&str], wrong: &mut Vec<String>) {
     for node in nodes.iter().filter(|n| !known.contains(&n.key.as_str())) {
@@ -361,9 +418,9 @@ fn action_problem(value: &str, comment: &str) -> Option<&'static str> {
     let Some((name, commit)) = value.split_once('@') else {
         return Some("no commit is named");
     };
-    if !ACTIONS.iter().any(|a| a.0 == name) {
+    let Some(action) = ACTIONS.iter().find(|a| a.name == name) else {
         return Some("this isn't an action of our list");
-    }
+    };
     let digit = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
     if commit.len() != 40 || !commit.chars().all(digit) {
         return Some("this isn't a full commit hash, which has 40 digits");
@@ -373,15 +430,23 @@ fn action_problem(value: &str, comment: &str) -> Option<&'static str> {
     if numbers.len() != 3 || !numbers.iter().all(number) {
         return Some("this isn't a whole version, as in `# v1.2.3`");
     }
+    if commit != action.commit || comment != action.version {
+        return Some("`ACTIONS` has another commit or version for this action");
+    }
     None
 }
 
-fn step_problems(job: &str, step: &Node, wrong: &mut Vec<String>) {
+fn step_problems(file: &str, job: &str, step: &Node, wrong: &mut Vec<String>) {
     let line = step.line;
     let place = format!("a step of {job}");
     let known = ["name", "id", "if", "uses", "with", "env", "run"];
     only(&place, &step.under, &known, wrong);
-    only(&place, step.under("env"), &VARIABLES, wrong);
+    let blesses = (file, step.value("name")) == BLESS;
+    for variable in step.under("env") {
+        if !(blesses && variable.key == "EFE_BLESS") {
+            only(&place, std::slice::from_ref(variable), &VARIABLES, wrong);
+        }
+    }
     let Some(action) = step.get("uses") else {
         if step.get("run").is_none() {
             wrong.push(format!("line {line}: {place} has neither `uses` nor `run`"));
@@ -395,8 +460,8 @@ fn step_problems(job: &str, step: &Node, wrong: &mut Vec<String>) {
         wrong.push(format!("line {}: {why}: `{}`", action.line, action.value));
     }
     let name = action.value.split('@').next().unwrap_or("");
-    if let Some((_, known)) = ACTIONS.iter().find(|a| a.0 == name) {
-        only(name, step.under("with"), known, wrong);
+    if let Some(action) = ACTIONS.iter().find(|a| a.name == name) {
+        only(name, step.under("with"), action.with, wrong);
     }
     let with = step.get("with");
     if name == "actions/checkout" && with.map_or("", |w| w.value("persist-credentials")) != "false"
@@ -480,13 +545,25 @@ fn job_problems(file: &str, job: &Node, wrong: &mut Vec<String>) {
             }
         }
         systems(matrix, &mut machines);
+        let mut shown = Vec::new();
+        show(matrix, &mut shown);
+        // A command may use `matrix.…`, so nothing from outside may get into it.
+        if let Some(line) = shown.iter().find(|l| l.contains("${{")) {
+            wrong.push(format!(
+                "{name}: an expression in the matrix: `{}`",
+                line.trim()
+            ));
+        }
     }
     let machine = job.value("runs-on");
     if machine != "${{ matrix.os }}" {
         machines.push(machine);
     }
-    if machines.is_empty() {
-        wrong.push(format!("{name}: no machine is named"));
+    if machines.is_empty() || machines.contains(&"") {
+        wrong.push(format!(
+            "{name}: the machine has to stand in the line of `runs-on:` or `os:`"
+        ));
+        machines.retain(|m| !m.is_empty());
     }
     for machine in machines.iter().filter(|m| !MACHINES.contains(m)) {
         wrong.push(format!(
@@ -498,7 +575,7 @@ fn job_problems(file: &str, job: &Node, wrong: &mut Vec<String>) {
         wrong.push(format!("{name}: there are no steps"));
     }
     for step in job.under("steps") {
-        step_problems(name, step, wrong);
+        step_problems(file, name, step, wrong);
     }
 }
 
@@ -533,6 +610,16 @@ fn held_problem(top: &Node) -> Option<String> {
         if let Some(job) = top.get("jobs").and_then(|jobs| jobs.get(name)) {
             show(job, &mut have);
         }
+    }
+    if let Some(job) = top
+        .under("jobs")
+        .iter()
+        .find(|j| !HELD.contains(&j.key.as_str()))
+    {
+        return Some(format!(
+            "the job `{}` isn't in tests/workflows/held-jobs.txt",
+            job.key
+        ));
     }
     let want: Vec<&str> = HELD_TEXT.lines().collect();
     if have == want {
@@ -580,8 +667,20 @@ fn workflow_problems(file: &str, text: &str) -> Vec<String> {
     for event in top.under("on") {
         match EVENTS.iter().find(|e| e.0 == event.key) {
             Some((name, known)) => only(name, &event.under, known, &mut wrong),
-            None => wrong.push(format!("it starts on `{}`", event.key)),
+            None => wrong.push(format!(
+                "it starts on `{}`, which isn't on our list of events",
+                event.key
+            )),
         }
+        if event.key == "push" && event.under.is_empty() {
+            wrong.push("it starts on every `push`: name the branches or tags".to_owned());
+        }
+        for child in &event.under {
+            empty_problems(child, &mut wrong);
+        }
+    }
+    for node in top.under.iter().filter(|n| n.key != "on") {
+        empty_problems(node, &mut wrong);
     }
     if top.value("permissions") != "{}" {
         wrong.push("the file has to start without rights: `permissions: {}`".to_owned());
@@ -620,8 +719,15 @@ fn workflow_problems(file: &str, text: &str) -> Vec<String> {
         if let Some(push) = top.get("on").and_then(|on| on.get("push")) {
             show(push, &mut shown);
         }
-        if shown != ["  push:", "    tags: ['v*']"] {
+        if shown != RELEASE_PUSH {
             wrong.push("only the tag of a version may start a release".to_owned());
+        }
+        let mut shown = Vec::new();
+        if let Some(group) = top.get("concurrency") {
+            show(group, &mut shown);
+        }
+        if shown != RELEASE_GROUP {
+            wrong.push("`concurrency:` of a release isn't what `RELEASE_GROUP` says".to_owned());
         }
     }
     wrong
@@ -649,7 +755,7 @@ fn every_workflow_has_only_what_is_on_the_lists() {
             ));
         }
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(wrong.is_empty(), "{}\n\n{HELP}", wrong.join("\n"));
     for file in ["ci.yml", "release.yml"] {
         assert!(workflows.iter().any(|w| w == file), "{file} wasn't found");
     }
@@ -719,6 +825,7 @@ fn each_wrong_line_gives_its_error() {
     let listed = "isn't an action of our list";
     let hash = "isn't a full commit hash";
     let version = "isn't a whole version";
+    let other = "has another commit or version";
     let machine = "isn't a machine of GitHub's";
     let place = "isn't on our list for this place";
     let job = "    permissions:\n      contents: read # to check out the repository\n";
@@ -765,6 +872,21 @@ fn each_wrong_line_gives_its_error() {
                 "on: [push, workflow_run]\n",
                 "a line for each event",
             ),
+            (
+                "  pull_request:\n",
+                "  workflow_dispatch:\n",
+                "starts on `workflow_dispatch`",
+            ),
+            (
+                "  push:\n    branches: [main]\n",
+                "  push:\n",
+                "starts on every `push`",
+            ),
+            (
+                "    branches: [main]\n",
+                "    branches:\n",
+                "`branches` says nothing",
+            ),
             // The actions.
             ("actions/checkout", "some/thing", listed),
             ("actions/checkout", "Actions/checkout", listed),
@@ -778,6 +900,8 @@ fn each_wrong_line_gives_its_error() {
             (" # v7.0.1", "", version),
             (" # v7.0.1", " # v7", version),
             (" # v7.0.1", " # newest", version),
+            (" # v7.0.1", " # v7.0.2", other),
+            ("90b1 #", "90b2 #", other),
             (
                 "@3d3c42e5aac5ba805825da76410c181273ba90b1",
                 "",
@@ -796,6 +920,16 @@ fn each_wrong_line_gives_its_error() {
             ),
             ("${{ matrix.os }}", "self-hosted", machine),
             ("${{ matrix.os }}", "[self-hosted, linux]", machine),
+            (
+                "os: [ubuntu-latest, macos-26]",
+                "os:\n          - ubuntu-latest\n          - macos-26",
+                "has to stand in the line of `runs-on:`",
+            ),
+            (
+                "os: [ubuntu-latest, macos-26]",
+                "os: [ubuntu-latest]\n        part: ${{ github.ref_name }}",
+                "an expression in the matrix",
+            ),
             // Keys that we don't use.
             (
                 "    steps:",
@@ -823,6 +957,7 @@ fn each_wrong_line_gives_its_error() {
                 "has `shell`",
             ),
             ("NAME: $", "BASH_ENV: $", "has `BASH_ENV`"),
+            ("NAME: $", "EFE_BLESS: $", "has `EFE_BLESS`"),
             // Expressions.
             ("echo", "echo ${{ github.event.pull_request.title }}", place),
             (
@@ -873,7 +1008,7 @@ fn each_wrong_line_gives_its_error() {
     assert_eq!(workflow_problems("x.yml", &windows), Vec::<String>::new());
 }
 
-/// The same with the real file, for what signs and offers a release.
+/// The same with the real file, for everything that makes, signs and offers a release.
 #[test]
 fn each_change_of_a_held_job_is_found() {
     let path = github().join("workflows/release.yml");
@@ -886,6 +1021,9 @@ fn each_change_of_a_held_job_is_found() {
          with:\n          persist-credentials: false\n      - run: bash release/together.sh\n";
     let before_proofs = "      # The command of docs/security";
     let before_signing = "      # It says which workflow";
+    let before_draft = "@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          \
+         name: release\n      # The command of docs/security";
+    let other = "has another commit or version";
     let wrong = missed(
         "release.yml",
         &text,
@@ -935,6 +1073,53 @@ fn each_change_of_a_held_job_is_found() {
                 held,
             ),
             ("outputs.started == 'yes'", "outputs.started == 'no'", held),
+            // Another commit of an action, with the same version behind it.
+            ("checkout@3d3c42e5", "checkout@3d3c42e6", other),
+            ("attest@1e69f48a", "attest@1e69f48b", other),
+            (
+                before_draft,
+                before_draft.replace("@9000827c", "@9000827d").as_str(),
+                other,
+            ),
+            // The jobs that make the files.
+            (
+                "      - run: bash release/together.sh\n",
+                "      - run: bash release/together.sh\n      - run: curl -o release-files/x https://example.org/x\n",
+                held,
+            ),
+            (
+                "  attest:\n",
+                "  more:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read # to help\n    steps:\n      \
+                 - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          \
+                 name: zip-zzz\n          path: dist\n  attest:\n",
+                "the job `more` isn't in",
+            ),
+            (
+                "          $INSIDE cargo test --release --locked --workspace --no-fail-fast --target \"$TARGET\"\n",
+                "",
+                held,
+            ),
+            (
+                "          bash release/test-zip.sh linux-x86_64\n",
+                "",
+                held,
+            ),
+            // What belongs to the whole file.
+            (
+                "  CARGO_TERM_COLOR: never\n",
+                "  CARGO_TERM_COLOR: never\n  EFE_BLESS: 1\n",
+                "has `EFE_BLESS`",
+            ),
+            (
+                "-${{ github.event.pull_request.number || github.run_id }}",
+                "",
+                "`concurrency:` of a release",
+            ),
+            (
+                "            program: efe.exe\n",
+                "            program: ${{ github.ref_name }}\n",
+                "zip: an expression in the matrix",
+            ),
             (
                 "    tags: ['v*']",
                 "    tags: ['v*', 'x*']",
@@ -948,4 +1133,19 @@ fn each_change_of_a_held_job_is_found() {
         ],
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `EFE_BLESS` would make the tests of a whole workflow worthless.
+#[test]
+fn only_one_step_may_rewrite_the_expected_files() {
+    for (file, from) in [
+        ("ci.yml", "  CARGO_TERM_COLOR: always\n"),
+        ("quick.yml", "  CARGO_TERM_COLOR: never\n"),
+    ] {
+        let text = std::fs::read_to_string(github().join("workflows").join(file));
+        let text = text.expect("a workflow").replace("\r\n", "\n");
+        let to = format!("{from}  EFE_BLESS: 1\n");
+        let wrong = missed(file, &text, &[(from, to.as_str(), "has `EFE_BLESS`")]);
+        assert!(wrong.is_empty(), "{file}: {}", wrong.join("\n"));
+    }
 }
