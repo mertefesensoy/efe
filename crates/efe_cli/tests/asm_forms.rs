@@ -232,8 +232,9 @@ fn the_table_of_avx() {
 /// some. The same registers are fine in an SSE instruction.
 #[test]
 fn the_registers_of_avx() {
-    const FAR: [(&str, u32); 4] = [
+    const FAR: [(&str, u32); 5] = [
         ("[r12]", 12),
+        ("[r13]", 13),
         ("[rax + r13*4]", 13),
         ("[r14 + rcx + 8]", 14),
         ("[r15*8]", 15),

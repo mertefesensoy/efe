@@ -66,7 +66,7 @@ for the three places, and `c` fixed for 16 seeds. `k` is odd, so 16 files have e
 - **The limits are parts of the rows, not a check after them.** So the first wrong operand of a line is reported,
   whatever is wrong with it, and the text can't disagree with what is accepted.
 - **`r12` to `r15` are errors in an address with VEX.** `backend.md` says that addresses may use `r8` to `r11`. If a
-  kernel needs more, one number in `encode.takes` changes, and the contract with it.
+  kernel needs more, the limits for the base and the index in `encode.takes` change, the text in `instead`, and the contract with them.
 - **A name can stand in every address,** also where the table's example has none. Section 4 of the contract says what
   an address is, and the table gives only its size.
 - **The numbers are not held to those that the kernels use,** such as 8, 9 and 10 for `vroundps`. The table has `i`
@@ -105,10 +105,16 @@ Everything below ran on GitHub, on Linux.
   The one that no test finds changes nothing: without its condition on W the encoder would write two bytes for a form
   with W and the map `0F`, and the contract has none.
 
+- **An independent check** by somebody who wrote none of it ([run](https://github.com/mertefesensoy/efe/actions/runs/53143291638)). A second
+  encoder, written from the manual's rules, agrees with this one and with `llvm-mc` on 29,400 random lines. All 44 forms with VEX ran on Windows, on one
+  machine, and gave the results worked out in Python, and so did the kernel of `backend.md`. Of its 17 planted faults the tests found 16. The one
+  they missed, `r13` allowed as a base with VEX, has a case in `the_registers_of_avx` now.
+
 **Not covered:**
 
-- No program has run with these instructions. The bytes are LLVM's, and what the kernels compute is a matter of the
-  increment that writes them.
+- Of the 14 SSE forms, only 6 have run in a program. The bytes of all of them are LLVM's. What the kernels compute is a matter of the increment
+  that writes them.
+- `vmovups [rcx], ymm9` is refused, but its error asks for `xmmword ptr […]` where `ymmword ptr […]` would fit.
 - The processor check at startup isn't here. It belongs to the backend and its runtime.
 
 ## 7. Related Docs
