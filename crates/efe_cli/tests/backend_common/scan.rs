@@ -275,9 +275,9 @@ fn bytes(sub: &str) -> i64 {
     sub.strip_prefix("sub rsp, ").and_then(number).unwrap_or(1)
 }
 
-/// Both, for the text of a program: `plain` is the only mark that it has so far.
+/// Both, for the text of a program.
 pub fn program(text: &str) -> Vec<String> {
-    let mut out = scan(text, &["plain"]);
+    let mut out = scan(text, &["count", "plain"]);
     out.extend(ways(text));
     out
 }

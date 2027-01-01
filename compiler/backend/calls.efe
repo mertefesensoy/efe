@@ -67,6 +67,19 @@ let CALLED = [
     Row(name: "fail.adapt_float", args: ["u64", "u64"], result: "()"),
     Row(name: "fail.calls", args: [], result: "()"),
     Row(name: "fail.blocks", args: [], result: "()"),
+    Row(name: "parse.boolean", args: ["u64"], result: "bool"),
+    Row(name: "parse.whole", args: ["u64", "u64"], result: "u64"),
+    Row(name: "parse.float", args: ["u64", "u64"], result: "u64"),
+    Row(name: "format.whole", args: ["u64", "u64", "u64"], result: "()"),
+    Row(name: "format.float", args: ["u64", "u64", "u64"], result: "()"),
+    Row(name: "strings.equal", args: ["u64", "u64"], result: "bool"),
+    Row(name: "strings.less", args: ["u64", "u64"], result: "bool"),
+    Row(name: "offsets.byte", args: ["u64", "u64", "u64"], result: "u64"),
+    Row(name: "texts.join", args: ["u64", "u64"], result: "u64"),
+    Row(name: "texts.slice", args: ["u64", "u64", "u64", "u64", "u64"], result: "u64"),
+    Row(name: "texts.begin", args: [], result: "()"),
+    Row(name: "texts.end", args: [], result: "u64"),
+    Row(name: "texts.padded", args: ["u64", "u64", "bool"], result: "u64"),
     Row(name: "fail.internal", args: ["u64"], result: "()"),
 ];
 
@@ -77,6 +90,8 @@ pub enum Raw {
     Code(lines: str),
     /// A call of the function with this name in `raw.s`, with the arguments on the stack.
     Call(name: str),
+    /// What `count.efe` prints under this name.
+    Count(name: str),
 }
 
 struct Replaced { row: Row; by: Raw; }
@@ -88,10 +103,13 @@ let REPLACED = [
     load("load32", "mov eax, dword ptr [rax]"),
     load("load64", "mov rax, qword ptr [rax]"),
     store("store8", "mov byte ptr [rax], cl"),
+    store("store16", "mov word ptr [rax], cx"),
     store("store32", "mov dword ptr [rax], ecx"),
     store("store64", "mov qword ptr [rax], rcx"),
     address("state", "lea rax, [rip + rt.raw.state]"),
     address("buffer", "lea rax, [rip + rt.raw.buffer]"),
+    address("letters", "lea rax, [rip + rt.raw.letters]"),
+    address("pool", "lea rax, [rip + rt.raw.pool]"),
     address("places", "lea rax, [rip + places.0]"),
     address("lines", "lea rax, [rip + lines.0]"),
     address("files", "lea rax, [rip + files.0]"),
@@ -104,6 +122,16 @@ let REPLACED = [
     stub("std_handle", ["i64"], "u64"),
     stub("write_file", ["u64", "u64", "u64"], "i64"),
     stub("exit", ["u64"], "()"),
+    stub("is_console", ["u64"], "u64"),
+    stub("write_console", ["u64", "u64", "u64"], "i64"),
+    stub("virtual_alloc", ["u64"], "u64"),
+    stub("virtual_free", ["u64"], "()"),
+    // A `str` has the only type node so far.
+    Replaced(row: Row(name: "raw.node", args: ["str"], result: "u64"), by: Raw.Code(lines: "  lea rax, [rip + type.str]\n")),
+    counting("fresh", ["u64", "u64", "u64"], "()"),
+    counting("keep", ["u64"], "()"),
+    counting("drop", ["u64"], "()"),
+    counting("sole", ["u64"], "bool"),
 ];
 
 fn load(name: str, line: str) -> Replaced {
@@ -120,6 +148,10 @@ fn address(name: str, line: str) -> Replaced {
 
 fn stub(name: str, args: list[str], result: str) -> Replaced {
     Replaced(row: Row(name: "raw." + name, args: args, result: result), by: Raw.Call(name: "rt.raw." + name))
+}
+
+fn counting(name: str, args: list[str], result: str) -> Replaced {
+    Replaced(row: Row(name: "raw." + name, args: args, result: result), by: Raw.Count(name: name))
 }
 
 /// True for a function of the module `raw`. **Only the runtime's role has replacements:** in

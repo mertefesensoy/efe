@@ -5,12 +5,16 @@
 //     +16   the handle of stdout, and 0 while an error is reported
 //     +24   the handle that the buffer goes to now
 //     +32   how many bytes the buffer holds
+//     +48   1 if the handle at +24 is a console, which gets UTF-16
 //     +56   0 until an error is reported. Then 1 if what has gone out of the report ends a
 //           line, and 2 if it stands in the middle of one
 //     +64   576 bytes for the digits of a float (`shortest.efe`, `parse.efe`)
+//     +640  0, or the text that the buffer goes to, or 1 if there was no memory for it
 //
 // This file owns the buffer, so it may use `raw.plain`.
 
+import joined;
+import letters;
 import raw;
 import wide;
 
@@ -19,37 +23,93 @@ import wide;
 /// The buffer goes to stdout, which has this handle.
 pub fn to_stdout(handle: u64) {
     raw.store64(raw.state() + 16, handle);
+    to_handle(handle);
+}
+
+fn to_handle(handle: u64) {
     raw.store64(raw.state() + 24, handle);
+    raw.store64(raw.state() + 48, raw.is_console(handle));
+}
+
+/// From here on the buffer goes to a new text, until `collected` gives it back. It is empty before, since each
+/// `print` has all of its values first.
+pub fn collect() {
+    raw.store64(raw.state() + 640, raw.text(""));
+}
+
+/// The text, or 0 if there was no memory for it.
+pub fn collected() -> u64 {
+    flush();
+    let s = raw.load64(raw.state() + 640);
+    raw.store64(raw.state() + 640, 0);
+    if s == 1 { 0 } else { s }
 }
 
 /// Writes what stdout still has, which is something only if a `print` failed halfway. From
 /// here on the buffer goes to stderr, for the report of an error. A second call means that a
 /// check failed in the middle of that report: its unfinished line ends first.
 pub fn to_stderr() {
+    // Nobody sees a text that isn't finished.
+    if raw.load64(raw.state() + 640) != 0 {
+        raw.store64(raw.state() + 640, 0);
+        raw.store64(raw.state() + 32, 0);
+    }
     flush();
+    raw.store64(raw.state() + 32, 0);
     if raw.load64(raw.state() + 56) == 2 {
         byte(10);
         flush();
     }
     raw.store64(raw.state() + 16, 0);
-    raw.store64(raw.state() + 24, raw.std_handle(-12));
+    to_handle(raw.std_handle(-12));
     raw.store64(raw.state() + 56, 1);
 }
 
-/// Writes the buffer, and empties it. If stdout can't be written, that may end the program.
+/// Writes the buffer, and empties it. If stdout can't be written, that may end the program. For a console, up
+/// to 3 bytes of a letter that isn't complete yet stay in it.
 pub fn flush() {
     let n = raw.load64(raw.state() + 32);
+    let collects = raw.load64(raw.state() + 640);
+    if collects != 0 {
+        raw.store64(raw.state() + 32, 0);
+        if collects != 1 {
+            let s = joined.grow(collects, raw.plain(raw.buffer()), n);
+            raw.store64(raw.state() + 640, if s == 0 { 1 } else { s });
+        }
+        return;
+    }
     if n > 0 && raw.load64(raw.state() + 56) != 0 {
         let last = n - 1;
         let ended = raw.load8(raw.plain(raw.buffer()) + last) == 10;
         raw.store64(raw.state() + 56, if ended { 1 } else { 2 });
     }
     raw.store64(raw.state() + 32, 0);
-    let got = write_all(raw.load64(raw.state() + 24), raw.buffer(), n);
+    let mut got: i64 = 1;
+    if raw.load64(raw.state() + 48) == 0 {
+        got = write_all(raw.load64(raw.state() + 24), raw.buffer(), n);
+    } else {
+        let end = complete(n);
+        got = write_letters(raw.load64(raw.state() + 24), raw.buffer(), end);
+        raw.copy(raw.plain(raw.buffer()), raw.plain(raw.buffer()) + end, n - end);
+        raw.store64(raw.state() + 32, n - end);
+    }
     // While an error is reported, nothing more can be said if stderr can't be written.
     if got <= 0 && raw.load64(raw.state() + 16) != 0 {
         no_stdout(got);
     }
+}
+
+/// How many of the first `n` bytes of the buffer are complete letters.
+fn complete(n: u64) -> u64 {
+    let mut start = n;
+    while start > 0 && n - start < 4 {
+        start = start - 1;
+        let b = raw.load8(raw.plain(raw.buffer()) + start);
+        if b < 0x80 || b > 0xBF {
+            return if start + letters.size(b) > n { start } else { n };
+        }
+    }
+    n
 }
 
 /// How many bytes the buffer holds. There is room for at least one more.
@@ -59,7 +119,7 @@ fn used() -> u64 {
         return n;
     }
     flush();
-    0
+    raw.load64(raw.state() + 32)
 }
 
 /// Adds the byte `b`.
@@ -159,6 +219,42 @@ pub fn write_all(handle: u64, at: u64, n: u64) -> i64 {
             return wrote;
         }
         done = done + u64(wrote);
+    }
+    1
+}
+
+/// The same for a console, which gets UTF-16. The bytes are complete letters. They go out in pieces of at most
+/// 8,192 bytes, and no byte becomes more than one unit, so the block has room for each.
+fn write_letters(handle: u64, at: u64, n: u64) -> i64 {
+    let mut done: u64 = 0;
+    while done < n {
+        let most = smaller(n, done + 8189);
+        let mut units: u64 = 0;
+        while done < most {
+            let size = letters.size(raw.load8(raw.plain(at) + done));
+            let mut c = letters.first(raw.load8(raw.plain(at) + done));
+            let mut k: u64 = 1;
+            while k < size {
+                c = letters.add(c, raw.load8(raw.plain(at) + done + k));
+                k = k + 1;
+            }
+            done = done + size;
+            let pair = letters.units(c);
+            raw.store16(raw.plain(raw.letters()) + units * 2, pair);
+            units = units + 1;
+            if pair > 65535 {
+                raw.store16(raw.plain(raw.letters()) + units * 2, pair / 65536);
+                units = units + 1;
+            }
+        }
+        let mut sent: u64 = 0;
+        while sent < units {
+            let wrote = raw.write_console(handle, raw.plain(raw.letters()) + sent * 2, units - sent);
+            if wrote <= 0 {
+                return wrote;
+            }
+            sent = sent + u64(wrote);
+        }
     }
     1
 }

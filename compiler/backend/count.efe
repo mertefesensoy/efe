@@ -1,0 +1,32 @@
+// Every change of an object's count (`backend.md`, section 6). **Nothing else prints an instruction that reads
+// or writes the first 4 bytes of an object.** A count of 0 or less is that of a constant, and never changes.
+
+import backend.state;
+import ir.module as m;
+
+/// Adds what the function `what` of `raw` does with the object that is the first of `args`. What it gives is in
+/// `rax`.
+pub fn printed(s0: state.State, what: str, args: list[m.ValueId]) -> state.State {
+    let mut s = s0;
+    s.code = s.code + state.load("rax", s.values[args[0].n]);
+    if what == "fresh" {
+        s.code = s.code + state.load("rcx", s.values[args[1].n]) + state.load("rdx", s.values[args[2].n])
+            + "  mov dword ptr [rax], 1   # count\n  mov dword ptr [rax + 4], ecx\n  mov qword ptr [rax + 8], rdx\n";
+        return s;
+    }
+    if what == "sole" {
+        s.code = s.code + "  cmp dword ptr [rax], 1   # count\n  sete al\n  movzx eax, al\n";
+        return s;
+    }
+    let after = f".L{s.out.label}";
+    s.out.label = s.out.label + 1;
+    if what == "keep" {
+        s.code = s.code + f"  cmp dword ptr [rax], 0   # count\n  jle {after}\n  add dword ptr [rax], 1   # count\n{after}:\n";
+        return s;
+    }
+    // `drop`: one holder less. At 0 the object is freed.
+    s = state.calling(s, "rt.free.object", 1);
+    s.code = s.code + f"  cmp dword ptr [rax], 0   # count\n  jle {after}\n  sub dword ptr [rax], 1   # count\n"
+        + f"  jne {after}\n  mov qword ptr [rsp], rax\n  call rt.free.object\n{after}:\n";
+    s
+}

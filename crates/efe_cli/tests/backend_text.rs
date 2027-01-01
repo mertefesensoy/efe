@@ -389,7 +389,7 @@ fn raw_touches_no_count() {
 
 /// A mark says that something else has checked the address. So only the file that replaces
 /// a call of `raw` may print `# plain`, and the one with the loop of a stack probe, on that one
-/// line. Until increment 3 nothing prints `# count`.
+/// line. And only `count.efe` may print `# count`.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn marks_stand_in_their_files() {
@@ -418,7 +418,7 @@ fn marks_stand_in_their_files() {
     assert!(!seen.is_empty());
     for (name, mark) in seen {
         assert!(
-            name == "calls.efe" && mark == "plain",
+            name == "calls.efe" && mark == "plain" || name == "count.efe" && mark == "count",
             "`# {mark}` in {name:?}"
         );
     }

@@ -11,7 +11,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use backend_common::native::{WHICH, folder, from_environment, interpreter, output, show, write};
-use backend_common::{Program, assemble, compile_tool, file, objects, program, text};
+use backend_common::{
+    Program, assemble, compile_tool, compile_with, file, program, raw, runtime, text, well_formed,
+};
 use efe_interp::{Options, Stop};
 use efe_ir::Module;
 
@@ -209,7 +211,7 @@ fn random(seed: u64, steps: u64) {
 
 /// `failing` is 0, or Windows has no memory at every call with this rest.
 fn compiled(programs: &[Program], console: bool, failing: u64) -> Vec<String> {
-    let runtime = objects::runtime(&|path, mut text| {
+    let runtime = runtime(&|path, mut text| {
         if path == "memory.efe" && failing > 0 {
             assert_eq!(text.matches("raw.virtual_alloc(").count(), 2);
             text = text.replace("raw.virtual_alloc(", "windows(");
@@ -241,7 +243,7 @@ fn windows(bytes: u64) -> u64 {{
         }
         text + PROBE
     });
-    let mut raw = objects::raw();
+    let mut raw = raw();
     let old = "# +640: the text that the buffer goes to, or 0\n";
     let mut changes = vec![(old, format!("{old}  .zero 72\n"))];
     if console {
@@ -261,11 +263,11 @@ fn windows(bytes: u64) -> u64 {{
         assert_eq!(raw.matches(old).count(), 1, "{old}");
         raw = raw.replace(old, &new);
     }
-    objects::compile_with(&runtime, &raw, programs)
+    compile_with(&runtime, &raw, programs)
 }
 
 fn build(folder: &Path, got: &str) -> PathBuf {
-    objects::well_formed(got);
+    well_formed(got);
     let exe = folder.join("main.exe");
     assert_eq!(assemble(got, Some(&exe)), "");
     exe
@@ -387,7 +389,7 @@ fn errors(test: &str, cases: &[(String, (String, String))]) {
         }
         source += "        _ => {}\n    }\n}\n";
         let got = compiled(&[program(&source)], false, 0).remove(0);
-        objects::well_formed(&got);
+        well_formed(&got);
         let exe = folder(&format!("{test}{k}")).join("main.exe");
         assert_eq!(assemble(&from_environment(&got), Some(&exe)), "");
         for (n, (line, want)) in part.iter().enumerate() {

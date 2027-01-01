@@ -1681,8 +1681,8 @@ fn ends_quietly_without_a_reader() {
     );
     let why = (
         "raw.s",
-        "  call qword ptr [rip + __imp_GetLastError]",
-        "  mov eax, 109",
+        ".L1:\n  call qword ptr [rip + __imp_GetLastError]",
+        ".L1:\n  mov eax, 109",
     );
     let got = with_fault("error-109", &[failed, why]);
     assert_eq!(got, "status Some(0)\na b\n");

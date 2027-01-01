@@ -215,6 +215,8 @@ pub fn tables(d: Data) -> str {
         let n = len(d.texts[i]);
         out = out + f".p2align 4\nstr.{i}:\n  .long 0, 0\n  .quad 0, {n}, {n}\n" + ascii(d.texts[i]);
     }
+    // The type node of `str` (section 4): an object of kind 3 that says nothing more.
+    out = out + ".p2align 4\ntype.str:\n  .long 0, 3\n  .quad 0, 0, 0\n";
     let mut places: list[str] = [];
     for p in d.places {
         places = push(places, f"  .long {p.line}, {p.col}, {p.carets}\n");

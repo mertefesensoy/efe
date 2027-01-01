@@ -15,7 +15,6 @@ pub mod lines;
 #[cfg(windows)]
 pub mod native;
 pub mod nested;
-pub mod objects;
 pub mod planted;
 pub mod random;
 pub mod scan;

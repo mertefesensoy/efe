@@ -1,8 +1,7 @@
 //! Texts that the runtime makes and frees, natively: joining, slices, `str(x)`, format widths, the allocator
 //! below them, and what a console gets.
 //!
-//! **The backend can't print the calls below these functions yet.** `backend_common/objects.rs` adds what is
-//! missing, for these tests alone.
+//! No program makes a text that lives. So the runtime here has a `print` of its own, which calls these functions.
 #![cfg(windows)]
 
 mod backend_common;
@@ -14,7 +13,7 @@ use std::process::{Command, Stdio};
 
 use backend_common::lines::same_lines;
 use backend_common::native::{Cases, WHICH, folder, interpreter, output, show, start, write};
-use backend_common::{Program, assemble, objects, program};
+use backend_common::{Program, assemble, compile_with, program, raw, runtime, well_formed};
 
 /// What the runtime does in place of `print(number)` and `print(text)`. A number is kept, with the four before
 /// it. A text is what the last number says: 1 and 11 wait for a second text.
@@ -195,7 +194,7 @@ fn large() -> u64 {
 
 /// The runtime with the probe, and its `raw.s`.
 fn changed() -> (String, String) {
-    let runtime = objects::runtime(&|path, text| {
+    let runtime = runtime(&|path, text| {
         if path != "print.efe" {
             return text;
         }
@@ -213,7 +212,7 @@ fn changed() -> (String, String) {
         }
         text + PROBE
     });
-    let raw = objects::raw();
+    let raw = raw();
     let old = "# +640: the text that the buffer goes to, or 0\n";
     assert_eq!(raw.matches(old).count(), 1);
     (runtime, raw.replace(old, &format!("{old}  .zero 48\n")))
@@ -221,11 +220,11 @@ fn changed() -> (String, String) {
 
 fn compiled(programs: &[Program]) -> Vec<String> {
     let (runtime, raw) = changed();
-    objects::compile_with(&runtime, &raw, programs)
+    compile_with(&runtime, &raw, programs)
 }
 
 fn build(folder: &Path, got: &str) -> PathBuf {
-    objects::well_formed(got);
+    well_formed(got);
     let exe = folder.join("main.exe");
     assert_eq!(assemble(got, Some(&exe)), "");
     exe
@@ -370,7 +369,7 @@ fn offsets_that_are_wrong() {
         ))
     };
     let got = compiled(&[of(WHICH, true)]).remove(0);
-    objects::well_formed(&got);
+    well_formed(&got);
     let folder = folder("offsets_that_are_wrong");
     let exe = folder.join("main.exe");
     let changed = backend_common::native::from_environment(&got);
@@ -423,8 +422,8 @@ fn blocks_of_memory() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn letters_for_a_console() {
-    let runtime = objects::runtime(&|_, text| text);
-    let mut raw = objects::raw();
+    let runtime = runtime(&|_, text| text);
+    let mut raw = raw();
     for (old, new) in [
         ("  mov eax, 1\n.L11:\n", ".L11:\n  mov eax, 1\n"),
         ("__imp_WriteConsoleW", "__imp_WriteFile"),
@@ -452,7 +451,7 @@ fn letters_for_a_console() {
     }
     source += "    print(1 / zero()); // ä€🦀\n}\n";
     let program = program(&source);
-    let got = objects::compile_with(&runtime, &raw, std::slice::from_ref(&program)).remove(0);
+    let got = compile_with(&runtime, &raw, std::slice::from_ref(&program)).remove(0);
     let folder = folder("letters_for_a_console");
     write(&folder, &program);
     let ran = output(&mut Command::new(build(&folder, &got)));
@@ -494,11 +493,10 @@ fn a_file_beside_a_console() {
         assert!(ran.status.success(), "{}", show(&ran));
         return;
     }
-    let runtime = objects::runtime(&|_, text| text);
+    let runtime = runtime(&|_, text| text);
     let source = "fn zero() -> i64 { 0 }\nfn main() {\n    print(\"ä é € 🦀\");\n    print(1 / zero()); // ä é € 🦀\n}\n";
     let program = program(source);
-    let got =
-        objects::compile_with(&runtime, &objects::raw(), std::slice::from_ref(&program)).remove(0);
+    let got = compile_with(&runtime, &raw(), std::slice::from_ref(&program)).remove(0);
     let folder = folder("a_file_beside_a_console");
     write(&folder, &program);
     let exe = build(&folder, &got);

@@ -16,6 +16,7 @@
 // report skips its frames, and a failed check in it is an internal error (section 9).
 
 import backend.calls as table;
+import backend.count;
 import backend.convert as conversion;
 import backend.facts;
 import backend.floats;
@@ -213,6 +214,7 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
             if table.is_raw(s.role, name) {
                 return match table.replacement(name) {
                     table.Raw.Call(name: stub) => state.store(state.call(s, stub, args), o),
+                    table.Raw.Count(name: what) => state.store(count.printed(s, what, args), o),
                     table.Raw.Code(lines) => {
                         if len(args) > 0 {
                             s.code = s.code + state.load("rax", s.values[args[0].n]);

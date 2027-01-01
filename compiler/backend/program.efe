@@ -238,6 +238,7 @@ fn runtime_calls(runtime: m.Module, b: m.Body) -> list[str] {
                 } else {
                     match calls.replacement(name) {
                         calls.Raw.Call(name: stub) => { out = push(out, stub); }
+                        calls.Raw.Count(name: what) => { if what == "drop" { out = push(out, "rt.free.object"); } }
                         _ => {}
                     }
                 }
