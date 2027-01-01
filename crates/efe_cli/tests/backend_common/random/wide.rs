@@ -631,6 +631,23 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
         open(format!("{text}{}", ty.suffix()))
     }
 
+    /// For the ops whose faults show with a few floats only: a 0, and for `%` two numbers that are far apart.
+    pub(super) fn special(&mut self, form: Form, ty: Ty) -> Option<Text> {
+        if self.wide.is_none() || !ty.is_float() || self.dice.percent(50) {
+            return None;
+        }
+        let (zero, suffix) = (self.zero(ty), ty.suffix());
+        match form {
+            Form::Neg => Some(open(format!("-({zero})"))),
+            Form::Rem => {
+                let a = self.dice.pick(&["1e9", "-1e16", "3e30", "123456789.5"]);
+                let b = self.dice.pick(&["3.0", "0.7", "-1e-3", "7e-9"]);
+                Some(open(format!("({zero} + {a}{suffix}) % {b}{suffix}")))
+            }
+            _ => None,
+        }
+    }
+
     /// The forms that only these programs have. `sure` says that it must not fail.
     pub(super) fn other_form(&mut self, form: Form, ty: Ty, depth: u64, sure: bool) -> Text {
         match form {
@@ -650,6 +667,18 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
                 self.binary(a, op, b)
             }
             Form::Power => self.power(ty, depth, sure),
+            // Beside a half and beside 0 is where rounding goes wrong.
+            Form::Maths(name) if ty.is_float() && name != "sqrt" && self.dice.percent(50) => {
+                let x = self
+                    .dice
+                    .pick(&["0.5", "1.5", "2.5", "0.25", "0.0", "7.75"]);
+                let sign = self.dice.pick(&["", "-"]);
+                whole(format!(
+                    "{name}({sign}({} + {x}{}))",
+                    self.zero(ty),
+                    ty.suffix()
+                ))
+            }
             Form::Maths(name) => {
                 let a = if name == "abs" && sure && ty != Whole && !ty.is_float() && ty.is_signed()
                 {
@@ -973,8 +1002,10 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
             Deal::Value(form, ty) => {
                 let depth = self.dice.below(2);
                 let text = self.form(form, ty, depth).text;
-                if ty.is_untyped() || self.dice.percent(60) {
-                    return self.line(indent, &format!("print({text});"));
+                if ty.is_untyped() || self.dice.percent(70) {
+                    // More than one, because a fault often shows with a few numbers only.
+                    let more = [0, 1].map(|_| self.form(form, ty, 1).text).join(", ");
+                    return self.line(indent, &format!("print({text}, {more});"));
                 }
                 let mutable = self.dice.percent(30);
                 self.bind_to(ty, mutable, indent, &text);
@@ -1128,7 +1159,7 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
         self.one(&some)
     }
 
-    /// A number of the type `of` that is outside of the type `to`: just outside, or at the other end of
+    /// A number of the type `of` that is outside of the type `to`: by 1, or at the other end of
     /// `of`. The low bits of 2^64 - 1 are those of a -1, so the second kind shows a check of too few bits.
     fn outside(&mut self, to: Ty, of: Ty) -> String {
         let (t, f, suffix) = (to.limits(), of.limits(), of.suffix());
@@ -1138,9 +1169,9 @@ pub fn within64(x: f64, low: f64, high: f64) -> f64 { if x > low && x < high { x
         let far = self.dice.percent(50);
         match (above, far) {
             (true, true) => format!("{}{suffix} - {zero} - {by}", f.high - 1),
-            (true, false) => format!("{}{suffix} + {zero} + {by}", t.high),
+            (true, false) => format!("{}{suffix} + {zero} + 1{suffix}", t.high),
             (false, true) => format!("{}{suffix} + {zero} + {by}", f.low),
-            (false, false) => format!("{}{suffix} + {zero} - {by}", t.low),
+            (false, false) => format!("{}{suffix} + {zero} - 1{suffix}", t.low),
         }
     }
 

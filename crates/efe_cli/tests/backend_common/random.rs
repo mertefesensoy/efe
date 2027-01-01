@@ -858,6 +858,9 @@ impl Writer {
         // Nothing fails with floats.
         let any = !sure || ty.is_float();
         let (t, suffix) = (ty.name(), ty.suffix());
+        if let Some(text) = self.special(form, ty) {
+            return text;
+        }
         match form {
             Form::Add | Form::Mul | Form::Sub if any => {
                 let op = match form {

@@ -34,7 +34,9 @@ impl Files {
 /// Of a few programs the number of one that still shows the fault, if there is one.
 pub type Shows<'a> = &'a dyn Fn(&[Program]) -> Option<usize>;
 
-/// How many programs are asked about at once.
+/// How much text is asked about at once, and the most programs. The backend needs seconds for one that is
+/// still large.
+const TEXT: usize = 40_000;
 const FEW: usize = 8;
 
 /// The functions of `part.efe` that keep the bits of a NaN out of a program. They stay whole, or the
@@ -54,7 +56,9 @@ pub fn shrink(main: &str, part: &str, time: Duration, shows: Shows) -> Option<Pr
     (work.shows)(std::slice::from_ref(&work.best))?;
     loop {
         let before = work.files.clone();
-        work.unused();
+        for file in [0, 1] {
+            work.chunks(file);
+        }
         for file in [0, 1] {
             work.lines(file);
         }
@@ -119,6 +123,38 @@ fn shows_nan(f: &Lowered) -> bool {
     found && !f.name.ends_with("bits32") && !f.name.ends_with("bits64")
 }
 
+/// The files without the functions and globals that nothing names.
+fn unused(mut files: Files) -> Files {
+    loop {
+        let before = files.clone();
+        for file in [0, 1] {
+            for unit in top(&files.0[file]).into_iter().rev() {
+                let first = files.0[file][unit.start].as_str();
+                let first = first.strip_prefix("pub ").unwrap_or(first);
+                let name = first
+                    .strip_prefix("fn ")
+                    .or(first.strip_prefix("let "))
+                    .map(|rest| word(rest).to_owned());
+                let Some(name) = name.filter(|n| n != "main") else {
+                    continue;
+                };
+                let named = files.0.iter().enumerate().any(|(f, lines)| {
+                    lines
+                        .iter()
+                        .enumerate()
+                        .any(|(n, line)| !(f == file && unit.contains(&n)) && has(line, &name))
+                });
+                if !named {
+                    files.0[file].drain(unit);
+                }
+            }
+        }
+        if files == before {
+            return files;
+        }
+    }
+}
+
 struct Work<'a> {
     shows: Shows<'a>,
     end: Instant,
@@ -147,7 +183,8 @@ impl Work<'_> {
             if self.late() {
                 return None;
             }
-            if few.len() == FEW || last && !few.is_empty() {
+            let text: usize = few.iter().map(|f| f.2.ir.len()).sum();
+            if few.len() == FEW || text > TEXT || last && !few.is_empty() {
                 let programs: Vec<Program> = few.iter().map(|f| f.2.clone()).collect();
                 if let Some(k) = (self.shows)(&programs) {
                     let (n, files, program) = few.swap_remove(k);
@@ -162,58 +199,41 @@ impl Work<'_> {
         }
     }
 
-    /// Everything that nothing names goes at once.
-    fn unused(&mut self) {
-        let mut files = self.files.clone();
+    /// Takes many statements away at once: half of those in a block, then a quarter, and so on. The largest
+    /// block is first, and what nothing names any more goes with them. A large program gets small here.
+    fn chunks(&mut self, file: usize) {
+        let files = unused(self.files.clone());
+        self.take([(0, files)].into_iter());
+        let mut block = 0;
         loop {
-            let before = files.clone();
-            for file in [0, 1] {
-                let units = top(&files.0[file]);
-                for unit in units.into_iter().rev() {
-                    let lines = &files.0[file];
-                    let first = lines[unit.start].as_str();
-                    let first = first.strip_prefix("pub ").unwrap_or(first);
-                    let name = first
-                        .strip_prefix("fn ")
-                        .or(first.strip_prefix("let "))
-                        .map(|rest| word(rest).to_owned());
-                    let Some(name) = name.filter(|n| n != "main") else {
-                        continue;
-                    };
-                    let named = files.0.iter().enumerate().any(|(f, lines)| {
-                        lines
-                            .iter()
-                            .enumerate()
-                            .any(|(n, line)| !(f == file && unit.contains(&n)) && has(line, &name))
-                    });
-                    if !named {
-                        files.0[file].drain(unit);
-                    }
+            let Some(inner) = blocks(&self.files.0[file]).get(block).cloned() else {
+                return;
+            };
+            let mut size = inner.len() / 2;
+            while size > 1 && !self.late() {
+                let files = self.files.clone();
+                let blocks = blocks(&files.0[file]);
+                let Some(inner) = blocks.get(block) else {
+                    return;
+                };
+                let units = top(&files.0[file][inner.clone()]);
+                size = size.min(units.len());
+                let chunks = units.rchunks(size.max(1)).map(|few| {
+                    let (first, last) = (few[0].start, few[few.len() - 1].end);
+                    let lines = inner.start + first..inner.start + last;
+                    (0, unused(files.with(file, lines, &[])))
+                });
+                if self.take(chunks).is_none() {
+                    size /= 2;
                 }
             }
-            if files == before {
-                break;
-            }
+            block += 1;
         }
-        self.take([(0, files)].into_iter());
     }
 
     /// Takes statements, functions and globals away, the last first: what comes early may be named
     /// later. Of a block it also tries to keep only what is inside.
     fn lines(&mut self, file: usize) {
-        // Half of the functions at once, then a quarter, and so on.
-        let mut size = self.files.0[file].len() / 2;
-        while size > 1 && !self.late() {
-            let files = self.files.clone();
-            let units = top(&files.0[file]);
-            let chunks = units.rchunks(size).map(|few| {
-                let (first, last) = (&few[0], &few[few.len() - 1]);
-                (0, files.with(file, first.start..last.end, &[]))
-            });
-            if self.take(chunks).is_none() {
-                size /= 2;
-            }
-        }
         // What stands before `at` was not tried yet, and a change behind it doesn't move it.
         let mut at = self.files.0[file].len();
         while at > 0 && !self.late() {
@@ -311,6 +331,18 @@ fn top(lines: &[String]) -> Vec<Range<usize>> {
         at = unit.end;
         out.push(unit);
     }
+    out
+}
+
+/// The whole file, and what stands inside of each block: the longest first.
+fn blocks(lines: &[String]) -> Vec<Range<usize>> {
+    let mut out = vec![0..lines.len()];
+    for start in 0..lines.len() {
+        if let Some(unit) = unit(lines, start).filter(|u| u.len() > 3) {
+            out.push(unit.start + 1..unit.end - 1);
+        }
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r.len()));
     out
 }
 
