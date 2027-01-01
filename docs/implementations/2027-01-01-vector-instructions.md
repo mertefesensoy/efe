@@ -104,6 +104,7 @@ Everything below ran on GitHub, on Linux.
 
   The one that no test finds changes nothing: without its condition on W the encoder would write two bytes for a form
   with W and the map `0F`, and the contract has none.
+
 **Not covered:**
 
 - No program has run with these instructions. The bytes are LLVM's, and what the kernels compute is a matter of the
