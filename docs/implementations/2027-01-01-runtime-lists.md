@@ -92,6 +92,25 @@ chain of any length needs no memory. Printing keeps one for each open bracket, s
 
 Each of the three walks gets one more case for a struct or an enum: it takes its fields in place of the items of a list.
 
+**Which lists a program of increments 3 to 6 can make,** by reading the checker and by running small programs with `efe run`:
+
+| List | Can a program make it? | Here |
+|---|---|---|
+| Of numbers, `bool`, `str`, and lists of those | Yes | Done |
+| Of `()` or of ranges | Only through a generic function, since nobody can write their type: `two(0..2, 1..)` is a `list[range]` | Done. `shows.range` prints a range with the layout of section 5 |
+| Of structs or enums | Yes, from increment 4 on | Their types join. Comparing, printing and freeing wait for the layout tables |
+| Of maps | Yes, from increment 5 on | Not yet |
+| Of tensors, and structs with sizes | From increment 8 on | Not yet |
+| Of numbers without a type | No. `let xs = [1, 2];` is a tensor, and the checker gives each number a type before it enters a list | Done all the same, for increment 7 |
+| With an item of another type | No, the checker refuses it | An internal error |
+
+**What the backend has to refuse,** since the runtime has no right answer and stops with an internal error:
+
+- `print` and `str` of a list with narrow floats inside (`f16`, `bf16`, `f8e4m3`, `f8e5m2`), until increment 8 prints them.
+- `==` of a list with `()` or ranges inside, at any depth. `efe check` accepts it, and `efe run` stops with
+  ``` `==` compares two values of one type, not `range` and `range` ``` (run with ranges, and read for `()`). The checker refuses
+  `0..2 == 0..3` already, so it may want to refuse this too. That isn't decided.
+
 ## 4. Mathematical / Statistical Details
 
 **The longest list.** A program has 2^47 bytes of addresses. A list with the step `s` takes 32 + n * s bytes, so the most
@@ -140,10 +159,10 @@ index that is too large and one below 0. Only the message looks at the sign.
 
 All of it ran on GitHub, on Windows, unless it says Linux.
 
-- **Random changes against the interpreter** (`random_lists`): 168 scripts of 50 to 60 changes each, for texts, for every
-  number type that `print` has natively, and for `()`, also as lists in lists and as lists in those. After each change the
-  list and its length are printed, and at the end no object is left. Each list of objects also checks that its type holds
-  that of each item.
+- **Random changes against the interpreter** (`random_lists`): 180 scripts of 50 to 60 changes each, for texts, for every
+  number type that `print` has natively, for `()` and for ranges, also as lists in lists and as lists in those. After each
+  change the list and its length are printed, and at the end no object is left. Each list of objects also checks that its
+  type holds that of each item.
 - **Each error** (`errors_of_lists`): 19 cases, with the interpreter's words. The places aren't compared, since only
   generated code can have the right ones.
 - **Numbers without a type** (`numbers_without_a_type`): 100 random scripts with whole numbers, floats, and floats that come
@@ -153,7 +172,9 @@ All of it ran on GitHub, on Windows, unless it says Linux.
   with another object right behind it. Then one item more. A list that grows to 1,000,000 items moves 18 times, or 19 if it
   starts as a constant.
 - **Nothing is left** at the end of each script: no object, and as many bytes went back as were taken.
-- **No memory** (`no_memory_for_lists`): Windows refuses the next block, in nine places.
+- **No memory:** Windows refuses the next block, in nine places of a list (`no_memory_for_lists`), and in the middle of a walk
+  (`no_memory_for_walks`): for the stack of `print`, for a type that two types make, and for the type of a list. Those three
+  name no length, because no list asked: ``there isn't enough memory for a `list` ``.
 - **Lists that are too long** (`lists_that_are_too_long`): 17 cases, such as 2^60 and 2^64 - 1 items, one past the longest
   list of each step, and a list of 2^63 - 1 times `()` that gets one more. Each ends with the message. They ran in the model
   first, which checks each address.
@@ -163,7 +184,8 @@ All of it ran on GitHub, on Windows, unless it says Linux.
 - **Comparing** (`comparing_of_lists`): 666 pairs of lists that are the same or differ in one place, for every item type and
   with lists in lists, and each pair of nine floats with 0, -0, infinities and NaN. Against the interpreter.
 - **Comparing and printing** (`random_lists`, and `comparing_and_printing_of_deep_lists` with the same 3,000,000).
-- **Types** (`joined_types`): 3,000 random pairs, against a second version of `joined` in Rust.
+- **Types** (`joined_types`): 3,000 random pairs, against a second version of `joined` in Rust that also knows the flags.
+  And two types in 200,000 lists, of which each says something that the other doesn't.
 - **Time** (`time_of_pushes`), the best of five runs on GitHub's Windows, with the start of the program (5 ms) and freeing:
 
   | | 100,000 | 200,000 | 1,000,000 |
@@ -171,6 +193,16 @@ All of it ran on GitHub, on Windows, unless it says Linux.
   | Pushes of an `i64` | 9 ms | 12 ms | 39 ms |
   | Pushes of a new text | 42 ms | 76 ms | 344 ms |
   | Lists in each other, each with a type node of its own | 63 ms | 116 ms | 565 ms |
+
+  The same for walks (`time_of_walks`). Making the lists is part of it:
+
+  | | 100,000 | 200,000 |
+  |---|---|---|
+  | `print` of a list of `i64` | 24 ms | 45 ms |
+  | `print` of lists in each other | 67 ms | 129 ms |
+  | `==` of two lists of `i64` | 12 ms | 18 ms |
+  | `==` of two lists of texts | 72 ms | 142 ms |
+  | `==` of two such lists in each other | 120 ms | 225 ms |
 
   Twice as many take about twice as long. The tests' other bytes in freed blocks are part of it.
 - **The assembly text** keeps to the scan for counts and assembles (`text_with_lists`, every system).
@@ -247,11 +279,12 @@ noticed now. Not all were at first:
 | A length is not checked before its size is computed | `lists_that_are_too_long` |
 
 **Not covered:** the places in the errors, and calls from generated code. Lists of the narrow floats are stored like `u16`
-and `u8`, and no native test prints or compares one. The model compares them. A whole number without a type against a float
+and `u8`, and no native test prints or compares one. The model compares them. No test has Windows refuse a block
+in the middle of `==`, whose stack is the same as that of `print`. A whole number without a type against a float
 without one in `==` stops with an internal error. No typed program has such lists, and increment 7 has to say what is right.
 
 ## 7. Related Docs
 
-- [`backend.md`](../self-hosting/backend.md), sections 4 (values), 5 (layouts), 6 (counts), 8 (the runtime), 9 (errors) and 11
-  (printing and memory)
+- [`backend.md`](../self-hosting/backend.md), sections 4 (values), 5 (layouts), 6 (ownership), 8 (the stack), 9 (errors and limits)
+  and 11 (the runtime)
 - [Floats and texts in the runtime](2027-01-01-runtime-floats-and-texts.md)
