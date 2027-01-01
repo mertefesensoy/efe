@@ -51,7 +51,7 @@ let FLOATS = ["f32", "f64"];
 pub let PROGRAM_TYPES = joined([FIRST_TYPES, NARROW, FLOATS]);
 
 /// **Each group of ops has a list of its own below,** and a new group adds one line here.
-pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, each(UNTYPED_OPS, [UNTYPED]), ALL_FLOAT_OPS]);
+pub let PROGRAM_OPS = joined([FIRST_OPS, FLOW_OPS, WHOLE_OPS, GLOBAL_OPS, ADAPT_OPS, each(UNTYPED_OPS, [UNTYPED]), ALL_FLOAT_OPS]);
 
 /// `match`, and loops over a range.
 let FLOW_OPS = ["match", "match bool", "match i64", "match u64", "match u8", "range", "range i64", "range u64", "range u8", "for range", "print range"];
@@ -62,10 +62,12 @@ let WHOLE_OPS = joined([
     each(["match", "range", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
     each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
     each(["to_bits", "from_bits"], WITH_BITS),
-    each(["adapt"], concat(["bool", "i4"], WITH_BITS)),
 ]);
 
 let GLOBAL_OPS = each(["global.get"], push(PROGRAM_TYPES, UNTYPED_FLOAT));
+
+/// A number without a type that gets one where it meets it.
+let ADAPT_OPS = each(["adapt"], concat(["bool", "i4"], WITH_BITS));
 
 /// What a number without a type is covered for.
 let UNTYPED_OPS = [
