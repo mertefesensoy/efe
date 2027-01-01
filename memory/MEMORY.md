@@ -17,10 +17,9 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the owner decides what comes next. In the order of `docs/self-hosting/compiler.md` that is step 5 of the
-backend's increment 2, the text of floats (row 13), and beside it row 16, the interpreter's switch to the math functions. Neither may
-start without the owner (decision 369), and all other technical work still waits (decision 362). Step 4's record,
-`docs/implementations/2026-12-29-backend-floats.md`, says what is still refused.
+**Next action:** the rest of the native backend, in waves (decision 373). Wave 1 is being worked on: step 5 of increment 2, the
+text of floats (row 13), then step 6, random programs (row 14); row 16, the interpreter's switch to the math functions; the
+assembler's last forms; the runtime for increment 3; the memory rules checked again; and release trust, item 7 of the roadmap.
 Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of its order in
 `docs/self-hosting/compiler.md` is the website, for which the owner brings the design. A problem that makes a downloaded
 file fail, print something wrong or endanger a user is still fixed. The next release follows `release/README.md`.
@@ -28,8 +27,8 @@ file fail, print something wrong or endanger a user is still fixed. The next rel
 executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's 22 SSE
 instructions, steps 1 to 4 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
 a type; `f32` and `f64`), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
-count, where 0.1.0 can build 3. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 373. 344 to 346 are reserved for the toolchain's next PRs.
+count, where 0.1.0 can build 3. Each wave is one draft PR into `main` (decision 373). The next free decision
+number is 377. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2615,6 +2614,16 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      results, and fails where `F` is also an `f64`. The code that looked for a whole type goes, with its tests.
 372. **An untyped float is one word in a native program,** the owner, 2026-12-29, like an `f64`, since in typed code it is always a float.
      A whole number made by `/` that would become one is an error, so its mark is checked before the code is dropped.
+373. **The rest of the native backend is built in waves,** the owner, 2027-01-01, after merging #76: increments 2 to 9 of
+     `backend.md`, several parts at the same time, with security in every wave. This replaces decisions 362 and 369, which let no
+     technical work start. One draft PR for each wave, which the owner merges. Items 7 and 8 of `docs/roadmap.md` move forward,
+     and the signed files of item 7 stay open, since there is no certificate.
+374. **Control Flow Guard is decided with increment 7,** the owner, 2027-01-01. Efe's generated code has no call through a register before. Until
+     then the documents say that it is missing.
+375. **Only the newest release gets security fixes, and no time is promised,** the owner, 2027-01-01. It stands in `SECURITY.md`.
+376. **The error for a whole number made by `/` that becomes a float without a type is put into plain words,** the owner, 2027-01-01:
+     ``an integer computed with `/` can't become a float: integer division rounds toward zero``, with the hint ``write the division with
+     floats, as in `7.0 / 2.0`, or convert it explicitly with `f64(…)` ``. The interpreter and the native runtime change together.
 - **TODO:** the backend doesn't check whether a constant *with* a type fits that type, as `const 300 : u8`. The checker does, so only
   IR written by hand can have one: `ir_check.efe` and the backend accept it (run). A check belongs in the reader of the IR. Compare it with the frozen `efe-ir 1` first. The
   owner left it for later on 2026-12-29.
