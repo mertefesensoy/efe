@@ -23,7 +23,7 @@ const WHOLE: usize = 9;
 const MOST: u64 = 3000;
 
 /// Whether every number of `from..to` is in one of the ranges.
-fn has_all(ranges: &[(i128, i128)], from: i128, to: i128) -> bool {
+pub fn has_all(ranges: &[(i128, i128)], from: i128, to: i128) -> bool {
     let mut next = from;
     while next < to {
         match ranges.iter().find(|r| r.0 <= next && next < r.1) {
@@ -32,6 +32,53 @@ fn has_all(ranges: &[(i128, i128)], from: i128, to: i128) -> bool {
         }
     }
     true
+}
+
+/// A number of the type: at a limit, small, or any.
+pub fn number(dice: &mut Dice, t: Type) -> i128 {
+    let any = i128::from(dice.next());
+    let near = any % 4;
+    let n = match dice.below(6) {
+        0 => t.low + near,
+        1 => t.high - near,
+        2 => t.low + (t.high - t.low) / 2 + near - 1,
+        3 => t.low + any % (t.high - t.low + 1),
+        _ => any % 9 - 2,
+    };
+    n.clamp(t.low, t.high)
+}
+
+/// Up to three patterns, near each other and near `at`, so many overlap. The checker wants each
+/// of them to take a number that is not in `taken` yet. Without `open`, each has two bounds or is
+/// one number.
+pub fn patterns(
+    dice: &mut Dice,
+    t: Type,
+    at: i128,
+    taken: &mut Vec<(i128, i128)>,
+    open: bool,
+) -> String {
+    let mut all = Vec::new();
+    for _ in 0..1 + dice.below(3) {
+        let from = if dice.percent(70) {
+            let n = at + i128::from(dice.below(7)) - 3;
+            n.clamp(t.low, t.high)
+        } else {
+            number(dice, t)
+        };
+        let to = from + 1 + i128::from(dice.below(6));
+        let (text, from, to) = match dice.below(6) {
+            0 if open && from > t.low => (format!("..{from}"), t.low, from),
+            1 if open => (format!("{from}.."), from, t.high + 1),
+            2 | 3 if to <= t.high => (format!("{from}..{to}"), from, to),
+            _ => (from.to_string(), from, from + 1),
+        };
+        if !has_all(taken, from, to) {
+            taken.push((from, to));
+            all.push(text);
+        }
+    }
+    all.join(" | ")
 }
 
 struct Function {
@@ -60,22 +107,8 @@ impl Writer {
         format!("{start}_{}", self.next)
     }
 
-    /// A number of the type: at a limit, small, or any.
-    fn number(&mut self, t: Type) -> i128 {
-        let any = i128::from(self.dice.next());
-        let near = any % 4;
-        let n = match self.dice.below(6) {
-            0 => t.low + near,
-            1 => t.high - near,
-            2 => t.low + (t.high - t.low) / 2 + near - 1,
-            3 => t.low + any % (t.high - t.low + 1),
-            _ => any % 9 - 2,
-        };
-        n.clamp(t.low, t.high)
-    }
-
     fn literal(&mut self, t: Type) -> String {
-        let n = self.number(t);
+        let n = number(&mut self.dice, t);
         format!("{n}_{}", t.name)
     }
 
@@ -115,32 +148,6 @@ impl Writer {
         }
     }
 
-    /// Up to three patterns, near each other and near `at`, so many overlap. The checker wants each
-    /// of them to take a number that is not in `taken` yet.
-    fn patterns(&mut self, t: Type, at: i128, taken: &mut Vec<(i128, i128)>) -> String {
-        let mut all = Vec::new();
-        for _ in 0..1 + self.dice.below(3) {
-            let from = if self.dice.percent(70) {
-                let n = at + i128::from(self.dice.below(7)) - 3;
-                n.clamp(t.low, t.high)
-            } else {
-                self.number(t)
-            };
-            let to = from + 1 + i128::from(self.dice.below(6));
-            let (text, from, to) = match self.dice.below(6) {
-                0 if from > t.low => (format!("..{from}"), t.low, from),
-                1 => (format!("{from}.."), from, t.high + 1),
-                2 | 3 if to <= t.high => (format!("{from}..{to}"), from, to),
-                _ => (from.to_string(), from, from + 1),
-            };
-            if !has_all(taken, from, to) {
-                taken.push((from, to));
-                all.push(text);
-            }
-        }
-        all.join(" | ")
-    }
-
     /// A `match`, with `arm` for what stands behind each `=>`. An arm of `arm` ends in a comma,
     /// because after a block a pattern `..5` would go on with it.
     fn cases(&mut self, arm: &mut dyn FnMut(&mut Self)) {
@@ -149,12 +156,12 @@ impl Writer {
         let (value, at) = if self.dice.percent(60) {
             (format!("{name} % 7"), i128::from(self.dice.below(7)))
         } else {
-            (name, self.number(t))
+            (name, number(&mut self.dice, t))
         };
         let _ = write!(self.out, "match {value} {{ ");
         let mut taken = Vec::new();
         for _ in 0..1 + self.dice.below(4) {
-            let patterns = self.patterns(t, at, &mut taken);
+            let patterns = patterns(&mut self.dice, t, at, &mut taken, true);
             if !patterns.is_empty() {
                 let _ = write!(self.out, "{patterns} => ");
                 arm(self);
@@ -418,19 +425,46 @@ impl Writer {
     }
 }
 
-/// The program of a seed, without the function `which`.
-pub fn source(seed: u64) -> String {
-    let mut w = Writer {
-        dice: Dice(seed),
-        out: String::new(),
+/// The functions that each program has in front of the others.
+const FIRST: &str = "fn down(k: i64) { if k > 0 { down(k - 1); } }\n\
+    fn leaf(n: i64) -> i64 { match n { 1 => 2, _ => if n > 3 { 1 } else { 0 } } }\n";
+
+fn writer(dice: Dice) -> Writer {
+    Writer {
+        dice,
+        out: FIRST.to_owned(),
         done: Vec::new(),
         names: Vec::new(),
         next: 0,
         times: 1,
         cost: 0,
-    };
-    w.out += "fn down(k: i64) { if k > 0 { down(k - 1); } }\n\
-        fn leaf(n: i64) -> i64 { match n { 1 => 2, _ => if n > 3 { 1 } else { 0 } } }\n";
+    }
+}
+
+/// The calls of recursion `k` with 4,999 to 5,001 open blocks, if `main` makes them one block deep. `deep` is
+/// what `recursion` gave.
+fn openings(k: usize, deep: [i64; 2]) -> [String; 3] {
+    // `r` calls itself until up to 100 blocks are left, and `down` opens those.
+    let (mut n, mut open) = (0, 0);
+    while open + deep[n % 2] < 4950 {
+        open += deep[n % 2];
+        n += 1;
+    }
+    // The block of `main`, that of the last `r`, and that of the last `down`.
+    [0, 1, 2].map(|more| format!("r{k}_0({n}, {}, 0)", 4999 + more - 3 - open))
+}
+
+/// One recursion for a program of `random.rs`, and its calls as `openings` has them. The names of its functions
+/// have a `_`, or are `down` and `leaf`.
+pub fn recursion(seed: u64) -> (String, [String; 3]) {
+    let mut w = writer(Dice(seed));
+    let deep = w.recursion(0);
+    (w.out, openings(0, deep))
+}
+
+/// The program of a seed, without the function `which`.
+pub fn source(seed: u64) -> String {
+    let mut w = writer(Dice(seed));
     for _ in 0..8 {
         w.function();
     }
@@ -449,17 +483,9 @@ pub fn source(seed: u64) -> String {
     }
     for k in 0..RECURSIONS {
         let deep = w.recursion(k);
-        // `r` calls itself until up to 100 blocks are left, and `down` opens those.
-        let (mut n, mut open) = (0, 0);
-        while open + deep[n % 2] < 4950 {
-            open += deep[n % 2];
-            n += 1;
-        }
-        for more in 0..3 {
-            // The block of `main`, that of the last `r`, and that of the last `down`.
-            let down = 4999 + more - 3 - open;
-            let case = FLOWS + 3 * k + more as usize;
-            let _ = writeln!(main, "if c == {case} {{ print(r{k}_0({n}, {down}, 0)); }}");
+        for (more, call) in openings(k, deep).iter().enumerate() {
+            let case = FLOWS + 3 * k + more;
+            let _ = writeln!(main, "if c == {case} {{ print({call}); }}");
         }
     }
     format!("{}{main}print(\"end\");\n}}\n", w.out)
