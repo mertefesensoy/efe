@@ -1,0 +1,81 @@
+// Texts that live: each op on them, and each way that a count goes (`backend.md`, section 6).
+
+let START = "a constant";
+let MADE = START + "!";
+
+/// `+` takes the left side and borrows the right one.
+fn joined(a: str, b: str) -> str { a + b }
+
+/// One count more, because both sides are the same text.
+fn doubled(a: str) -> str { a + a }
+
+/// Nobody reads `b`.
+fn first(a: str, b: str) -> str { a }
+
+fn sizes(s: str) {
+    let n = len(s);
+    print(n, len(s) + 1_i64, len(MADE));
+}
+
+fn bytes(s: str, i: i32, j: u64) { print(s[i], s[j], s[0]); }
+
+/// Each slice is a text of its own, and is dropped after the `print`.
+fn slices(s: str, i: u8, j: i64) { print(s[i..j], s[j..], s[..i], s[1..3], s[..]); }
+
+fn compared(a: str, b: str) { print(a == b, a != b, a < b, a <= b, a > b, a >= b); }
+
+fn number(s: str) -> i64 {
+    match s {
+        "one" | "eins" => 1,
+        "two" => 2,
+        "" => 0,
+        _ => len(s),
+    }
+}
+
+/// Each side drops what only the other one reads. A constant goes the same way as a counted text.
+fn either(a: str, b: str, c: bool) -> str { if c { a } else { "no " + b } }
+
+/// The loop holds `s`, and `return` drops it if it gives something else.
+fn until(a: str, most: i64) -> str {
+    let mut s = a;
+    while len(s) < most {
+        if s[0] == 120 {
+            return "x";
+        }
+        s = s + a;
+    }
+    s
+}
+
+fn repeated(s: str, n: i64) -> str {
+    let mut out = "";
+    for i in 0..n {
+        out = out + s;
+    }
+    out
+}
+
+/// What is in `s` first is never read, and neither is what is in it last.
+fn overwritten(a: str, b: str) -> str {
+    let mut s = a;
+    s = b;
+    let t = s + "t";
+    s = t + "u";
+    t
+}
+
+fn main() {
+    print(MADE, joined("ab", "cd"), doubled("no"), first(MADE, doubled("x")));
+    print("label", s: joined(MADE, START));
+    sizes("four");
+    bytes("hello", 1, 4);
+    slices("hello", 1, 4);
+    compared("abc", "abd");
+    compared(joined("ab", "c"), "abc");
+    print(number("eins"), number(joined("tw", "o")), number(""), number("three"));
+    print(either(MADE, "b", true), either("a", MADE, false));
+    print(until("ab", 7), until("xy", 7), repeated("ab", 3), repeated(MADE, 0));
+    print(overwritten("a", joined("b", "c")), MADE, START);
+    joined("nobody", "reads it");
+}

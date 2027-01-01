@@ -189,6 +189,17 @@ pub fn agrees_as(test: &str, program: &Program, got: &str) -> Output {
     native
 }
 
+/// Runs a program with both encodings of counts, and compares it with the interpreter.
+#[track_caller]
+pub fn agrees_twice(test: &str, program: &Program) {
+    let got = agrees(test, program);
+    let other = agrees(
+        &format!("{test}_other"),
+        &program.clone().with_other_counts(),
+    );
+    same(&other, &got, test);
+}
+
 // ----- One program, many cases -----
 
 /// The line that each program with cases has once. An error ends a program, so each case is
