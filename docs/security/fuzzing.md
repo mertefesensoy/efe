@@ -25,7 +25,7 @@ means the interpreter, `load_idx`, the runtime, the backend and finished program
 - **`cargo-fuzz` and the nightly compiler have exact versions,** and nothing that anybody downloads is built with them. `cargo-fuzz` is named by its version and not by a hash: crates.io
   never changes a version that is out, and we trust that here.
 - **The workflow `fuzz.yml` may only read the repository.** It starts by the clock or by hand, never for a pull request.
-- **It keeps its inputs in GitHub's cache.** No other workflow may use the cache or name `fuzz`, so nothing from there gets into a release. `workflows.rs` checks that.
+- **It keeps its inputs in GitHub's cache,** and drops those that add nothing at the end of each run. No other workflow may use the cache or name `fuzz`, so nothing from there gets into a release. `workflows.rs` checks that.
 
 ## When a night is red
 
@@ -66,6 +66,7 @@ than Efe has.
 ## What it can't find
 
 - **A wrong tree.** It sees panics, hangs and broken rules, and not that a text was read with another meaning.
+- **A fault behind several exact letters, or behind many repetitions.** A planted panic for a name of three certain letters wasn't found in 40 minutes, and one at the eighth bound of a `where` wasn't found in 25.
 - **Anything behind the parser,** and anything that happens only on Windows or macOS.
 - **That there is nothing.** Quiet nights say only that this way finds nothing more.
 - **A parser that changed its interface:** no normal run builds `fuzz/`. If a change breaks it, the next night is red in the step **Fuzz**, without a finding.
