@@ -6,7 +6,8 @@ Who could attack Efe, the people who use it, the programs that it makes and its 
 - **What counts as checked:** each line of the tables says how. *Read* means that somebody read the code and didn't run it. *Test* names a test
   that runs in CI. *Run* means tried once, in [the record](../implementations/2027-01-01-release-trust.md). *Asked* means
   that GitHub's interface gave the answer on that day.
-- **Known holes aren't listed here.** Whoever finds one [reports it in private](../../SECURITY.md), and it becomes public with its fix.
+- **A serious hole that isn't fixed yet doesn't stand here.** Whoever finds one [reports it in private](../../SECURITY.md), and it becomes
+  public with its fix.
 
 ## What is worth protecting
 
@@ -61,11 +62,12 @@ tool or a library that the build uses.
 | The source has no code that uses the network or starts another program | Read: a search for `std::net` and `Command` in `crates/*/src` finds nothing. An Efe program has no operation for it either |
 | Deep nesting gives an error and doesn't use up the stack: 256 levels, and 1,024 for an expression | Tests `stack.rs`, `limits.rs` |
 | Random and damaged text gives errors, and no panic and no endless loop | Tests `fuzz.rs` of four crates, with fixed inputs. They aren't guided by what an input reaches |
-| Text from a program reaches the assembler only as numbers or in plain ASCII between quotes, with `"` and `\` escaped. So it can't become an instruction | Read: `ascii` in `compiler/backend/data.efe`, `spelled` in `names.efe` |
+| Text from a program can't become an instruction. The texts that it prints reach the assembler in plain ASCII between quotes, with every other byte, `"` and `\` as a number. Names reach it with only letters, digits, `_`, `.` and `$` | Read: `ascii` in `compiler/backend/data.efe`, `spelled` in `names.efe` |
 
 | Doesn't protect | |
 |---|---|
 | **Nothing limits time and memory.** A small file can keep `efe check`, `efe build` or `efe run` busy for very long, or take all memory. One `grad` has a limit of 2 GiB for its tape, and nothing else has one | Read. No worst case was looked for |
+| An error shows the line of the source as it is. A comment or a text in it can hold control characters, and then the terminal gets them: they can change colours, or hide and fake what stands on the screen. With a file that you don't trust, send the errors to a file first | Read: `render.rs` of the lexer. Not tried |
 | A panic ends the command with a message from Rust. That is a fault to report, but no danger to other memory | |
 
 ### A hostile IR file
@@ -121,9 +123,9 @@ covers numbers, functions, loops and printing. So there is little to attack yet,
 |---|---|
 | **Windows loads the program at a random address,** also above 4 GiB (`DYNAMIC_BASE` and `HIGH_ENTROPY_VA`) | Read `compiler/pe/write.efe`: the field is `0x8160`. Run: the header of a built program. Test `pe_writer.rs` requires that Windows moved its programs |
 | **Data can't run as code** (`NX_COMPAT`), and no section can be both written and run: code is read and run, constants are read, variables are read and written | The same |
-| Whole numbers that overflow, a division by 0 and a wrong index end the program with an error | The tests `backend_run*.rs` compare with the interpreter. A list or tensor isn't covered by `efe build` yet |
+| Whole numbers that overflow and a division by 0 end the program with an error. Lists and tensors, where an index could be wrong, aren't covered by `efe build` yet | The tests `backend_run*.rs`, which compare with the interpreter |
 | The stack has a known limit: a program that could need more than 64 MiB isn't built | Tests `backend_text.rs`. The design is in [backend.md](../self-hosting/backend.md#8-the-stack) |
-| A program uses only `kernel32.dll`, which Windows loads from its own folder | Run: the import table of a built program |
+| A program uses only `kernel32.dll`. It is on Windows' list of libraries that always come from its own folder (`KnownDLLs`), so a file of that name beside the program isn't loaded | Run: the import table of a built program. Read: the list on one Windows 11. Not tried with such a file |
 
 | Doesn't protect | |
 |---|---|

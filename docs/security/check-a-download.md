@@ -32,6 +32,8 @@ Each part of the command asks for something:
 | `--source-ref` | It was built from the tag of that version, and not from some branch |
 | `--deny-self-hosted-runners` | One of GitHub's own machines built it |
 
+The command was tried with `gh` 2.108.0 on Linux, on a file of another project that has such a proof. It wasn't tried on Windows or macOS.
+
 Don't leave parts out. With `--repo` alone, a file that any workflow on any branch of this repository signed would pass too.
 
 To see the commit, add `--format json --jq '.[0].verificationResult.signature.certificate.sourceRepositoryDigest'`.
