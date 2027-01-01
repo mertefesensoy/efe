@@ -22,7 +22,7 @@ use backend_common::native::{
     same, show, start, write,
 };
 use backend_common::nested;
-use backend_common::random::{self, Sample, compile_samples, sample, seeds};
+use backend_common::random::{Sample, compile_samples, sample, seeds};
 use backend_common::weak;
 use backend_common::whole::{self, Stop};
 use backend_common::{

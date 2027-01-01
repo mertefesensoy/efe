@@ -275,7 +275,7 @@ pub fn load(to: str, w: Where) -> str {
 }
 
 /// A right operand, and the line that has to stand before it, if any.
-struct Operand { before: str; text: str; }
+pub struct Operand { before: str; text: str; }
 
 pub fn operand(w: Where) -> Operand {
     match w {

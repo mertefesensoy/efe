@@ -50,6 +50,24 @@ jobs:
       - name: The slow tests of the backend's text, and what efe build covers
         if: ${{ !cancelled() }}
         run: cargo test --release --locked -p efe_cli --no-fail-fast --test 'backend_text*' --test docs -- --ignored
+      # Somebody who can't build has no other way to see what an expected file would be now. It is
+      # only a proposal: each line of it has to be right for a reason before it goes into the repository.
+      - name: What the expected files would be now
+        if: ${{ failure() }}
+        env:
+          EFE_BLESS: 1
+        run: |
+          cargo test --release --locked --workspace --no-fail-fast > /dev/null 2>&1 || true
+          cargo test --release --locked -p efe_cli --no-fail-fast --test 'backend_text*' -- --ignored > /dev/null 2>&1 || true
+          git diff --binary > expected.patch
+          git diff --stat
+      - name: Keep them
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: expected
+          path: expected.patch
+          retention-days: 7
 
   # The tests that start a real .exe. .github/native-tests.sh says which, and splits them.
   windows:
