@@ -459,7 +459,7 @@ fn a_file_beside_a_console() {
     if std::env::var_os(INNER).is_none() {
         let mut command = Command::new(std::env::current_exe().expect("this test"));
         command
-            .args(["a_file_beside_a_console", "--exact", "--nocapture"])
+            .args(["a_file_beside_a_console", "--exact", "--include-ignored"])
             .env(INNER, "1")
             .creation_flags(NO_WINDOW);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
