@@ -1,0 +1,56 @@
+// Byte offsets into a text: `s[i]`, and the two ends of `s[a..b]`. The rules and their order are those of
+// `crates/efe_check/src/text.rs`.
+//
+// An offset comes as its code and its payload, so it may be of any whole type, or of none.
+
+import fail;
+import raw;
+import strings;
+import wide;
+
+/// The code of the sign that a number has: a type with a sign counts as a weak `i64`, and any other as a weak
+/// `u64`.
+fn sign(code: u64) -> u64 {
+    if code < 7 || code % 32 == 17 { 17 } else { 18 }
+}
+
+/// The byte `i` of `s`.
+pub fn byte(s: u64, code: u64, i: u64) -> u64 {
+    within(s, code, i, false);
+    raw.load8(s + 32 + i)
+}
+
+/// Stops unless `i` is an offset of a byte, or the end if `end` allows that.
+fn within(s: u64, code: u64, i: u64, end: bool) {
+    if wide.below(sign(code), i) {
+        fail.offset_below(wide.size_of(17, i));
+    }
+    let n = raw.load64(s + 16);
+    if i > n || i == n && !end {
+        fail.offset_outside(i, n);
+    }
+}
+
+/// Stops unless `s[a..b]` is a text. A bound that is missing has the code 0, and then its payload is 0 or the length of
+/// the text.
+pub fn slice(s: u64, a_code: u64, a: u64, b_code: u64, b: u64) {
+    within(s, a_code, a, true);
+    within(s, b_code, b, true);
+    if a > b {
+        fail.slice_order(a, b);
+    }
+    whole(s, a);
+    whole(s, b);
+}
+
+/// Stops if the offset is inside a letter.
+fn whole(s: u64, i: u64) {
+    if strings.starts(s, i) {
+        return;
+    }
+    let mut start = i;
+    while !strings.starts(s, start) {
+        start = start - 1;
+    }
+    fail.inside_letter(s, i, start);
+}

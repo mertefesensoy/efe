@@ -2480,8 +2480,8 @@ four numbers, in both types and both ways.
 
 | Part | In | Tested |
 |---|---|---|
-| Decimal text of integers up to 128 bits (longer ones for the errors of `@`, with increment 8), `parse`, format specs, UTF-8, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
-| Allocator, freeing, strings, lists, maps, type nodes, comparing, printing, the digits of floats, error reports, files | Efe on `raw`, where an address is a `u64` | Natively |
+| Decimal text of integers up to 128 bits (longer ones for the errors of `@`, with increment 8), the grammar and rounding of `parse` and format specs, UTF-8, the sizes of blocks, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
+| Allocator, freeing, strings, lists, maps, type nodes, comparing, printing, the digits of floats, also for `parse` and format specs, error reports, files | Efe on `raw`, where an address is a `u64` | Natively |
 | `copy`, `copy_up`, `fill`, the processor check, one stub for each Windows function, the kernels of increment 8 | Assembly text, `runtime/raw.s` | Natively |
 | `_start`, since it calls the program's initializers | Printed by the backend | Natively |
 | Loads, stores and count changes | Printed in place | Natively |
@@ -2498,6 +2498,11 @@ four numbers, in both types and both ways.
   tested natively. `parse` and format specs can use the same block. A prototype on lists gave the
   interpreter's text for all 8,320 numbers tried, with at most 34 such digits (run; the
   [record](../implementations/2026-12-26-increment-2-rules.md) says which).
+- **Reading and formatting numbers** work on `raw` too, since exact digits need a block of memory. Only the grammar, the rounding, UTF-8 and the sizes of
+  blocks are on plain values ([record](../implementations/2027-01-01-runtime-floats-and-texts.md)).
+- **The text of a value,** from increment 3 on: `texts.begin()` sends the buffer to a new text, and `texts.end()` gives it back. Between the two, `str(x)`, an
+  f-string and a format use the functions of `print`. A report of an error throws the unfinished text away. `type.str` is the type node of `str`, a
+  constant object of kind 3.
 - **Float `%`** needs no memory and no table. A prototype on `u64` gave the interpreter's bits in all
   120,289 cases tried, with all NaNs counted as equal (run).
 
@@ -3011,10 +3016,13 @@ reached.
 | +40 | 8 | 1 while an internal error is reported (section 9) |
 | +48 | 8 | From increment 3 on: 1 if the handle at +24 is a console (section 11) |
 | +56 | 8 | 0 until an error is reported. Then 1 if what went out of the report ends a line, and 2 if it stands in the middle of one, so that a second report starts on a new line (section 9) |
+| +64 | 576 | The digits of a float. Printing, `parse` and formats share them |
+| +640 | 8 | From increment 3 on: 0, or the text that the buffer goes to, or 1 if there was no memory for it |
 
 The buffer is `rt.raw.buffer`, 65,536 bytes in `.bss`. An error report first writes out what stdout
 still has, which is something only if a `print` failed halfway. Then it collects its own text in the
-same buffer, and writes that to stderr.
+same buffer, and writes that to stderr. From increment 3 on `.bss` also has `raw.letters`, 16,384 bytes
+for UTF-16, and `raw.pool`, 624 bytes for the allocator's free blocks.
 
 **`_start`** of a program without globals. It is a function like the others, with the common
 prologue and an entry in `.pdata`:

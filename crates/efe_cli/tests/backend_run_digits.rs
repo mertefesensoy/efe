@@ -374,11 +374,11 @@ fn errors_show_floats() {
         arms(&|c| c.0),
         arms(&|c| c.1),
     );
-    // The first number of the `print` is kept at +48, where nothing else is yet.
+    // The first number of the `print` is kept at +64, where the digits of a float come later.
     let runtime = changed(
-        "    let to = raw.load64(raw.state() + 48);
+        "    let to = raw.load64(raw.state() + 64);
     if to < 11 { fail.convert_float(v, to); } else { fail.adapt_float(v, to); }",
-        "    raw.store64(raw.state() + 48, u64(v));",
+        "    raw.store64(raw.state() + 64, u64(v));",
     );
     let source = |which: &str| program(&format!("{src}{which}"));
     let got = compile_with(&runtime, &raw(), &[source(WHICH)]).remove(0);

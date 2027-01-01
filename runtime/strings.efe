@@ -1,0 +1,107 @@
+// Texts: objects with the number of their bytes at +16, and the bytes, which are valid UTF-8, from +32 on.
+//
+// **No text is longer than the memory,** so a sum of a length and a small number never reaches 2^64.
+
+import letters;
+import output;
+import raw;
+
+/// Where two texts differ: the number of the first byte that isn't the same, or the length of the shorter
+/// one.
+fn common(a: u64, b: u64) -> u64 {
+    let x = raw.load64(a + 16);
+    let y = raw.load64(b + 16);
+    let n = if x < y { x } else { y };
+    let mut i: u64 = 0;
+    // Eight bytes at a time, as long as there are eight.
+    while n - i >= 8 && raw.load64(a + 32 + i) == raw.load64(b + 32 + i) {
+        i = i + 8;
+    }
+    while i < n && raw.load8(a + 32 + i) == raw.load8(b + 32 + i) {
+        i = i + 1;
+    }
+    i
+}
+
+/// `a == b`.
+pub fn equal(a: u64, b: u64) -> bool {
+    let n = raw.load64(a + 16);
+    n == raw.load64(b + 16) && common(a, b) == n
+}
+
+/// `a < b`: the order of the bytes, which is that of the letters too. A text stands before a longer one that
+/// starts with it.
+pub fn less(a: u64, b: u64) -> bool {
+    let i = common(a, b);
+    if i == raw.load64(b + 16) { return false; }
+    if i == raw.load64(a + 16) { return true; }
+    raw.load8(a + 32 + i) < raw.load8(b + 32 + i)
+}
+
+/// Whether a letter starts at the byte `i`, or the text ends there. `i` is at most its length.
+pub fn starts(s: u64, i: u64) -> bool {
+    if i == raw.load64(s + 16) { return true; }
+    let b = raw.load8(s + 32 + i);
+    b < 0x80 || b > 0xBF
+}
+
+/// The letter that starts at the byte `i`.
+pub fn letter(s: u64, i: u64) -> u64 {
+    let b = raw.load8(s + 32 + i);
+    let n = letters.size(b);
+    let mut out = letters.first(b);
+    let mut k: u64 = 1;
+    while k < n {
+        out = letters.add(out, raw.load8(s + 32 + i + k));
+        k = k + 1;
+    }
+    out
+}
+
+/// How many letters a text has.
+pub fn count(s: u64) -> u64 {
+    let n = raw.load64(s + 16);
+    let mut out: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        i = i + letters.size(raw.load8(s + 32 + i));
+        out = out + 1;
+    }
+    out
+}
+
+/// Adds the text as a literal has it, between quotes. Only the first `most` letters are shown, and `…` for
+/// the others. `most` = 0 shows all of them.
+pub fn quoted(s: u64, most: u64) {
+    let n = raw.load64(s + 16);
+    output.byte(34);
+    let mut i: u64 = 0;
+    let mut shown: u64 = 0;
+    while i < n && (most == 0 || shown < most) {
+        escaped(s, i);
+        i = i + letters.size(raw.load8(s + 32 + i));
+        shown = shown + 1;
+    }
+    if i < n {
+        output.text(raw.text("…"));
+    }
+    output.byte(34);
+}
+
+/// Adds the letter that starts at the byte `i`, as a literal has it.
+pub fn escaped(s: u64, i: u64) {
+    let c = letter(s, i);
+    let how = letters.escape(c);
+    if how == 0 {
+        output.bytes(s + 32 + i, letters.size(raw.load8(s + 32 + i)));
+        return;
+    }
+    output.byte(92);
+    if how > 1 {
+        output.byte(how);
+        return;
+    }
+    output.text(raw.text("u{"));
+    output.based(c, 16, 87);
+    output.byte(125);
+}

@@ -1,0 +1,302 @@
+// The text of one value by a format spec, as `f"{x:>8.3}"` asks for it:
+//
+//     spec = [[fill] align] ["0"] [width] ["." precision] [type]
+//
+// **The checker has read each spec already** (`crates/efe_check/src/fmt.rs`), and refused what is not one. So
+// nothing here looks for mistakes. A width and a precision are at most 65,535.
+//
+// The text is made in two steps. `whole` and `float` write the value, and `padded` takes that text and writes
+// it again in the width that the spec asks for. Only then is known how long it is.
+
+import decimals;
+import letters;
+import output;
+import raw;
+import shortest;
+import strings;
+import tens;
+import wide;
+
+// ----- The spec as one number -----
+
+// It is width + 2^16 * (precision + 1) + 2^33 * zero + 2^34 * type + 2^37 * align + 2^39 * fill. A part that
+// the spec doesn't have is 0, and the fill a space.
+
+fn width(spec: u64) -> u64 { spec % 0x10000 }
+fn places(spec: u64) -> u64 { spec / 0x10000 % 0x20000 }
+fn zeros(spec: u64) -> bool { spec / 0x200000000 % 2 == 1 }
+fn kind(spec: u64) -> u64 { spec / 0x400000000 % 8 }
+fn align(spec: u64) -> u64 { spec / 0x2000000000 % 4 }
+fn fill(spec: u64) -> u64 { spec / 0x8000000000 }
+
+/// Reads the text of a spec.
+fn read(s: u64) -> u64 {
+    let n = raw.load64(s + 16);
+    let mut out: u64 = 32 * 0x8000000000;
+    let mut i: u64 = 0;
+    if n > 0 {
+        let size = letters.size(raw.load8(s + 32));
+        if size < n && side(raw.load8(s + 32 + size)) > 0 {
+            out = strings.letter(s, 0) * 0x8000000000 + side(raw.load8(s + 32 + size)) * 0x2000000000;
+            i = size + 1;
+        } else if side(raw.load8(s + 32)) > 0 {
+            out = out + side(raw.load8(s + 32)) * 0x2000000000;
+            i = 1;
+        }
+    }
+    if byte(s, i) == 48 {
+        out = out + 0x200000000;
+        i = i + 1;
+    }
+    out = out + number(s, i);
+    i = behind(s, i);
+    if byte(s, i) == 46 {
+        out = out + (number(s, i + 1) + 1) * 0x10000;
+        i = behind(s, i + 1);
+    }
+    out + form(byte(s, i)) * 0x400000000
+}
+
+/// The byte `i` of a text, or 0 behind its end.
+fn byte(s: u64, i: u64) -> u64 {
+    if i < raw.load64(s + 16) { raw.load8(s + 32 + i) } else { 0 }
+}
+
+/// 1 for `<`, 2 for `>` and 3 for `^`.
+fn side(b: u64) -> u64 {
+    if b == 60 { return 1; }
+    if b == 62 { return 2; }
+    if b == 94 { 3 } else { 0 }
+}
+
+/// 1 for `x`, 2 for `X`, 3 for `b` and 4 for `o`.
+fn form(b: u64) -> u64 {
+    if b == 120 { return 1; }
+    if b == 88 { return 2; }
+    if b == 98 { return 3; }
+    if b == 111 { 4 } else { 0 }
+}
+
+/// Where the digits that start at the byte `i` end.
+fn behind(s: u64, i: u64) -> u64 {
+    let mut at = i;
+    while byte(s, at) >= 48 && byte(s, at) <= 57 {
+        at = at + 1;
+    }
+    at
+}
+
+/// The number that these digits make, or 0 if there are none.
+fn number(s: u64, i: u64) -> u64 {
+    let end = behind(s, i);
+    let mut out: u64 = 0;
+    let mut at = i;
+    while at < end {
+        out = out * 10 + (byte(s, at) - 48);
+        at = at + 1;
+    }
+    out
+}
+
+// ----- The value -----
+
+/// Adds the whole number with this code and payload, in the base that the spec `s` asks for. In one, a number
+/// below 0 shows the bits that its type has for it.
+pub fn whole(code: u64, payload: u64, s: u64) {
+    let how = kind(read(s));
+    if how == 0 {
+        let signed: u64 = if code < 7 || code % 32 == 17 { 17 } else { 18 };
+        if wide.below(signed, payload) {
+            output.byte(45);
+        }
+        output.number(wide.size_of(signed, payload));
+        return;
+    }
+    let bits = width_of(code);
+    let v = if bits == 64 { payload } else { payload % decimals.power(2, bits) };
+    if how == 1 { output.based(v, 16, 87); }
+    if how == 2 { output.based(v, 16, 55); }
+    if how == 3 { output.based(v, 2, 0); }
+    if how == 4 { output.based(v, 8, 0); }
+}
+
+fn width_of(code: u64) -> u64 {
+    if code == 2 { return 4; }
+    if code == 3 || code == 7 { return 8; }
+    if code == 4 || code == 8 { return 16; }
+    if code == 5 || code == 9 { 32 } else { 64 }
+}
+
+/// Adds the float with this code and payload, with as many decimal places as the spec `s` asks for. Without a
+/// precision it is the text that `print` shows. **The narrow types don't have one yet,** so that stops with an
+/// internal error.
+pub fn float(code: u64, payload: u64, s: u64) {
+    let precision = places(read(s));
+    // One without a type is the `f32` that it would be alone, if that is finite.
+    if code % 32 == 19 {
+        if precision == 0 {
+            shortest.untyped(payload);
+        } else if shortest.fits_single(payload) {
+            fixed(13, shortest.nearest_single(payload), precision - 1);
+        } else {
+            fixed(14, payload, precision - 1);
+        }
+        return;
+    }
+    if precision == 0 && code == 13 {
+        shortest.single(payload);
+    } else if precision == 0 && code == 14 {
+        shortest.double(payload);
+    } else {
+        // A narrow type without a precision fails the check of this `-`.
+        fixed(code, payload, precision - 1);
+    }
+}
+
+/// Adds the float with these bits, rounded to `places` decimal places: to the nearest, and to the even digit of
+/// two that are equally near.
+fn fixed(code: u64, bits: u64, places: u64) {
+    let size = bits % decimals.sign(code);
+    let finite = size <= decimals.largest(code);
+    if !finite && (code == 15 || size > decimals.largest(code) + 1) {
+        output.text(raw.text("NaN"));
+        return;
+    }
+    if bits != size {
+        output.byte(45);
+    }
+    if !finite {
+        output.text(raw.text("inf"));
+        return;
+    }
+    // The number is m * 2^exponent / 2^(bias + fraction).
+    let hidden = decimals.power(2, decimals.fraction(code));
+    let mut m = size % hidden;
+    let mut exponent = size / hidden;
+    if exponent > 0 { m = m + hidden; } else { exponent = 1; }
+    let least = decimals.bias(code) + decimals.fraction(code);
+    if exponent < least {
+        small(m, least - exponent, places);
+    } else {
+        large(m, exponent - least, places);
+    }
+}
+
+/// Adds m * 2^up. The largest float has 309 decimal places, which are 35 digits of 10^9.
+fn large(m: u64, up: u64, places: u64) {
+    tens.clear(35);
+    tens.set_digit(34, m % 1000000000);
+    tens.set_digit(33, m / 1000000000);
+    let mut left = up;
+    while left >= 29 {
+        tens.multiply(536870912, 35);
+        left = left - 29;
+    }
+    tens.multiply(decimals.power(2, left), 35);
+    before(35);
+    if places > 0 {
+        output.byte(46);
+        output.repeat(48, places);
+    }
+}
+
+/// Adds m / 2^down. `m` is below 2^53, so two digits stand before the point. Each time the number is halved, it
+/// gets one more decimal place, and there are at most 1074 of them.
+fn small(m: u64, down: u64, places: u64) {
+    let n = 2 + (down + 8) / 9;
+    tens.clear(n);
+    tens.set_digit(1, m % 1000000000);
+    tens.set_digit(0, m / 1000000000);
+    let mut left = down;
+    while left >= 29 {
+        tens.divide(536870912, n);
+        left = left - 29;
+    }
+    tens.divide(decimals.power(2, left), n);
+    let at = 2 + places / 9;
+    if at < n {
+        round(at, places % 9, n);
+    }
+    before(2);
+    if places == 0 {
+        return;
+    }
+    output.byte(46);
+    let mut i: u64 = 2;
+    let mut more = places;
+    while more > 0 && i < n {
+        if more < 9 {
+            output.digits(tens.digit_of(i) / decimals.power(10, 9 - more), decimals.power(10, more - 1));
+            return;
+        }
+        output.digits(tens.digit_of(i), 100000000);
+        more = more - 9;
+        i = i + 1;
+    }
+    output.repeat(48, more);
+}
+
+/// Rounds the number of `n` digits so that of the digit `at` only the first `keep` decimal places stay, at most
+/// 8, and nothing behind it counts any more.
+fn round(at: u64, keep: u64, n: u64) {
+    let unit = decimals.power(10, 9 - keep);
+    let digit = tens.digit_of(at);
+    let rest = digit % unit;
+    tens.set_digit(at, digit - rest);
+    let last = if keep > 0 { digit / unit } else { tens.digit_of(at - 1) };
+    if rest < unit / 2 || rest == unit / 2 && tens.zero(at + 1, n) && last % 2 == 0 {
+        return;
+    }
+    if keep > 0 { tens.add(at, unit); } else { tens.add(at - 1, 1); }
+}
+
+/// Adds the first `n` digits as a whole number.
+fn before(n: u64) {
+    let mut i: u64 = 0;
+    while i < n - 1 && tens.digit_of(i) == 0 {
+        i = i + 1;
+    }
+    output.number(tens.digit_of(i));
+    i = i + 1;
+    while i < n {
+        output.digits(tens.digit_of(i), 100000000);
+        i = i + 1;
+    }
+}
+
+// ----- The width -----
+
+/// Adds the text `body` with what the spec `s` puts beside it. `numeric` says that it is a number: then it
+/// stands on the right unless the spec says otherwise, and zeros go behind its sign. The width counts letters.
+pub fn padded(body: u64, s: u64, numeric: bool) {
+    let spec = read(s);
+    let n = raw.load64(body + 16);
+    let count = strings.count(body);
+    if width(spec) <= count {
+        output.text(body);
+        return;
+    }
+    let missing = width(spec) - count;
+    if zeros(spec) && numeric {
+        let skip: u64 = if byte(body, 0) == 45 { 1 } else { 0 };
+        output.repeat(45, skip);
+        output.repeat(48, missing);
+        output.bytes(body + 32 + skip, n - skip);
+        return;
+    }
+    let mut left = missing / 2;
+    if align(spec) == 1 || align(spec) == 0 && !numeric { left = 0; }
+    if align(spec) == 2 || align(spec) == 0 && numeric { left = missing; }
+    filled(fill(spec), left);
+    output.text(body);
+    filled(fill(spec), missing - left);
+}
+
+/// Adds a letter `n` times.
+fn filled(letter: u64, n: u64) {
+    let mut left = n;
+    while left > 0 {
+        output.letter(letter);
+        left = left - 1;
+    }
+}
