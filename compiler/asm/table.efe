@@ -19,6 +19,11 @@ pub enum Want {
     Mem(bits: i64),
     /// A register of `reg` bits, or an address with the size `mem`.
     Either(reg: i64, mem: i64),
+    /// One of the registers 0 to 7 of `bits`: an instruction with VEX names no other.
+    Low(bits: i64),
+    /// An address with the size `bits` and without `r12` to `r15`: the only kind that an
+    /// instruction with VEX takes.
+    Near(bits: i64),
     /// The number 1, which the opcode says.
     One,
     /// A number of 0 to `bits` - 1, written as one byte.
@@ -50,14 +55,18 @@ pub enum Slots {
     O,
     /// The first is a place in the code: its distance follows the opcode.
     D,
+    /// With a VEX prefix, for `bits` of 128 or 256. The others are the numbers of the
+    /// arguments in `reg`, in VEX itself and in `r/m`. Without one in `reg`, which is -1
+    /// then, `digit` stands there, and `inside` is -1 if VEX names no register.
+    Vex(bits: i64, reg: i64, inside: i64, rm: i64),
 }
 
 /// One form of an instruction.
 pub struct Row {
     args: list[Want];
-    /// The byte before everything else, or 0.
+    /// The byte before everything else, or 0. VEX has it inside.
     prefix: i64;
-    /// True where the form needs `REX.W`.
+    /// True where the form needs `REX.W`, or the same bit in VEX.
     wide: bool;
     /// The opcode's bytes, the first one highest: `0x0FAF` is `0F AF`.
     op: i64;
@@ -130,6 +139,8 @@ fn shapes_of(op: inst.OpId, row: Row) -> list[i64] {
             Want.Only(bits, ..) => [REG | bits],
             Want.Mem(bits) => [MEM | bits],
             Want.Either(reg, mem) => [REG | reg, MEM | mem],
+            Want.Low(bits) => [REG | bits],
+            Want.Near(bits) => [MEM | bits],
             Want.One | Want.Count(..) | Want.Small(..) | Want.Full(..) | Want.Wide => [IMM],
             Want.Code => [CODE],
             Want.Local => [LOCAL],
@@ -160,7 +171,7 @@ fn add(t0: Table, name: str, prefix: i64, wide: bool, op: i64, slots: Slots, dig
     let mut picky = false;
     for w in args {
         match w {
-            Want.Only(..) | Want.One => { picky = true; }
+            Want.Only(..) | Want.One | Want.Low(..) | Want.Near(..) => { picky = true; }
             Want.Count(..) | Want.Small(..) => { picky = true; tail = 1; }
             Want.Full(bits) => { picky = true; tail = if bits < 32 { bits / 8 } else { 4 }; }
             Want.Wide => { tail = 8; }
@@ -208,6 +219,8 @@ fn build() -> Table {
     t = control(t);
     t = floats(t, 32);
     t = floats(t, 64);
+    t = packed(t);
+    t = vectors(t);
     t = alone(t, "cdq", 0, false, 0x99);
     t = alone(t, "cqo", 0, true, 0x99);
     t = alone(t, "rep movsb", 0xF3, false, 0xA4);
@@ -335,6 +348,76 @@ fn floats(t0: Table, bits: i64) -> Table {
         t = add(t, "cvtt" + end + "2si", one, whole == 64, 0x0F2C, Slots.Rm, 0, [r, x]);
     }
     t
+}
+
+/// The SSE instructions for 128 bits.
+fn packed(t0: Table) -> Table {
+    let mut t = t0;
+    let x = Want.Reg(bits: 128);
+    let mem = Want.Mem(bits: 128);
+    let any = Want.Either(reg: 128, mem: 128);
+    // Between two registers LLVM takes the opcode that loads.
+    t = add(t, "movups", 0, false, 0x0F10, Slots.Rm, 0, [x, any]);
+    t = add(t, "movups", 0, false, 0x0F11, Slots.Mr, 0, [mem, x]);
+    t = add(t, "movaps", 0, false, 0x0F28, Slots.Rm, 0, [x, any]);
+    t = add(t, "movaps", 0, false, 0x0F29, Slots.Mr, 0, [mem, x]);
+    t = add(t, "andps", 0, false, 0x0F54, Slots.Rm, 0, [x, any]);
+    t = add(t, "andnps", 0, false, 0x0F55, Slots.Rm, 0, [x, any]);
+    t = add(t, "orps", 0, false, 0x0F56, Slots.Rm, 0, [x, any]);
+    add(t, "xorps", 0, false, 0x0F57, Slots.Rm, 0, [x, any])
+}
+
+/// The AVX2 and F16C instructions: the table in section 12 of `docs/self-hosting/backend.md`,
+/// and nothing else. The opcodes have the manual's `0F`, `0F38` or `0F3A` in front.
+fn vectors(t0: Table) -> Table {
+    let mut t = t0;
+    let y = Want.Low(bits: 256);
+    let mem = Want.Near(bits: 256);
+    let half = Want.Near(bits: 128);
+    let byte = Want.Full(bits: 8);
+    let count = Want.Count(bits: 32);
+    let load = Slots.Vex(bits: 256, reg: 0, inside: -1, rm: 1);
+    let store = Slots.Vex(bits: 256, reg: 1, inside: -1, rm: 0);
+    let three = Slots.Vex(bits: 256, reg: 0, inside: 1, rm: 2);
+    let shift = Slots.Vex(bits: 256, reg: -1, inside: 0, rm: 1);
+    t = add(t, "vmovups", 0, false, 0x0F10, load, 0, [y, mem]);
+    t = add(t, "vmovups", 0, false, 0x0F11, store, 0, [mem, y]);
+    let low = Slots.Vex(bits: 128, reg: 1, inside: -1, rm: 0);
+    t = add(t, "vmovups", 0, false, 0x0F11, low, 0, [half, Want.Low(bits: 128)]);
+    t = add(t, "vbroadcastss", 0x66, false, 0x0F3818, load, 0, [y, Want.Near(bits: 32)]);
+    t = add(t, "vbroadcastsd", 0x66, false, 0x0F3819, load, 0, [y, Want.Near(bits: 64)]);
+    for double in [false, true] {
+        let end = if double { "pd" } else { "ps" };
+        let prefix = if double { 0x66 } else { 0 };
+        t = add(t, "vsqrt" + end, prefix, false, 0x0F51, load, 0, [y, y]);
+        t = add(t, "vadd" + end, prefix, false, 0x0F58, three, 0, [y, y, y]);
+        t = add(t, "vadd" + end, prefix, false, 0x0F58, three, 0, [y, y, mem]);
+        t = add(t, "vmul" + end, prefix, false, 0x0F59, three, 0, [y, y, y]);
+        t = add(t, "vmul" + end, prefix, false, 0x0F59, three, 0, [y, y, mem]);
+        t = add(t, "vsub" + end, prefix, false, 0x0F5C, three, 0, [y, y, y]);
+        t = add(t, "vsub" + end, prefix, false, 0x0F5C, three, 0, [y, y, mem]);
+        t = add(t, "vmin" + end, prefix, false, 0x0F5D, three, 0, [y, y, y]);
+        t = add(t, "vdiv" + end, prefix, false, 0x0F5E, three, 0, [y, y, y]);
+        t = add(t, "vdiv" + end, prefix, false, 0x0F5E, three, 0, [y, y, mem]);
+        t = add(t, "vmax" + end, prefix, false, 0x0F5F, three, 0, [y, y, y]);
+        t = add(t, "vcmp" + end, prefix, false, 0x0FC2, three, 0, [y, y, y, byte]);
+    }
+    t = add(t, "vandps", 0, false, 0x0F54, three, 0, [y, y, y]);
+    t = add(t, "vandnps", 0, false, 0x0F55, three, 0, [y, y, y]);
+    t = add(t, "vorps", 0, false, 0x0F56, three, 0, [y, y, y]);
+    t = add(t, "vxorps", 0, false, 0x0F57, three, 0, [y, y, y]);
+    t = add(t, "vroundps", 0x66, false, 0x0F3A08, load, 0, [y, y, byte]);
+    t = add(t, "vroundpd", 0x66, false, 0x0F3A09, load, 0, [y, y, byte]);
+    t = add(t, "vcvtph2ps", 0x66, false, 0x0F3813, load, 0, [y, half]);
+    t = add(t, "vcvtps2ph", 0x66, false, 0x0F3A1D, store, 0, [half, y, byte]);
+    t = add(t, "vpmovzxwd", 0x66, false, 0x0F3833, load, 0, [y, half]);
+    t = add(t, "vpslld", 0x66, false, 0x0F72, shift, 6, [y, y, count]);
+    t = add(t, "vpsrld", 0x66, false, 0x0F72, shift, 2, [y, y, count]);
+    t = add(t, "vpaddd", 0x66, false, 0x0FFE, three, 0, [y, y, y]);
+    t = add(t, "vpackusdw", 0x66, false, 0x0F382B, three, 0, [y, y, y]);
+    t = add(t, "vpermq", 0x66, true, 0x0F3A00, load, 0, [y, y, byte]);
+    // VEX for no operands is always `C5 F8`, so it stands here as part of the opcode.
+    alone(t, "vzeroupper", 0, false, 0xC5F877)
 }
 
 fn control(t0: Table) -> Table {

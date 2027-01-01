@@ -144,8 +144,10 @@ fn register(name: &str) -> Option<(u32, usize)> {
             return Some((bits, n));
         }
     }
-    if let Some(n) = name.strip_prefix("xmm") {
-        return Some((128, n.parse().ok()?));
+    for (bits, start) in [(128, "xmm"), (256, "ymm")] {
+        if let Some(n) = name.strip_prefix(start) {
+            return Some((bits, n.parse().ok()?));
+        }
     }
     let rest = name.strip_prefix('r')?;
     let digits = rest.trim_end_matches(['b', 'w', 'd']);
@@ -192,6 +194,7 @@ fn wire(s: &str, col: usize) -> String {
         "dword" => 32,
         "qword" => 64,
         "xmmword" => 128,
+        "ymmword" => 256,
         other => panic!("the size {other} in {s}"),
     };
     let inside = s[open + 1..].strip_suffix(']').expect("a closing `]`");
@@ -352,8 +355,8 @@ fn table() -> (i64, Vec<String>) {
     (rows, lines.collect())
 }
 
-/// The files with a case for every form, one for the integers and one for the floats.
-const FORMS: [&str; 2] = ["integers.txt", "floats.txt"];
+/// The files with a case for every form: the integers, one float, and several at once.
+const FORMS: [&str; 3] = ["integers.txt", "floats.txt", "vectors.txt"];
 
 /// Every form of every instruction, with every register, size and kind of address, and the
 /// edges of the immediates. Every row of the table is used.
@@ -641,6 +644,144 @@ cvtss2sd xmm0, qword ptr [rax]
     18: expected an `xmm` register or `dword ptr […]`, but found `qword ptr […]`
 cvtsd2ss xmm0, dword ptr [rax]
     18: expected an `xmm` register or `qword ptr […]`, but found `dword ptr […]`
+movaps
+    3: `movaps` takes 2 operands, but has no operands
+andps xmm0
+    3: `andps` takes 2 operands, but has 1 operand
+orps xmm0, xmm1, xmm2
+    20: `orps` takes 2 operands, but has 3 operands
+movaps ymm0, ymm1
+    10: expected an `xmm` register or `xmmword ptr […]`, but found a `ymm` register
+movaps xmm0, ymm1
+    16: expected an `xmm` register or `xmmword ptr […]`, but found a `ymm` register
+movaps xmm0, [rax]
+    16: an address needs its size here, as in `xmmword ptr […]`
+movups xmm0, ymmword ptr [rax]
+    16: expected an `xmm` register or `xmmword ptr […]`, but found `ymmword ptr […]`
+movups xmm0, qword ptr [rax]
+    16: expected an `xmm` register or `xmmword ptr […]`, but found `qword ptr […]`
+movups [rax], xmm0
+    10: an address needs its size here, as in `xmmword ptr […]`
+movups xmmword ptr [rax], xmmword ptr [rbx]
+    29: expected an `xmm` register, but found `xmmword ptr […]`
+movups xmmword ptr [rax], rbx
+    29: expected an `xmm` register, but found a 64-bit register
+xorps xmmword ptr [rax], xmm0
+    9: expected an `xmm` register, but found `xmmword ptr […]`
+andnps xmm0, dword ptr [rax]
+    16: expected an `xmm` register or `xmmword ptr […]`, but found `dword ptr […]`
+xorps xmm0, 0
+    15: expected an `xmm` register or `xmmword ptr […]`, but found 0
+vaddps
+    3: `vaddps` takes 3 operands, but has no operands
+vaddps ymm1, ymm2
+    3: `vaddps` takes 3 operands, but has 2 operands
+vaddps ymm1, ymm2, ymm3, ymm4
+    28: `vaddps` takes 3 operands, but has 4 operands
+vaddps ymm8, ymm1, ymm2
+    10: expected `ymm0` to `ymm7`, but found `ymm8`
+vaddps ymm1, ymm15, ymm2
+    16: expected `ymm0` to `ymm7`, but found `ymm15`
+vaddps ymm1, ymm2, ymm9
+    22: expected `ymm0` to `ymm7` or `ymmword ptr […]`, but found `ymm9`
+vaddps ymm8, ymm9, rax
+    10: expected `ymm0` to `ymm7`, but found `ymm8`
+vaddps xmm1, xmm2, xmm3
+    10: expected `ymm0` to `ymm7`, but found an `xmm` register
+vaddps ymm1, ymm2, xmm3
+    22: expected `ymm0` to `ymm7` or `ymmword ptr […]`, but found an `xmm` register
+vaddps ymm1, ymmword ptr [rax], ymm2
+    16: expected `ymm0` to `ymm7`, but found `ymmword ptr […]`
+vaddps ymm1, ymm2, xmmword ptr [rax]
+    22: expected `ymm0` to `ymm7` or `ymmword ptr […]`, but found `xmmword ptr […]`
+vaddps ymm1, ymm2, xmmword ptr [r12]
+    22: expected `ymm0` to `ymm7` or `ymmword ptr […]`, but found `xmmword ptr […]`
+vaddps ymm1, ymm2, [rax]
+    22: an address needs its size here, as in `ymmword ptr […]`
+vaddps ymm1, ymm2, ymmword ptr [r12]
+    22: expected `ymm0` to `ymm7` or `ymmword ptr […]`, but found an address with `r12`, and it can't have `r12` to `r15` here
+vaddps ymm1, ymm2, ymmword ptr [rax + r13]
+    22: expected `ymm0` to `ymm7` or `ymmword ptr […]`, but found an address with `r13`, and it can't have `r12` to `r15` here
+vaddps ymm1, ymm2, 5
+    22: expected `ymm0` to `ymm7` or `ymmword ptr […]`, but found 5
+vmaxpd ymm1, ymm2, ymmword ptr [rax]
+    22: expected `ymm0` to `ymm7`, but found `ymmword ptr […]`
+vsqrtps ymm1, ymmword ptr [rax]
+    17: expected `ymm0` to `ymm7`, but found `ymmword ptr […]`
+vmovups ymm1, ymm2
+    17: expected `ymmword ptr […]`, but found a `ymm` register
+vmovups ymm8, ymmword ptr [rax]
+    11: expected `ymm0` to `ymm7` or an address with its size, but found `ymm8`
+vmovups xmm1, xmmword ptr [rcx]
+    11: expected `ymm0` to `ymm7` or an address with its size, but found an `xmm` register
+vmovups ymmword ptr [rcx], xmm1
+    30: expected `ymm0` to `ymm7`, but found an `xmm` register
+vmovups xmmword ptr [rcx], ymm1
+    30: expected `xmm0` to `xmm7`, but found a `ymm` register
+vmovups xmmword ptr [rcx], xmm8
+    30: expected `xmm0` to `xmm7`, but found `xmm8`
+vmovups [rcx], xmm1
+    11: an address needs its size here, as in `xmmword ptr […]`
+vmovups [rcx], ymm1
+    11: an address needs its size here, as in `ymmword ptr […]`
+vmovups ymm1, [rip + const.1]
+    17: an address needs its size here, as in `ymmword ptr […]`
+vmovups ymmword ptr [rax + r14*2], ymm1
+    11: expected `ymm0` to `ymm7` or an address with its size, but found an address with `r14`, and it can't have `r12` to `r15` here
+vmovups dword ptr [rax], ymm1
+    11: expected `ymm0` to `ymm7` or an address with its size, but found `dword ptr […]`
+vmovups ymmword ptr [rax], ymmword ptr [rbx]
+    30: expected `ymm0` to `ymm7`, but found `ymmword ptr […]`
+vbroadcastss ymm0, xmm1
+    22: expected `dword ptr […]`, but found an `xmm` register
+vbroadcastss ymm0, qword ptr [rcx]
+    22: expected `dword ptr […]`, but found `qword ptr […]`
+vbroadcastsd ymm0, dword ptr [rcx]
+    22: expected `qword ptr […]`, but found `dword ptr […]`
+vbroadcastsd ymm0, qword ptr [r15]
+    22: expected `qword ptr […]`, but found an address with `r15`, and it can't have `r12` to `r15` here
+vroundps ymm1, ymm1
+    3: `vroundps` takes 3 operands, but has 2 operands
+vroundps ymm1, ymm1, 256
+    24: expected a number from -128 to 255, but found 256
+vroundpd ymm1, ymm1, -129
+    24: expected a number from -128 to 255, but found -129
+vroundpd ymm1, ymm1, 18446744073709551615
+    24: expected a number from -128 to 255, but found 18446744073709551615
+vcmpps ymm1, ymm2, ymm3
+    3: `vcmpps` takes 4 operands, but has 3 operands
+vcmpps ymm1, ymm2, ymm3, ymm4
+    28: expected a number from -128 to 255, but found a `ymm` register
+vcmppd ymm1, ymm2, ymm8, 1
+    22: expected `ymm0` to `ymm7`, but found `ymm8`
+vcmppd ymm1, ymm2, ymm3, 256
+    28: expected a number from -128 to 255, but found 256
+vcmppd ymm1, ymm2, ymm3, 1, 2
+    31: `vcmppd` takes 4 operands, but has 5 operands
+vpslld ymm1, ymm1, 32
+    22: expected a number from 0 to 31, but found 32
+vpsrld ymm1, ymm1, -1
+    22: expected a number from 0 to 31, but found -1
+vpsrld ymm1, ymm1, xmm2
+    22: expected a number from 0 to 31, but found an `xmm` register
+vpermq ymm1, ymm2, 300
+    22: expected a number from -128 to 255, but found 300
+vcvtph2ps ymm1, xmm2
+    19: expected `xmmword ptr […]`, but found an `xmm` register
+vcvtph2ps ymm1, ymmword ptr [rcx]
+    19: expected `xmmword ptr […]`, but found `ymmword ptr […]`
+vcvtps2ph xmm1, ymm1, 0
+    13: expected `xmmword ptr […]`, but found an `xmm` register
+vcvtps2ph xmmword ptr [r9], ymm1
+    3: `vcvtps2ph` takes 3 operands, but has 2 operands
+vcvtps2ph xmmword ptr [r9], ymm8, 0
+    31: expected `ymm0` to `ymm7`, but found `ymm8`
+vcvtps2ph xmmword ptr [r9], ymm1, 256
+    37: expected a number from -128 to 255, but found 256
+vpmovzxwd ymm1, xmmword ptr [rcx + r12*2]
+    19: expected `xmmword ptr […]`, but found an address with `r12`, and it can't have `r12` to `r15` here
+vzeroupper ymm1
+    14: `vzeroupper` takes no operands, but has 1 operand
 ";
 
 /// The number and the kinds of the operands, their sizes, addresses with and without a
@@ -708,6 +849,14 @@ fn names_and_jumps() {
             "mov word ptr [rip + global.x], 7",
             "3:rip:global.x:0:2:7:23",
         ),
+        (
+            "vbroadcastss ymm5, dword ptr [rip + const.1]",
+            "5:rip:const.1:0:0:7:39",
+        ),
+        (
+            "vcvtps2ph xmmword ptr [rip + global.x + 4], ymm1, 0",
+            "5:rip:global.x:4:1:7:32",
+        ),
         ("jmp .L3", "0:235:L3:7:7"),
         ("jne .L12", "0:117:L12:7:7"),
         ("mov rax, qword ptr [rbx + 8]", ""),
@@ -724,12 +873,14 @@ fn names_and_jumps() {
 /// it writes the low 32 bits without a word. So the expected bytes are worked out here.
 #[test]
 fn far_from_a_name() {
-    const FORMS: [(&str, &str, &str, i64); 5] = [
+    const FORMS: [(&str, &str, &str, i64); 7] = [
         ("mov rax, qword ptr [", "]", "48 8B 05", 0),
         ("lea rax, [", "]", "48 8D 05", 0),
         ("cmp dword ptr [", "], 5", "83 3D", 1),
         ("mov word ptr [", "], 5", "66 C7 05", 2),
         ("mov dword ptr [", "], 5", "C7 05", 4),
+        ("vmulps ymm1, ymm2, ymmword ptr [", "]", "C5 EC 59 0D", 0),
+        ("vcvtps2ph xmmword ptr [", "], ymm1, 5", "C4 E3 7D 1D 0D", 1),
     ];
     let (mut lines, mut expected) = (Vec::new(), Vec::new());
     for (start, end, code, after) in FORMS {
