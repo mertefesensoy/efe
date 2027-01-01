@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        part: [19, 20, 33, 34, 35, 45, 48, 49]
+        part: [1, 9, 31]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,18 +35,19 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
       - run: |
-          sed -i 's/from_secs(240)/from_secs(1)/' crates/efe_cli/tests/backend_run_random.rs
+          python .github/small.py
           cargo test --release --locked -p efe_cli --test backend_run_random --no-run
       - name: Plant and test
         run: |
           set +e
           t() { cargo test --release --locked -p efe_cli --test backend_run_random; }
-          export EFE_SEEDS=3..23
+          export SEARCH_LOG="$PWD/search.log"
           for k in ${{ matrix.part }}; do
             what=$(python .github/fault.py "$k")
             if t > out.txt 2>&1; then echo "FAULT $k NOT FOUND: $what"
-            elif grep -q "differs\.$" out.txt; then echo "FAULT $k found by running: $what"; grep "seeds failed\|the random program with the seed .*differs" out.txt | sort -u | cut -c1-150; true || python .github/small.py out.txt || true
+            elif grep -q "differs\.$" out.txt; then echo "FAULT $k found by running: $what"; grep "seeds failed\|the random program with the seed .*differs" out.txt | sort -u | cut -c1-150
             elif grep -q "Windows ended the native program" out.txt; then echo "FAULT $k found by running, a crash: $what"
-            else echo "FAULT $k breaks the build or a check: $what"; python .github/small.py out.txt || true; fi
+            else echo "FAULT $k breaks the build or a check: $what"; fi
             git checkout -q -- compiler runtime
+            cat search.log
           done

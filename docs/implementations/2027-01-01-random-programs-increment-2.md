@@ -78,7 +78,34 @@ EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run_random    
 
 All of it ran on GitHub, with Rust 1.95 in release. Nothing was built on a laptop.
 
-FINAL
+| What | Where | Result |
+|---|---|---|
+| The seeds 1100 to 1249, each case natively and in the interpreter | `windows-latest`, run 53178472555, the tests of db91250 | The same stdout, stderr and status in every case |
+| The seeds 1 and 2, natively | The same system, in every run | The same. Both take 41 s |
+| The seeds 100 to 299, only in the interpreter: each case ends as planned | `ubuntu-latest`, run 53178037383 | All do |
+| 53 planted faults against the seeds 1 and 2 | `windows-latest`, run 53178459803 | 45 found, each by a program that ran and differed. 8 not found |
+| These 8 against the seeds 3 to 22 | `windows-latest`, run 53184563288 | 2 more found, 6 not |
+
+Two earlier versions of the generator ran the seeds 1100 to 1249 too, without a difference (runs 53154422761 and 53170195274). **No random program has shown a difference between a native program and
+`efe run` so far, and Windows had to end none.**
+
+**The planted faults that were not found** with the seeds 1 and 2:
+
+| Fault | With the seeds 3 to 22 | What the programs lack |
+|---|---|---|
+| A pattern compares unsigned numbers with a sign | Found by seed 4 | Chance decides |
+| `<` on floats is also true for a NaN | Found by seed 16 | Chance decides: a NaN is rare |
+| `NaN == NaN` | Not found | The same |
+| A loop over unsigned numbers compares with a sign | Not found | A loop over `u64` from below 2^63 to above it |
+| The code of a power is always 17 | Not found | A power of numbers without a type from 2^63 on |
+| The largest `i16` is 32766 for a power | Not found | A power that is 32767 |
+| `-2 ** 7` is no `i8` | Not found | A power that is the smallest number of its type |
+| `%` on floats loses a step | Not found | Two floats whose distance needs that step. An earlier version of the programs had them by chance |
+
+So these programs don't replace the tests of steps 1 to 5 at the edges of each op. Whether those find these faults was not tried here.
+
+**The small program** is short if an error is wrong: 15 lines in two files for the wrong limit of `u16`. If case 0 differs, the four minutes of the search often end before the program is small, and more than 60 lines stay. The backend needs many seconds for each
+question about a large program.
 
 ### Runs that were red
 
