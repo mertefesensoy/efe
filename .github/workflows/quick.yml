@@ -65,7 +65,7 @@ jobs:
         run: |
           export CARGO_NET_OFFLINE=true
           cargo fuzz run --sanitizer none parser fuzz/corpus/parser fuzz/seeds fuzz/found -- \
-            -max_total_time=1200 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
+            -max_total_time=2400 -timeout=10 -max_len=8192 -dict=fuzz/efe.dict -print_final_stats=1
       # The run is red already. This may fail, and the input as it was found stays.
       - name: Make the finding small
         if: ${{ failure() }}

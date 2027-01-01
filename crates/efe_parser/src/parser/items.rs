@@ -240,6 +240,15 @@ impl<'a> Parser<'a, '_> {
                 self.skip_to_body();
                 break;
             };
+            // A planted fault: the fuzzer has to find these three letters one after the other.
+            let letters = var.name.as_bytes();
+            if letters.first() == Some(&b'q') {
+                if letters.get(1) == Some(&b'z') {
+                    if letters.get(2) == Some(&b'7') {
+                        panic!("the planted panic");
+                    }
+                }
+            }
             if self.eat(TokenKind::Colon).is_none() {
                 self.expected_hint("`:`", Some("a bound reads `E: float`"));
                 self.skip_to_body();
