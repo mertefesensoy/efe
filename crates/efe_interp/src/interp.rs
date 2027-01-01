@@ -775,6 +775,12 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     fn op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
         fr.at = op.result;
+        let probing = crate::probe::on();
+        if probing {
+            for k in crate::probe::form(f, op) {
+                crate::probe::hit(k);
+            }
+        }
         match &op.kind {
             OpKind::If { .. } => self.if_op(func, f, fr, op),
             OpKind::Match { .. } => self.match_op(func, f, fr, op),
@@ -800,7 +806,17 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             OpKind::Unreachable => Err(self.internal("reached `unreachable`", op.span)),
             _ => {
-                let v = self.simple(f, fr, op)?;
+                let ins: Vec<_> = if probing {
+                    let at = |v: ValueId| crate::probe::num(fr.values[v.0 as usize].as_ref());
+                    op.kind.operands().into_iter().map(at).collect()
+                } else {
+                    Vec::new()
+                };
+                let v = self.simple(f, fr, op);
+                if probing {
+                    crate::probe::values(op, &ins, v.as_ref().ok().and_then(|v| crate::probe::num(Some(v))));
+                }
+                let v = v?;
                 fr.values[op.result.0 as usize] = Some(v);
                 Ok(Flow::Next)
             }
@@ -819,6 +835,10 @@ impl<'m, 'o> Interp<'m, 'o> {
         let c = self.scalar_bool(fr, *cond, op.span, "the condition of `if`")?;
         let r = if c { then_region } else { else_region };
         let flow = self.block(func, f, fr, r, op.span)?;
+        if crate::probe::on() {
+            let way = if matches!(flow, Flow::Return(_)) { " returns" } else { "" };
+            crate::probe::hit(format!("w if {c}{way}"));
+        }
         self.finish_region_op(fr, op, flow)
     }
 
@@ -844,6 +864,24 @@ impl<'m, 'o> Interp<'m, 'o> {
         let Some(arm) = chosen else {
             return Err(self.no_arm(&v, op.span));
         };
+        if crate::probe::on() {
+            let p = arm.patterns.iter().find(|p| matches!(self.alt_matches(p, &v, op.span), Ok(true)));
+            let p = match p {
+                Some(ArmPattern::Int(_)) => "n",
+                Some(ArmPattern::Range { start: Some(_), end: Some(_) }) => "a..b",
+                Some(ArmPattern::Range { start: Some(_), .. }) => "a..",
+                Some(ArmPattern::Range { .. }) => "..b",
+                Some(ArmPattern::Bool(_)) => "bool",
+                _ => "_",
+            };
+            let ty = crate::probe::ty(&f.values[value.0 as usize]);
+            crate::probe::hit(format!("w match {ty} takes {p}"));
+            if let Some(crate::probe::Num::Int(_, n)) = crate::probe::num(Some(&v)) {
+                if n >= 1 << 63 {
+                    crate::probe::hit(format!("w match {ty} takes {p} with a value >=2^63"));
+                }
+            }
+        }
         let carried = match &v {
             Value::Enum(e) => e.ty.clone().filter(|t| t.flags & crate::carried::OPEN != 0),
             _ => None,
@@ -976,6 +1014,24 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Ok(Flow::Next);
         }
         let (lo, hi, dtype) = self.loop_bounds(f, fr, *range, *var, op.span)?;
+        if crate::probe::on() {
+            let t = dtype.as_str();
+            let (least, most) = crate::value::int_range(dtype);
+            let n = (hi - lo).max(0);
+            let steps = if n > 2 { "3 or more".to_owned() } else { n.to_string() };
+            crate::probe::hit(format!("w for {t} steps={steps}"));
+            if n > 0 && hi - 1 == most {
+                crate::probe::hit(format!("w for {t} to the last number"));
+            }
+            if n > 0 && lo == least && least < 0 {
+                crate::probe::hit(format!("w for {t} from the least"));
+            }
+            if lo < 1 << 63 && hi > 1 << 63 {
+                crate::probe::hit(format!("w for {t} across 2^63, {n} steps"));
+            } else if n > 0 && lo >= 1 << 63 {
+                crate::probe::hit(format!("w for {t} above 2^63"));
+            }
+        }
         let mut i = lo;
         while i < hi {
             let Ok(step) = Tensor::integer(dtype, i) else {
@@ -986,7 +1042,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                 self.sound_value(f, fr, *var, "the variable of `for`", op.span);
             }
             match self.block(func, f, fr, body, op.span)? {
-                Flow::Return(v) => return Ok(Flow::Return(v)),
+                Flow::Return(v) => {
+                    if crate::probe::on() {
+                        crate::probe::hit("w for returns".to_owned());
+                    }
+                    return Ok(Flow::Return(v));
+                }
                 Flow::Yield(_) => {}
                 _ => return Err(self.internal("a loop body ended without `yield`", op.span)),
             }

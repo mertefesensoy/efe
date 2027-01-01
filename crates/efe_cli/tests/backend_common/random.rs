@@ -169,6 +169,28 @@ impl Sample {
         out
     }
 
+    /// Only on a throwaway branch: what the program has, and for each case what it ran and how it ended.
+    #[allow(clippy::type_complexity)]
+    pub fn probe(&self) -> (Vec<String>, Vec<(std::collections::HashMap<String, u64>, String, usize)>) {
+        let (mut module, _) = self.lower();
+        let forms = efe_interp::probe::forms(&module);
+        let mut cases = Vec::new();
+        for n in 0..self.cases.len() {
+            choose(&mut module, n);
+            cases.push(on_stack(|| {
+                efe_interp::probe::start();
+                let mut out = Vec::new();
+                let end = match efe_interp::run_with_args(&module, &[], &mut out, &Options::default()) {
+                    Ok(_) => String::new(),
+                    Err(Stop::Error(e)) => e.message,
+                    Err(other) => panic!("case {n} stopped: {other:?}"),
+                };
+                (efe_interp::probe::take(), end, out.len())
+            }));
+        }
+        (forms, cases)
+    }
+
     /// The largest frame of a function of the recursion, from its text. It is above a page.
     pub fn frame(&self, got: &str) -> u64 {
         let mut most = 0;
