@@ -129,7 +129,7 @@ fn load_with(
                 return Err(cycle(&stack, 0, import.span));
             }
             let text =
-                read_source(&path).map_err(|message| import_error(file, import.span, &message))?;
+                read_module(&path).map_err(|message| import_error(file, import.span, &message))?;
             let nested = self::imports(&path, &text, &efe_parser::parse(&text))?;
             active.insert(import.module.clone(), stack.len());
             stack.push(File {
@@ -188,6 +188,20 @@ fn imports(path: &Path, text: &str, parsed: &ParseOutput<'_>) -> Result<Vec<Impo
             span: import.span,
         })
         .collect())
+}
+
+/// Reads the file of an import. Only an ordinary one, after following links: nobody has typed its
+/// name, so a pipe in a stranger's folder would let the command wait for ever, and a device such as
+/// `/dev/zero` has no end. The question comes before the file is opened, because opening a pipe
+/// already waits. What can't be asked, and a folder, get the error of reading them.
+fn read_module(path: &Path) -> Result<String, String> {
+    if std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
+        return Err(format!(
+            "cannot read {}: it isn't an ordinary file",
+            path.display()
+        ));
+    }
+    read_source(path)
 }
 
 fn find_module(

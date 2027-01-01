@@ -1,5 +1,5 @@
-//! `efe` in a folder that somebody else has made: it reads only ordinary files, so nothing there can make it
-//! wait for ever or fill the memory, and it never writes over a source file.
+//! `efe` in a folder that somebody else has made: an import is only read if it is an ordinary file, so it can't
+//! make the command wait for ever or fill the memory. And `efe` never writes over a source file.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -115,6 +115,7 @@ fn a_source_file_whose_name_is_not_text() {
 #[cfg(unix)]
 mod not_ordinary {
     use super::{APP, Folder};
+    use std::io::Write as _;
     use std::os::unix::fs::symlink;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -122,16 +123,31 @@ mod not_ordinary {
     /// The exit status and stderr of a command that has to end.
     #[track_caller]
     fn ends(folder: &Folder, args: &[&str]) -> (Option<i32>, String) {
+        let (status, _, said) = ends_with(folder, args, None);
+        (status, said)
+    }
+
+    /// The same with stdout. `input` comes through a pipe as stdin.
+    #[track_caller]
+    fn ends_with(
+        folder: &Folder,
+        args: &[&str],
+        input: Option<&str>,
+    ) -> (Option<i32>, String, String) {
         let mut child = Command::new("sh")
             .args(["-c", "ulimit -v 4194304 2>/dev/null; exec \"$0\" \"$@\""])
             .arg(env!("CARGO_BIN_EXE_efe"))
             .args(args)
             .current_dir(&folder.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("run the efe binary");
+        if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+            // A short text fits into the pipe. If the command ends without reading it, its status says more.
+            let _ = stdin.write_all(text.as_bytes());
+        }
         let begin = Instant::now();
         while child.try_wait().expect("ask for the command").is_none() {
             if begin.elapsed() > Duration::from_secs(10) {
@@ -141,9 +157,10 @@ mod not_ordinary {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let out = child.wait_with_output().expect("stderr");
-        let said = String::from_utf8(out.stderr).expect("UTF-8");
-        (out.status.code(), said)
+        let out = child.wait_with_output().expect("its output");
+        let [printed, said] =
+            [out.stdout, out.stderr].map(|b| String::from_utf8(b).expect("UTF-8"));
+        (out.status.code(), printed, said)
     }
 
     fn pipe(folder: &Folder, name: &str) {
@@ -180,26 +197,31 @@ mod not_ordinary {
         assert_eq!(ends(&folder, &["check", "app.efe"]).0, Some(0));
     }
 
+    /// Whoever types the command names the first file, so it may be a pipe, also one that a shell makes.
     #[test]
-    fn the_first_file() {
+    fn the_first_file_may_be_a_pipe() {
         let folder = Folder::new("first");
+        let src = "fn main() { print(42); }\n";
+        folder.write("app.efe", src);
         pipe(&folder, "pipe.efe");
-        symlink("/dev/zero", folder.0.join("zero.efe")).expect("make a link");
-        for file in ["pipe.efe", "zero.efe", "/dev/zero"] {
-            for command in ["check", "ir", "run", "build"] {
-                let want = format!("error: cannot read {file}: it isn't an ordinary file\n");
-                assert_eq!(ends(&folder, &[command, file]), (Some(2), want));
-            }
-        }
-        // A folder and a file that isn't there keep their own errors.
-        for file in [".", "gone.efe"] {
-            let (status, said) = ends(&folder, &["check", file]);
-            assert_eq!(status, Some(2));
-            assert!(
-                said.starts_with(&format!("error: cannot read {file}: ")),
-                "{said}"
-            );
-            assert!(!said.contains("ordinary"), "{said}");
+        for (command, printed) in [("check", ""), ("run", "42\n")] {
+            let said = match command {
+                "check" => "/dev/stdin: ok\n",
+                _ => "",
+            };
+            let got = ends_with(&folder, &[command, "/dev/stdin"], Some(src));
+            assert_eq!(got, (Some(0), printed.to_owned(), said.to_owned()));
+
+            let mut writer = Command::new("sh")
+                .args(["-c", "exec cat app.efe > pipe.efe"])
+                .current_dir(&folder.0)
+                .spawn()
+                .expect("write to the pipe");
+            let got = ends_with(&folder, &[command, "pipe.efe"], None);
+            let _ = writer.kill();
+            writer.wait().expect("the end of the writer");
+            let said = said.replace("/dev/stdin", "pipe.efe");
+            assert_eq!(got, (Some(0), printed.to_owned(), said));
         }
     }
 }

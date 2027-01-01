@@ -579,19 +579,9 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// Reads a file as UTF-8 text. The lexer works on `&str`, so invalid UTF-8 is
 /// rejected here, at the boundary, with the offset of the first bad byte.
-///
-/// Only an ordinary file is read, after following links. A pipe in a stranger's
-/// folder would let the command wait for ever, and a device such as `/dev/zero`
-/// has no end. The question comes before the file is opened, because opening a
-/// pipe already waits. What can't be asked, and a folder, get the error of
-/// reading them.
+/// It may be a pipe or a device, as in `efe run /dev/stdin`: whoever types the
+/// command names it. For an import, see `modules::read_module`.
 fn read_source(path: &Path) -> Result<String, String> {
-    if std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
-        return Err(format!(
-            "cannot read {}: it isn't an ordinary file",
-            shown(path)
-        ));
-    }
     let bytes = std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", shown(path)))?;
     String::from_utf8(bytes).map_err(|err| {
         let offset = err.utf8_error().valid_up_to();

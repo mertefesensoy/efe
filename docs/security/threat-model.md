@@ -111,11 +111,12 @@ tool or a library that the build uses.
 | `efe` reads no settings from the folder, and runs nothing that lies there | Read |
 | A file is written beside its destination under a new name and then renamed, so an interrupted write leaves the old file. A file with that name is never opened | Read `file_io.rs`. Test `file_io.rs`, `failed_replacement_cleans_up_and_keeps_the_destination` |
 | `efe build` and `efe ir` never write over a source file of the program | Tests `build.rs`, `a_file_that_must_stay_is_never_written`, and `strangers_folder.rs`, `efe_ir_never_writes_over_a_source_file` |
-| For the first file and for an import, `efe` reads only an ordinary file, after following links. A pipe, or a device such as `/dev/zero`, is an error, so neither can make `efe check` wait for ever or fill the memory. An ordinary file may still be as large as it likes | Tests `strangers_folder.rs`, `an_import` and `the_first_file`, on Linux |
+| An import is only read if it is an ordinary file, after following links. A pipe, or a device such as `/dev/zero`, is an error, so an import can't make `efe check` wait for ever. An ordinary file may still be as large as it likes | Test `strangers_folder.rs`, `an_import`, on Linux |
 
 | Doesn't protect | |
 |---|---|
 | **An import follows a link.** If `part.efe` in the folder is a link to a file somewhere else, that file is read, and an error shows a line of it. That matters where others see the errors, as in the public log of a test run | Run on Linux |
+| **The file that the command names may be anything.** If it is a pipe in a stranger's folder, `efe check` waits until somebody writes to it. If it leads to `/dev/zero`, it reads until the memory is full. So `efe run /dev/stdin` works | Read. That a pipe works is the test `strangers_folder.rs`, `the_first_file_may_be_a_pipe` |
 | **`efe build app.efe` replaces an `app.exe`** in the current folder without asking. With `--keep` the same happens to an `app.ir` and an `app.s`, and `efe ir -o` replaces any file that isn't a source of the program | Run on Linux |
 | Windows looks for a program in the current folder first in some shells. So starting `efe` by its name inside a stranger's folder may start the stranger's `efe.exe`. Efe can't prevent that | Not tried |
 
