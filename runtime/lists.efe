@@ -1,0 +1,281 @@
+// Lists: objects with the number of their items at +16, how many have room at +24, and the items from +32 on. The tag says
+// how they are stored (`widths.efe`), and the node what type they have (`types.efe`).
+//
+// **A function takes the list that it changes, and whatever enters it.** It writes in place if nobody else holds the list,
+// and otherwise into a copy. All else it borrows. What it gives back has a count of its own.
+//
+// An item that moved out of a list has left a 0 (`backend.md`, section 6). Exactly three things here may meet one: the copy
+// of a shared list in `own`, the old item in `set`, and the walk in `free.efe`. Everything else reads items that are there.
+//
+// **No sum or product here can pass 2^64:** `sized` refuses a length above `widths.most` before it computes with it, and no
+// list has more items than that.
+
+import bounds;
+import memory;
+import raw;
+import sizes;
+import types;
+import widths;
+
+// ----- New lists -----
+
+/// How many bytes a list of `n` items takes. Without so much memory in the world, the program stops.
+fn sized(tag: u64, n: u64) -> u64 {
+    if n > widths.most(tag) { bounds.memory(n); }
+    widths.bytes(tag, n)
+}
+
+/// An empty list in a block for at least `bytes` bytes. `n` is how many items it is for, if there is no memory. Its header
+/// gets the caller's count of `node`.
+fn block(node: u64, tag: u64, n: u64, bytes: u64) -> u64 {
+    let room = sizes.room(bytes);
+    let p = memory.object(room, tag, node);
+    if p == 0 { bounds.memory(n); }
+    raw.store64(p + 16, 0);
+    raw.store64(p + 24, widths.capacity(tag, room));
+    p
+}
+
+/// A list with the length `n`, whose items the caller stores before anything else happens. `node` is the type of the list.
+pub fn make(node: u64, tag: u64, n: u64) -> u64 {
+    let p = block(node, tag, n, sized(tag, n));
+    raw.keep(node);
+    raw.store64(p + 16, n);
+    p
+}
+
+/// A list with one item, and room for `n`. Its type is what the item says.
+pub fn first(n: u64, code: u64, payload: u64) -> u64 {
+    let tag = widths.tag(code);
+    let p = block(types.list_of(types.of(code, payload)), tag, n, sized(tag, n));
+    put(p, tag, 0, code, payload);
+    raw.store64(p + 16, 1);
+    p
+}
+
+// ----- One item -----
+
+/// The position that an index names. It is below the length.
+pub fn index(xs: u64, code: u64, i: u64) -> u64 {
+    within(xs, code, i, raw.load64(xs + 16))
+}
+
+/// `i`, or an error if it isn't from 0 to below `end`. As a word, a number below 0 is 2^63 or more, and no list has so
+/// many items. So one comparison is enough.
+fn within(xs: u64, code: u64, i: u64, end: u64) -> u64 {
+    if i >= end { bounds.outside(code, i, raw.load64(xs + 16)); }
+    i
+}
+
+/// The position of the last item.
+pub fn last(xs: u64) -> u64 {
+    if raw.load64(xs + 16) == 0 { bounds.empty(raw.text("last")); }
+    raw.load64(xs + 16) - 1
+}
+
+/// The code of the item at a position that there is.
+pub fn code(xs: u64, i: u64) -> u64 {
+    let tag = raw.load32(xs + 4);
+    if tag == 17 { raw.load64(xs + 32 + i * 16) } else { tag }
+}
+
+/// Its payload, with a count of its own if it is an object.
+pub fn payload(xs: u64, i: u64) -> u64 {
+    let p = word(xs, raw.load32(xs + 4), i);
+    if raw.load32(xs + 4) == 0 { raw.keep(p); }
+    p
+}
+
+/// The payload as the list has it, without a count of its own.
+pub fn word(xs: u64, tag: u64, i: u64) -> u64 {
+    let step = widths.step(tag);
+    if step == 8 { return raw.load64(xs + 32 + i * 8); }
+    if step == 1 { return widths.word(tag, raw.load8(xs + 32 + i)); }
+    if step == 4 { return widths.word(tag, raw.load32(xs + 32 + i * 4)); }
+    if step == 2 { return widths.word(tag, raw.load16(xs + 32 + i * 2)); }
+    if step == 16 { raw.load64(xs + 40 + i * 16) } else { 0 }
+}
+
+/// Stores an item. There is room for it.
+fn put(xs: u64, tag: u64, i: u64, code: u64, payload: u64) {
+    let step = widths.step(tag);
+    if step == 8 { raw.store64(xs + 32 + i * 8, payload); }
+    if step == 1 { raw.store8(xs + 32 + i, payload); }
+    if step == 4 { raw.store32(xs + 32 + i * 4, payload); }
+    if step == 2 { raw.store16(xs + 32 + i * 2, payload); }
+    if step == 16 {
+        raw.store64(xs + 32 + i * 16, code);
+        raw.store64(xs + 40 + i * 16, payload);
+    }
+}
+
+// ----- Before a change -----
+
+/// The list `xs` with room for `n` items, held by nobody else. It takes `xs`.
+fn own(xs: u64, n: u64) -> u64 {
+    let alone = raw.sole(xs);
+    if alone && n <= raw.load64(xs + 24) { return xs; }
+    let tag = raw.load32(xs + 4);
+    let bytes = sized(tag, n);
+    let p = block(raw.load64(xs + 8), tag, n, if alone { sizes.grown(bytes) } else { bytes });
+    let count = raw.load64(xs + 16);
+    raw.copy(p + 32, xs + 32, count * widths.step(tag));
+    raw.store64(p + 16, count);
+    if alone {
+        // The items and the type have moved, so no count changes, and the old block is only memory.
+        memory.release(xs, widths.bytes(tag, if widths.step(tag) == 0 { 0 } else { raw.load64(xs + 24) }));
+        return p;
+    }
+    raw.keep(raw.load64(p + 8));
+    if tag == 0 { shared(p, 0, count); }
+    raw.drop(xs);
+    p
+}
+
+/// The items from `i` to below `end` are in one list more. One that moved out is in none.
+fn shared(xs: u64, i: u64, end: u64) {
+    let mut k = i;
+    while k < end {
+        let part = raw.load64(xs + 32 + k * 8);
+        if part != 0 { raw.keep(part); }
+        k = k + 1;
+    }
+}
+
+/// The same as `own`, for a list that an item enters. Its type is then one that holds the item too.
+fn open(xs: u64, n: u64, code: u64, payload: u64) -> u64 {
+    let tag = raw.load32(xs + 4);
+    if tag == 255 {
+        // The list is empty, and its first item says what it holds.
+        let wants = widths.tag(code);
+        let bytes = sized(wants, n);
+        // A list of `()` never grows, and its block has the header alone.
+        let more = raw.sole(xs) && wants != 20;
+        let p = block(types.list_of(types.of(code, payload)), wants, n, if more { sizes.grown(bytes) } else { bytes });
+        raw.drop(xs);
+        return p;
+    }
+    if tag != widths.tag(code) { bounds.unfit(); }
+    // A number of the list's own type changes nothing.
+    if tag != 0 && tag != 17 { return own(xs, n); }
+    typed(xs, n, types.of(code, payload))
+}
+
+/// The same as `own`, for a list that now also holds items of the type `item`.
+fn typed(xs: u64, n: u64, item: u64) -> u64 {
+    let old = raw.load64(raw.load64(xs + 8) + 32);
+    let new = types.joined(old, item);
+    if new == 0 { bounds.unfit(); }
+    let p = own(xs, n);
+    if new != old {
+        let node = raw.load64(p + 8);
+        raw.store64(p + 8, types.list_of(new));
+        raw.drop(node);
+    }
+    p
+}
+
+// ----- Changes -----
+
+/// `xs` with an item at its end.
+pub fn push(xs: u64, code: u64, payload: u64) -> u64 {
+    let n = raw.load64(xs + 16);
+    if raw.load32(xs + 4) == code && code >= 1 && code <= 16 && n < raw.load64(xs + 24) && raw.sole(xs) {
+        put(xs, code, n, code, payload);
+        raw.store64(xs + 16, n + 1);
+        return xs;
+    }
+    let p = open(xs, n + 1, code, payload);
+    put(p, raw.load32(p + 4), n, code, payload);
+    raw.store64(p + 16, n + 1);
+    p
+}
+
+/// `xs` without its last item.
+pub fn pop(xs: u64) -> u64 {
+    if raw.load64(xs + 16) == 0 { bounds.empty(raw.text("pop")); }
+    let p = own(xs, raw.load64(xs + 16));
+    let n = raw.load64(p + 16) - 1;
+    raw.store64(p + 16, n);
+    if raw.load32(p + 4) == 0 { raw.drop(raw.load64(p + 32 + n * 8)); }
+    p
+}
+
+/// `xs` with an item at a position, which may be its end. Those from there on move up by one.
+pub fn insert(xs: u64, i_code: u64, i: u64, code: u64, payload: u64) -> u64 {
+    let n = raw.load64(xs + 16);
+    within(xs, i_code, i, n + 1);
+    let p = open(xs, n + 1, code, payload);
+    let tag = raw.load32(p + 4);
+    let step = widths.step(tag);
+    raw.copy_up(p + 32 + i * step + step, p + 32 + i * step, (n - i) * step);
+    put(p, tag, i, code, payload);
+    raw.store64(p + 16, n + 1);
+    p
+}
+
+/// `xs` without the item at a position. Those behind it move down by one.
+pub fn remove(xs: u64, i_code: u64, i: u64) -> u64 {
+    within(xs, i_code, i, raw.load64(xs + 16));
+    let p = own(xs, raw.load64(xs + 16));
+    let tag = raw.load32(p + 4);
+    let step = widths.step(tag);
+    let n = raw.load64(p + 16) - 1;
+    let old = word(p, tag, i);
+    raw.copy(p + 32 + i * step, p + 32 + i * step + step, (n - i) * step);
+    raw.store64(p + 16, n);
+    if tag == 0 { raw.drop(old); }
+    p
+}
+
+/// `xs` with another item at a position.
+pub fn set(xs: u64, i_code: u64, i: u64, code: u64, payload: u64) -> u64 {
+    within(xs, i_code, i, raw.load64(xs + 16));
+    let p = open(xs, raw.load64(xs + 16), code, payload);
+    let tag = raw.load32(p + 4);
+    let old = word(p, tag, i);
+    put(p, tag, i, code, payload);
+    if tag == 0 && old != 0 { raw.drop(old); }
+    p
+}
+
+// ----- Several items -----
+
+/// The items of `a`, and then those of `b`. It takes `a`.
+pub fn concat(a: u64, b: u64) -> u64 {
+    let tag = raw.load32(b + 4);
+    if tag == 255 { return a; }
+    let n = raw.load64(a + 16);
+    let more = raw.load64(b + 16);
+    let mut p = a;
+    if raw.load32(a + 4) == 255 {
+        // `a` is empty, and the type of `b` is all that is known.
+        p = block(raw.load64(b + 8), tag, more, sized(tag, more));
+        raw.keep(raw.load64(b + 8));
+        raw.drop(a);
+    } else {
+        if raw.load32(a + 4) != tag { bounds.unfit(); }
+        p = typed(a, n + more, raw.load64(raw.load64(b + 8) + 32));
+    }
+    let step = widths.step(tag);
+    raw.copy(p + 32 + n * step, b + 32, more * step);
+    raw.store64(p + 16, n + more);
+    if tag == 0 { shared(p, n, n + more); }
+    p
+}
+
+/// `xs[a..b]`, a list of its own with the type of `xs`. A bound that is missing has the code 0.
+pub fn slice(xs: u64, a_code: u64, a: u64, b_code: u64, b: u64) -> u64 {
+    let n = raw.load64(xs + 16);
+    let start = if a_code == 0 { 0 } else { a };
+    let end = if b_code == 0 { n } else { b };
+    // As in `within`, this also finds a bound below 0.
+    if start > n || end > n { bounds.slice_outside(a_code, a, b_code, b, n); }
+    if start > end { bounds.slice_order(start, end); }
+    let tag = raw.load32(xs + 4);
+    let p = make(raw.load64(xs + 8), tag, end - start);
+    let step = widths.step(tag);
+    raw.copy(p + 32, xs + 32 + start * step, (end - start) * step);
+    if tag == 0 { shared(p, 0, end - start); }
+    p
+}

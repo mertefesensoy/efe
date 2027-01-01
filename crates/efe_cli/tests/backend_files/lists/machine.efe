@@ -1,0 +1,321 @@
+// For the tests: runs a script of changes to lists, since no program can use the runtime's lists yet. `print(text)`
+// calls `run` with the script.
+//
+// A script has eight lists, by number. A command is a letter and then numbers, with blanks between them. An item is
+// `n` with a code and a payload, `t` with a length, `:` and as many bytes, `k` for a constant text, or `g` with the
+// number of a list.
+
+import joined;
+import lists;
+import output;
+import raw;
+import shortest;
+import sizes;
+import strings;
+import types;
+import wide;
+import widths;
+
+// From 0 to 7 the lists, or 0. 8 and 9: the code and the payload of the last item. 10: the script. 11: where it goes on.
+fn slot(i: u64) -> u64 {
+    raw.load64(raw.state() + 664 + i * 8)
+}
+
+fn set_slot(i: u64, v: u64) {
+    raw.store64(raw.state() + 664 + i * 8, v);
+}
+
+/// The list `r` is now `xs`, and the old one has a holder less.
+fn replace(r: u64, xs: u64) {
+    let old = slot(r);
+    set_slot(r, xs);
+    if old != 0 { raw.drop(old); }
+}
+
+pub fn run(script: u64) {
+    set_slot(10, script);
+    set_slot(11, 0);
+    let mut op = letter();
+    while op != 0 {
+        step(op);
+        op = letter();
+    }
+}
+
+/// The next byte that is no blank, or 0 at the end.
+fn letter() -> u64 {
+    while slot(11) < raw.load64(slot(10) + 16) {
+        let b = raw.load8(slot(10) + 32 + slot(11));
+        set_slot(11, slot(11) + 1);
+        if b != 32 { return b; }
+    }
+    0
+}
+
+/// The next number. What stands behind it is skipped.
+fn number() -> u64 {
+    let mut v = letter() - 48;
+    while slot(11) < raw.load64(slot(10) + 16) {
+        let b = raw.load8(slot(10) + 32 + slot(11));
+        set_slot(11, slot(11) + 1);
+        if b < 48 || b > 57 { return v; }
+        v = v * 10 + (b - 48);
+    }
+    v
+}
+
+/// Reads an item into the slots 8 and 9. It has a count of its own.
+fn item() {
+    let what = letter();
+    set_slot(8, 0);
+    if what == 110 {
+        set_slot(8, number());
+        set_slot(9, number());
+    }
+    if what == 116 {
+        let n = number();
+        let p = joined.make(n);
+        raw.copy(p + 32, slot(10) + 32 + slot(11), n);
+        set_slot(11, slot(11) + n);
+        set_slot(9, p);
+    }
+    if what == 107 { set_slot(9, raw.text("constant")); }
+    if what == 103 {
+        let p = slot(number());
+        raw.keep(p);
+        set_slot(9, p);
+    }
+}
+
+/// The constant empty list whose items have the node `k` of the table.
+fn empty(k: u64) -> u64 {
+    raw.types() + 2304 + k * 32
+}
+
+fn node(k: u64) -> u64 {
+    raw.types() + k * 48
+}
+
+fn step(op: u64) {
+    if op == 97 { let xs = slot(number()); output.number(raw.load64(xs + 16)); output.byte(32); shown2(xs); typed(xs); output.byte(10); return; }
+    if op == 98 { output.number(full(number())); output.byte(10); return; }
+    if op == 113 {
+        let mut i: u64 = 0;
+        while i < 8 { replace(i, 0); i = i + 1; }
+        output.number(raw.load64(raw.state() + 656));
+        output.byte(10);
+        return;
+    }
+    if op == 119 { raw.store64(raw.state() + 648, number() + 1); return; }
+    let r = number();
+    if op == 101 { replace(r, empty(number())); return; }
+    if op == 104 { replace(r, lists.make(node(45), 255, 0)); return; }
+    if op == 109 { replace(r, made(number())); return; }
+    if op == 102 { let n = number(); item(); replace(r, lists.first(n, slot(8), slot(9))); return; }
+    if op == 61 { let xs = slot(number()); raw.keep(xs); replace(r, xs); return; }
+    if op == 108 { slices(r, slot(number())); return; }
+    let xs = slot(r);
+    if op == 112 { item(); set_slot(r, lists.push(xs, slot(8), slot(9))); }
+    if op == 111 { set_slot(r, lists.pop(xs)); }
+    if op == 99 {
+        let other = slot(number());
+        raw.keep(other);
+        set_slot(r, lists.concat(slot(r), other));
+        raw.drop(other);
+    }
+    if op == 122 { one(xs, lists.last(xs)); }
+    if op == 114 { set_slot(r, many(xs, number())); }
+    if op == 105 { let c = number(); let i = number(); item(); set_slot(r, lists.insert(xs, c, i, slot(8), slot(9))); }
+    if op == 100 { let c = number(); set_slot(r, lists.remove(xs, c, number())); }
+    if op == 115 { let c = number(); let i = number(); item(); set_slot(r, lists.set(xs, c, i, slot(8), slot(9))); }
+    if op == 118 { let shared = number(); let c = number(); moved(r, xs, shared, lists.index(xs, c, number())); }
+    if op == 120 { let c = number(); one(xs, lists.index(xs, c, number())); }
+}
+
+/// `m r k n` and `n` items: a list that is made in one piece.
+fn made(k: u64) -> u64 {
+    let n = number();
+    let tag = if k > 19 { 0 } else { widths.tag(k) };
+    let mut xs = lists.make(node(24 + k), tag, n);
+    let mut i: u64 = 0;
+    while i < n && tag == 0 {
+        raw.store64(xs + 32 + i * 8, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < n {
+        item();
+        xs = lists.set(xs, 10, i, slot(8), slot(9));
+        i = i + 1;
+    }
+    xs
+}
+
+fn slices(r: u64, xs: u64) {
+    let c = number();
+    let a = number();
+    let d = number();
+    replace(r, lists.slice(xs, c, a, d, number()));
+}
+
+/// Pushes the numbers from 0 to below `n`.
+fn many(list: u64, n: u64) -> u64 {
+    let mut xs = list;
+    let mut i: u64 = 0;
+    while i < n {
+        xs = lists.push(xs, 6, i);
+        i = i + 1;
+    }
+    xs
+}
+
+/// Replaces the item `i`, which moves out first, as it does in `xs[i] = f(xs[i])`. With `shared`, somebody else gets
+/// hold of the list before the new item is there.
+fn moved(r: u64, xs: u64, shared: u64, i: u64) {
+    item();
+    let holds = raw.load32(xs + 4) == 0;
+    if !holds || !raw.sole(xs) {
+        set_slot(r, lists.set(xs, 6, i, slot(8), slot(9)));
+        return;
+    }
+    let out = raw.load64(xs + 32 + i * 8);
+    raw.store64(xs + 32 + i * 8, 0);
+    if shared == 1 { raw.keep(xs); }
+    set_slot(r, lists.set(xs, 6, i, slot(8), slot(9)));
+    raw.drop(out);
+    if shared == 1 { raw.drop(xs); }
+}
+
+// ----- Showing -----
+
+// The runtime has no recursion, so there is a function for each depth.
+
+fn one(xs: u64, i: u64) {
+    let c = lists.code(xs, i);
+    let p = lists.payload(xs, i);
+    if c != 0 { leaf(c, p); }
+    if c == 0 {
+        if raw.load32(raw.load64(p + 8) + 4) == 3 { output.text(p); } else { shown1(p); }
+        raw.drop(p);
+    }
+    output.byte(10);
+}
+
+fn shown2(xs: u64) {
+    output.byte(91);
+    let mut i: u64 = 0;
+    while i < raw.load64(xs + 16) {
+        if i > 0 { output.text(raw.text(", ")); }
+        let c = lists.code(xs, i);
+        let p = lists.payload(xs, i);
+        if c == 0 && raw.load32(raw.load64(p + 8) + 4) == 6 { shown1(p); } else { leaf(c, p); }
+        if c == 0 { raw.drop(p); }
+        i = i + 1;
+    }
+    output.byte(93);
+}
+
+fn shown1(xs: u64) {
+    output.byte(91);
+    let mut i: u64 = 0;
+    while i < raw.load64(xs + 16) {
+        if i > 0 { output.text(raw.text(", ")); }
+        let c = lists.code(xs, i);
+        let p = lists.payload(xs, i);
+        if c == 0 && raw.load32(raw.load64(p + 8) + 4) == 6 { shown0(p); } else { leaf(c, p); }
+        if c == 0 { raw.drop(p); }
+        i = i + 1;
+    }
+    output.byte(93);
+}
+
+fn shown0(xs: u64) {
+    output.byte(91);
+    let mut i: u64 = 0;
+    while i < raw.load64(xs + 16) {
+        if i > 0 { output.text(raw.text(", ")); }
+        let p = lists.payload(xs, i);
+        leaf(lists.code(xs, i), p);
+        if raw.load32(xs + 4) == 0 { raw.drop(p); }
+        i = i + 1;
+    }
+    output.byte(93);
+}
+
+fn leaf(c: u64, p: u64) {
+    if c == 0 { strings.quoted(p, 0); return; }
+    if c == 1 { output.text(if p == 1 { raw.text("true") } else { raw.text("false") }); return; }
+    if c == 13 { shortest.single(p); return; }
+    if c == 14 { shortest.double(p); return; }
+    if c == 20 { output.text(raw.text("()")); return; }
+    let sign: u64 = if c < 7 || c == 17 { 17 } else { 18 };
+    if wide.below(sign, p) { output.byte(45); }
+    output.number(wide.size_of(sign, p));
+}
+
+/// The type of a list of objects has to hold that of each item. If it doesn't, this says so, and the output differs.
+fn typed(xs: u64) {
+    if raw.load32(xs + 4) != 0 { return; }
+    let of = raw.load64(raw.load64(xs + 8) + 32);
+    let mut i: u64 = 0;
+    while i < raw.load64(xs + 16) {
+        let p = raw.load64(xs + 32 + i * 8);
+        if types.joined(of, raw.load64(p + 8)) != of { output.text(raw.text(" of a type that says less")); }
+        i = i + 1;
+    }
+}
+
+// ----- Every size of a block -----
+
+/// For each size of a block, a list with this tag that fills it to its last byte, with another object right behind it,
+/// and then one item more. How often the other one stood there, plus 100,000 for each thing that is wrong.
+fn full(tag: u64) -> u64 {
+    let mut out: u64 = 0;
+    let mut k: u64 = 3;
+    while k < 77 {
+        let n = widths.capacity(tag, sizes.size(k));
+        // The first takes a block that an earlier size has left.
+        let other = lists.make(node(24 + tag), tag, n);
+        let mut a = lists.make(node(24 + tag), tag, n);
+        let b = lists.make(node(24 + tag), tag, n);
+        if b == a + sizes.size(k) { out = out + 1; }
+        raw.store64(a + 16, 0);
+        raw.store64(b + 16, 0);
+        let same = fill(a, tag, n, 7) == a && fill(b, tag, n, 9) == b;
+        if !same || !holds(a, tag, n, 7) || !holds(b, tag, n, 9) { out = out + 100000; }
+        let old = a;
+        a = lists.push(a, tag, 5);
+        if a == old || !holds(b, tag, n, 9) || raw.load64(a + 16) != n + 1 || lists.payload(a, n) != 5 { out = out + 100000; }
+        raw.store64(a + 16, n);
+        if !holds(a, tag, n, 7) { out = out + 100000; }
+        // It moves every item up by one, and back.
+        a = lists.insert(a, 10, 0, tag, 3);
+        if lists.payload(a, 0) != 3 || lists.payload(a, n) != 7 || raw.load64(a + 16) != n + 1 { out = out + 100000; }
+        a = lists.remove(a, 10, 0);
+        if !holds(a, tag, n, 7) || !holds(b, tag, n, 9) { out = out + 100000; }
+        raw.drop(other);
+        raw.drop(a);
+        raw.drop(b);
+        k = k + 1;
+    }
+    out
+}
+
+fn fill(list: u64, tag: u64, n: u64, v: u64) -> u64 {
+    let mut xs = list;
+    let mut i: u64 = 0;
+    while i < n {
+        xs = lists.push(xs, tag, v);
+        i = i + 1;
+    }
+    xs
+}
+
+/// Whether the header is that of a list with one holder, and its `n` items are all `v`.
+fn holds(xs: u64, tag: u64, n: u64, v: u64) -> bool {
+    let mut i: u64 = 0;
+    while i < n && lists.payload(xs, i) == v && lists.code(xs, i) == tag {
+        i = i + 1;
+    }
+    i == n && raw.sole(xs) && raw.load32(xs + 4) == tag && raw.load64(xs + 16) == n && raw.load64(xs + 8) == node(24 + tag)
+}

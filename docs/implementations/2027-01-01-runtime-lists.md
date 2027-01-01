@@ -1,0 +1,115 @@
+# Lists in the runtime
+
+- **Date:** 2027-01-01
+- **Status:** implemented, without a program that reaches it
+- **Scope:** `runtime/lists.efe`, `types.efe`, `widths.efe`, `bounds.efe`, and tests
+
+## 1. Problem / Motivation
+
+Increment 4 adds lists to the native backend ([`backend.md`](../self-hosting/backend.md), sections 4 to 6). Their part of
+the runtime can be written and tested before the backend prints a call to it. This is that part. No program changes yet:
+`runtime.efe` doesn't import these files, so neither the IR of the runtime nor any `.exe` has them.
+
+## 2. What Changed
+
+| File | Change |
+|------|--------|
+| `runtime/lists.efe` | New lists, one item, `push`, `pop`, `insert`, `remove`, `index_set`, `concat`, `last` and slices. |
+| `runtime/types.efe` | Type nodes: the constant ones, that of a list, and the type that holds what two types say. |
+| `runtime/widths.efe` | How many bytes an item takes, the longest list, and the sign of a small number. |
+| `runtime/bounds.efe` | The errors of lists, with the interpreter's words. |
+| `crates/efe_cli/tests/backend_common/containers.rs` | The lines that the backend, `raw.s` and `raw.efe` still need, for the tests alone. |
+| `crates/efe_cli/tests/backend_files/lists/free.efe` | The body of `runtime/free.efe` that also frees lists and type nodes. |
+| `crates/efe_cli/tests/backend_files/lists/machine.efe` | Runs a script of changes to lists, in place of a program. |
+| `crates/efe_cli/tests/backend_run_lists.rs` | The native tests. |
+| `crates/efe_cli/tests/backend_text_lists.rs` | The tests that run on every system. |
+
+## 3. Implementation Approach
+
+**The functions.** An item is a code and a payload, as section 4 has it. The list that changes and what enters it are
+taken, and everything else is borrowed.
+
+| Function | Gives |
+|---|---|
+| `make(node, tag, n)` | A list of length `n`. The caller stores the items before anything else happens |
+| `first(n, code, payload)` | A list with one item and room for `n`. Its type is what the item says |
+| `index(xs, code, i)`, `last(xs)` | A position that is there, or the error |
+| `code(xs, k)`, `payload(xs, k)` | The item at a position. `payload` adds a count if it is an object |
+| `push`, `insert`, `set`, `pop`, `remove`, `concat` | The list, in place if nobody else holds it, else a copy |
+| `slice(xs, a_code, a, b_code, b)` | A list of its own. A bound that is missing has the code 0 |
+
+**In place or a copy** is decided in one function, `own`:
+
+- Nobody else holds the list, and there is room: the same list.
+- Nobody else holds it, and there is no room: a block of the next power of 2. The items and the count of the type move
+  there, no count changes, and the old block goes back without a `drop`.
+- Somebody else holds it: a copy with exactly the room that is needed. Each item and the type get one holder more, and
+  the old list gets one less.
+
+**A part that moved out** has left a 0. Three places may meet it: the copy above, the old item in `set`, and the walk in
+`free.efe`. `keep` and `drop` never test for it.
+
+**The type of a list** grows with its items: `[]` in `[[], [1]]` says nothing of its items, and `[1]` does.
+`types.joined` finds the type that holds both. Two equal addresses are one type, so the usual case is one comparison.
+
+**Freeing** is a chain through the dead objects themselves. The first 8 bytes of each hold the address of the next one,
+divided by 16, and below it the object's own tag in 20 bits. One step takes an object off, counts down what it holds,
+puts what died on the chain, and gives the block back. So it needs neither stack nor memory.
+
+## 4. Mathematical / Statistical Details
+
+**The longest list.** A program has 2^47 bytes of addresses. A list with the step `s` takes 32 + n * s bytes, so the most
+items are `(2^47 - 32) / s`, rounded down. `sized` compares the length with that number first. Only then it multiplies,
+and the product is below 2^47. A length itself is at most that number, so `n + 1` and the sum of two lengths stay below
+2^64 too.
+
+| Items | Step | Longest list |
+|---|---|---|
+| `bool`, `i4`, `i8`, `u8`, `f8e4m3`, `f8e5m2` | 1 | 140,737,488,355,296 |
+| `i16`, `u16`, `f16`, `bf16` | 2 | 70,368,744,177,648 |
+| `i32`, `u32`, `f32` | 4 | 35,184,372,088,824 |
+| `i64`, `u64`, `f64`, objects | 8 | 17,592,186,044,412 |
+| Numbers without a type | 16 | 8,796,093,022,206 |
+| `()` | 0 | 9,223,372,036,854,775,807 |
+
+One more is an error that names the length: ``there isn't enough memory for a `list` of N items``. In practice Windows
+says no long before that, with the same message. A list of `()` has no items in memory, so only its length can reach a
+limit, which is that of an `i64`.
+
+**An index below 0** is 2^63 or more as a word, and no list is that long. So one comparison without a sign finds both an
+index that is too large and one below 0. Only the message looks at the sign.
+
+**Growing by powers of 2** copies less than twice what was pushed: 32 + 64 + … + n is below 2n.
+
+## 5. Design Decisions
+
+- **The code and the payload of an item come from two calls,** since a function of the runtime has one result. For generic
+  code an item costs three calls: `index`, `code` and `payload`. Typed code knows the step and can load the item itself.
+- **The constant type nodes are one table,** so the node of a number's type is an address plus its code times 48, and no
+  function needs a list of labels.
+- **`insert` moves items up with a function of its own,** `copy_up`, 8 bytes at a time from the end down. `copy` would
+  overwrite what it still has to read.
+- **No cycle of objects can arise, and freeing relies on it.** A value is built from values that exist already. A write in
+  place needs a list with one holder. To put a list into itself, somebody has to hold it as an item and somebody as the
+  list that changes, which are two holders. So the write goes into a copy.
+
+## 6. Verification
+
+All of it ran on GitHub, on Windows, unless it says Linux.
+
+- **Random changes against the interpreter** (`random_lists`): 168 scripts of 50 to 60 changes each, for texts, for every
+  number type that `print` has natively, and for `()`, also as lists in lists and as lists in those. After each change the
+  list and its length are printed, and at the end no object is left. Each list of objects also checks that its type holds
+  that of each item.
+- **Each error** (`errors_of_lists`): 19 cases, with the interpreter's words. The places aren't compared, since only
+  generated code can have the right ones.
+- **Every size of a block** (`full_blocks`): for each step and each of the 74 sizes, a list that is filled to its last byte
+  with another object right behind it. Then one item more.
+- **No memory** (`no_memory_for_lists`): Windows refuses the next block, in nine places.
+- **The longest lists** (`lengths_of_lists`, every system), and the sign of small numbers (`words_of_items`).
+- **Time** (`time_of_pushes`), with the start of the program: 100,000 pushes of an `i64` take 7 ms, 200,000 take 9 ms and
+  1,000,000 take 28 ms.
+- **The assembly text** keeps to the scan for counts and assembles (`text_with_lists`, every system).
+
+**Not covered:** the places in the errors, and calls from generated code. Lists of the narrow floats are stored like `u16`
+and `u8`, and no test prints one. A list of numbers without a type is tested with whole numbers only.

@@ -1,0 +1,62 @@
+// Type nodes: what an object says about its type while the program runs (`backend.md`, section 4).
+//
+// The nodes that need no others are one table, `raw.types()`, with 48 bytes for each: first the node of type nodes, then
+// for each code from 1 to 20 that of its type, then "nothing known" (21), `str` (22) and `range` (23). Behind these 24
+// stands for each of them the node of a list of it, in the same order. All of them are constants.
+//
+// A function here gives a node without a count of its own, but `list_of` with one.
+
+import bounds;
+import memory;
+import raw;
+
+/// The node that the item with this code and payload says of itself.
+pub fn of(code: u64, payload: u64) -> u64 {
+    if code == 0 { return raw.load64(payload + 8); }
+    // Whether a whole number without a type is above 2^63 - 1 is no part of its type.
+    raw.types() + (if code % 32 == 18 { 17 } else { code % 32 }) * 48
+}
+
+/// The node of a list whose items have the type `item`.
+pub fn list_of(item: u64) -> u64 {
+    if item >= raw.types() && item < raw.types() + 1152 { return item + 1152; }
+    let p = memory.object(40, 6, raw.types());
+    if p == 0 { bounds.memory(0); }
+    // The flags say what is inside. 8 only says that the node itself is shared.
+    let flags = raw.load32(item + 16);
+    raw.store32(p + 16, if flags / 8 % 2 == 1 { flags - 8 } else { flags });
+    raw.store32(p + 20, 1);
+    raw.store64(p + 24, 0);
+    raw.store64(p + 32, item);
+    raw.keep(item);
+    p
+}
+
+/// The type that holds what `a` and what `b` says, or 0 if nothing is both. **It is always one of the two:** lists of
+/// lists go down side by side, and only at their end one may say more than the other.
+pub fn joined(a: u64, b: u64) -> u64 {
+    let mut x = a;
+    let mut y = b;
+    while x != y {
+        let kind = raw.load32(x + 4);
+        let other = raw.load32(y + 4);
+        if other == 1 { return a; }
+        if kind == 1 { return b; }
+        if kind != other { return 0; }
+        if kind == 2 { return number(a, b, raw.load64(x + 24), raw.load64(y + 24), raw.load32(x + 20) + raw.load32(y + 20)); }
+        // `str`, `()` and `range` say nothing more.
+        if kind < 6 { return a; }
+        if kind != 6 { return 0; }
+        x = raw.load64(x + 32);
+        y = raw.load64(y + 32);
+    }
+    a
+}
+
+/// `a` and `b` end in numbers with these codes, and with this rank for both together. A whole number without a type and a
+/// float without one are floats.
+fn number(a: u64, b: u64, code: u64, other: u64, ranks: u64) -> u64 {
+    if ranks != 0 { return 0; }
+    if code == other || code == 19 && other == 17 { return a; }
+    if code == 17 && other == 19 { b } else { 0 }
+}
