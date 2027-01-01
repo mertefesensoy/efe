@@ -404,6 +404,11 @@ into the block. All these sizes are in the table of section 11, so no byte is lo
 copy fewer than 2 × `n` items. The two blocks of a map grow the same way. A list or string that is
 made in one piece takes only what it needs.
 
+**A move to another block changes no count.** Growing, and closing up a map's entries, move the words as they are, also
+the 0 of [a part that moved out](#a-part-that-moved-out). There is no `keep`, no `drop` and no test. The old block goes
+back to the allocator as memory and is never walked. Only a map's write can meet a 0 here: `push`, `insert`, `remove` and
+`concat` read the whole container, so nothing is out of it (run in the model, for maps).
+
 **Layout tables.** Copying, freeing, comparing, printing and looking a field up by name all read one
 static table per struct, layer and variant: +0 a 0 that is never read (4 bytes), +4 the number of
 fields (4), +8 the object's size (8), +16 its name, then from +24 on for each field 24 bytes: +0
@@ -419,6 +424,13 @@ its place and its object, and only the value is replaced. A removed one is marke
 are closed up when a quarter of them is dead or the block is full. The table has 2 to 4 places of 4
 bytes for each entry, each holding an entry's number plus 1. The hash is FNV-1a over the key's
 bytes, as the README defines. Order never depends on it.
+
+**An entry that is marked as removed holds stale addresses,** because `remove` has dropped its key and value already.
+**Its place in the table stays.** A lookup that meets a marked entry goes on to the next place, before it compares anything:
+the key is gone, and a 0 there would hide the keys behind it.
+Everything that goes through the entries passes over it: the walk that frees the map, the copy, `keys`, `values`, `==`,
+printing and closing up. A copy closes the entries up, so no stale word gets into the new block. The same holds for the
+words behind a list's last item after `pop` and `remove`. (Run in the model: the walk, the copy and `keys` fault without it.)
 
 **Which keys a lookup takes** (F16, the owner's decision). `index`, `get`, `has` and `remove` take
 the keys that `index_set` could store in the map. Any other is a runtime error, whether or not the
@@ -566,7 +578,10 @@ is. A static object has count 0, so the first `push` always copies it into a lis
 
 ### Rules
 
-1. Each home, field and item that has an object's address holds one count of it.
+1. Each home, field, item and key that has an object's address holds one count of it, **and so does each header for its
+   type node.** So a copy adds a count for the node. A write that changes the carried type stores the new node and drops the
+   old one. For a static node, whose count is 0, both do nothing (run in the model). **A global** holds one count of its
+   object, from its initializer's result until the program ends. Only the first test net below drops it.
 2. **An argument belongs to the function that is called.** It drops the argument or passes it on. A
    result belongs to the caller.
 3. Every op *takes* or *borrows* each operand, by a fixed table. In the backend each op has a row of
@@ -577,6 +592,7 @@ is. A static object has count 0, so the first `push` always copies it into a lis
    | The container of `push`, `pop`, `insert`, `remove`, `index_set`, `field_set`; the left side of `add` and `concat` | Everything else: `len`, `index`, `eq`, `print`, `get`, `has`, `keys`, the right side of `add`, the list of a `for`, the value of a `match`, and `check.call`, which only looks at the arguments |
    | Whatever enters an object: the operands of `struct.new`, `enum.new`, `list.new`, `map.new`, `layer.new` and `array`; the new item, key, value or field of `push`, `insert`, `index_set`, `field_set` | |
    | The arguments of `call` and `call.method`, the operand of `local.set`, `yield` and `return`, and the variable of `local.get` | |
+   | The key of `index_set` on an `unknown` value, always: only the running program knows whether it is a map (run in the model) | |
 
    **An op drops what it took and neither stores nor gives back.** It also drops what it replaces or
    takes out:
@@ -585,6 +601,7 @@ is. A static object has count 0, so the first `push` always copies it into a lis
    |---|---|
    | `field_set`, `index_set` | The part that it replaces, **unless that is 0** because it [moved out](#a-part-that-moved-out) |
    | `index_set` on a map that has the key already | Also the key that it took. The map keeps its own key, as in the seed |
+   | `index_set` on an `unknown` value that is no map | The key that it took |
    | `map.new` with two equal keys, which only keys made at run time can be | The second key, and the value of the first (run) |
    | `pop`, `remove` | What it takes out. For a map, that is the value and the map's own key |
    | Every write to a shared container | Its count of the old container, once the copy is made |
@@ -598,8 +615,9 @@ is. A static object has count 0, so the first `push` always copies it into a lis
    out of it, and any other adds a count.
 5. **What an op gives back has a count of its own.** If it is an object that exists already, the op
    adds one: `field`, `index`, `last` and `get` for the part they read, `global.get`, and `check`,
-   `adapt`, `convert` to the same type, `reshape`, and `round`, `floor` or `ceil` of whole numbers
-   when they give back their operand.
+   `adapt`, `convert` to the same type, `reshape`, `expand`, and `round`, `floor` or `ceil` of whole numbers
+   when they give back their operand. An item that is copied into a new object gets a count too: in `keys`, `values`, a
+   slice, and the right side of `concat`.
 6. **A value is dropped as soon as no path ahead reads it** (P3). The next part says where.
 
 A runtime error ends the process, so nothing is ever unwound or cleaned up.
@@ -610,7 +628,9 @@ The backend works out the **held set** of each point of a function: the paramete
 and variables that a path from there still reads. One backward pass over the regions finds it. A
 loop is passed over until nothing changes, because the next pass of the loop also reads. A `for`
 reads its list on every pass, up to the last. So the loop holds the list, and a `push` to the
-variable meanwhile makes a copy, as the language says. An `and_then` or `or_else` reads its left
+variable meanwhile makes a copy, as the language says. **A `for` over a range that has an object doesn't hold it:** it copies
+the bounds and their codes into the frame before the first pass, and the object is dropped on the way into the body or past
+the loop, like any operand. So `let mut r = 0..3; for i in r { r = 5..9; print(i); }` prints 0, 1 and 2. An `and_then` or `or_else` reads its left
 value again after the region, because a tensor there is combined with what the region yields.
 
 **One rule covers every way from one point to the next:**
@@ -626,9 +646,12 @@ value again after the region, because a tensor there is combined with what the r
 | Into a region of an `if` | Nothing | What only the other region reads |
 | Into an arm of a `match` | The bindings | The matched value itself; a binding that nothing reads |
 | Into the body of a `for` | The item | An item that nothing reads |
+| `yield` | The result of the op around it, if that has one | What the point it leads to doesn't hold, and so the result too if nothing reads it |
+| `condition`, the end of a pass | Nothing | What the point it leads to doesn't hold |
 | Out of a loop | Nothing | The list of a `for`, and what only the body or the condition reads |
 | Past the region of an `and_then` or `or_else`, if the left side decides | Nothing: the result is that `bool` | What only the region reads. This is the one step without a region of its own to print the drops in |
 | `return` | Nothing | Nothing is left but the result, which moves out |
+| `unreachable` | Nothing | Nothing: no way leads there, so nothing is held |
 
 Four things follow:
 
@@ -676,6 +699,12 @@ taken out of its field, 0 is left there, and no count changes. The list has coun
 place. `field_set` finds a struct with a count of 1, stores the new address, and has nothing to
 drop, since the old one is 0.
 
+**A place read happens at its last op,** and `$s` stays held until then. A path is one only if each value in it has the next
+op of the path as its only reader, all its ops stand in the same region, and no op in between writes `$s`, has a region, or
+takes an item that may be the same. Otherwise `local.get` and each `field` or `index` are ops of their own, each with a count.
+Three programs need this: `rows[{ print(rows[0]); k }]`; `let w = p; p.a = "new"; print(w.a);`, which prints the old text; and
+`x[{ x = ["c"]; 0 }]`, which reads the old list. (Run in two models. Without it the second and the third give the wrong text.)
+
 **The part is taken only if every object on the way has a count of 1:** for `st.a.out` the struct in
 `st` and the one in `a`, for `m[k]` the map. If one of them is shared, somebody else reads this
 field too, and a 0 there would break their value. So the part then gets a count like any other read,
@@ -713,6 +742,10 @@ marked read takes its part is still decided by the counts at run time, for each 
 | `x = step(x)`, `St(out: st.out + "x", n: st.n)` | Arguments and fields of a value read once move |
 | `s = match s { S.A(xs: xs) => S.A(xs: push(xs, v)), … }` | The binding gets its count, then the enum is dropped on the way into the arm and freed, so the list is back at 1 |
 | `let a = p.a; let w = p; p.a = push(a, v)`, if of `w` only `w.b` is used | The part is out while the struct is shared. `field_set` copies the struct with a 0 in it, and the list isn't copied |
+| `st.xs = push(st.xs, if c { 1 } else { 2 })`, also with a `return`, a `match`, a loop or an `and_then` in it | No way reads the field before it is written again |
+| `st.out = if c { st.out + p } else { q }` | The field is out on one way only, and the write tests |
+| `xs[0] = push(xs[0], if c { 1 } else { 2 })`, and `m["a"]` in the same way, if `xs` or `m` isn't read whole later | The key is a constant |
+| `xs[j] = push(xs[j], if c { 1 } else { 2 })` with a computed `j` | **Not linear, in the seed neither:** the next pass may read the same item |
 | `a[i].xs = push(a[i].xs, v)` | **Not linear, in the seed neither:** a path ends at its first index |
 
 Moves change cost, never a result (decision 292), and never where a limit stops the program (F14,
@@ -720,6 +753,41 @@ section 9). So native code must be linear wherever the seed is, and needn't copy
 copies. Until gradual code (increment 7), a read shares instead of moving if its struct, list or map
 may still be checked whole before the part is back. A write to a `list[unknown]`, for example, may
 convert the other items (read). Such code copies, and stays correct.
+
+### A branch between the read and the write
+
+A read takes its part if, on every way ahead, nothing reads the part, something around it or something inside it before the
+part is written again. The analysis goes backward and keeps the paths that are still read. **One read around the part is
+allowed:** one that serves only to replace a part of what it read, and goes back to the same place, as `%15` does above. It
+reads only the other parts. But the container of the write must be there: `p.l[0] = v` reads `p.l` itself, so after
+`let a = p.l;` that write makes `a` a counted read.
+
+- **Where ways part,** it joins what each of them reads: both regions of an `if`, each arm of a `match`, and the ways through
+  and past the region of an `and_then` or `or_else`.
+- **The end of a loop's body** joins what the next pass reads, until nothing changes. A key that the loop computes names any
+  item there, since the next pass computes another one.
+- **A `return`** reads only its value.
+- **Two keys are the same** if they are equal constants, one value, one variable without a write in between, or the same
+  arithmetic of such. They differ only if both are constants and not equal. Anything else may be equal.
+- **A write puts back exactly its path,** and on its own way only.
+
+After a branch the part may be there or not, so the write tests, as [below](#a-part-that-moved-out).
+
+**These go on sharing,** in the seed too:
+
+- `xs[j]` and `m[j]` with a branch before the write, if `j` isn't a constant, and the loop goes on or another item is read later;
+- `a[i].xs`, since a path ends at its first index;
+- a part that some way still reads: a `return` of it, `print(len(st.xs))`, `w.xs` of a second holder, or a way around the
+  write with a later read;
+- a part of an old value that goes back into its variable;
+- an item of a container that is read whole later, unless the next op on the variable refills it, with no region in between;
+- a part whose value goes somewhere that isn't followed: a call, another object, another variable;
+- until increment 7, a part of an object that a write in between may check or convert (read in `moves.rs`).
+
+**A second checker** reads only the steps, forward, and knows nothing of the analysis. For each variable and value it keeps the
+paths that may be 0. A read that takes adds its path, `local.get` and `local.set` copy them, a write to the same path removes
+it, and where ways meet they are joined by union. Any op that could read such a path is an error. A key that differs between
+two ways gets a new name where they meet, and that name is first forgotten in all paths.
 
 ### A part that moved out
 
@@ -733,6 +801,8 @@ From the read that takes a part to the write that puts one back, the object has 
    set.
 3. **The copy that a write makes** because somebody else holds the struct, list, map or layer. It
    takes the 0 over as it is, and counts nothing.
+
+A block that moves takes the 0 along without looking at it ([section 5](#5-layouts)).
 
 The third comes up if somebody reads the whole object while the part is out, but uses only other
 parts of it:
@@ -827,6 +897,8 @@ address 0.
 - **A part of two words** (section 4) keeps its code when it moves out, and only its payload becomes
   0. So the write, the walk and the copy look at the code first. If it is an object's, a payload of
   0 means that the object moved out. With the code of a number, it is the number 0.
+  The payload alone isn't enough: a number would be taken for an address. Neither is the code alone: that would drop
+  address 0.
 - **A part without a count,** such as a number, never moves out. It is read, and stays where it is.
 
 ### `push` in place, in full
@@ -886,8 +958,8 @@ fn.squares:
   needs a special case.
 - Each later one finds count 1 and room for the item, and stores 8 bytes. A full list moves to a
   block of the next power of two bytes (section 5).
-- The range has no object. One that only a `for`, a `print` or a slice in the same function reads is two
-  or three words in the frame ([section 7](#where-a-range-is)).
+- The range has no object. One that only a `for`, a `print`, a slice or a `match` with no pattern but `_` in the same function
+  reads is two or three words in the frame ([section 7](#where-a-range-is)).
 
 `rt.list.push` in the runtime, as Efe on `raw`:
 
@@ -1208,7 +1280,8 @@ bits 19..0    this object's own tag, which the walk still needs
 
 `rt.free.object` puts the object on the chain, and then works until the chain is empty: take one,
 `drop_later` each address inside it that isn't 0, as its node or layout says, and then its node, and
-give the block back. An object inside whose count reaches 0 goes on the same chain, so the function
+give the block back. Of a list these addresses are the items below its length, and of a map the entries without the
+mark of a removed one. An object inside whose count reaches 0 goes on the same chain, so the function
 never calls itself. No memory is needed for this, the stack stays flat, and the runtime's call graph
 has no cycle ([section 8](#8-the-stack)). Heap addresses are multiples of 16 below 2^47, so 44 bits
 are enough. An enum of more than 2^20 variants is refused by the backend.
@@ -1442,6 +1515,9 @@ is weak. **Every other range needs an object,** and comes with a later increment
 
 Until then the backend refuses it, with its place. The interpreter runs all of these today. A range
 can't be named in a signature, so no other function takes or gives one.
+
+A `for` over a range that has an object reads it once, before the first pass: it copies the bounds and their codes into the
+frame, since the variable may get another range in the body ([section 6](#who-holds-what-at-every-op)).
 
 A fixed object in the frame for each `range` op wouldn't be safe: in a loop, `b = a; a = i..9;` would
 let both variables point to the same one.
@@ -1868,7 +1944,8 @@ That call reaches its own check and reports the error, with the same text, place
 nothing about the error is written twice. The seed counts both too, in the same order (decision 303,
 read).
 
-**The read takes the default, as the call would.** If the key exists, it drops the default, and
+**The read takes the default, as the call would. It borrows the key and the map:** the variable stays full, and a key that
+nothing reads later is dropped after the read (run in the model: one object is left otherwise). If the key exists, it drops the default, and
 otherwise the default is what it gives. `[]` is static, but in `m[k] = push(get_or(m, k, one(v)), v)`
 every pass would leave a list behind (run in the model).
 
@@ -2861,10 +2938,9 @@ stderr, exit status and files, byte for byte.
 
 - **Before increment 3,** whatever the second independent check finds in section 6 is corrected (the
   owner's decision).
-- **Before increment 4, the model of section 6 is extended** to parts that are taken out before a
-  branch and put back after it, such as `s.xs = push(s.xs, if c { 1 } else { 2 })`, also with a
-  `return` inside (the owner's decision). Until a pattern has gone through the model, the backend
-  doesn't take the part: it shares it, which copies and stays correct.
+- **The model of section 6 covers parts that are taken out before a branch** and put back after it, since 2027-01-01
+  ([record](../implementations/2027-01-01-check-of-the-count-rules.md)). The owner asked for that before increment 4. The
+  backend takes a part only in the patterns of section 6. Everywhere else it shares the part, which copies and stays correct.
 - `grad`, and functions marked `tape`, stop at their place until the compiler derives gradients at
   compile time, which is a later project.
 - By their own ops and those they call, 134 of the IR reader's 201 bodies are covered after
@@ -3141,7 +3217,7 @@ of increment 1, and agree with it for its types:
 |---|---|---|---|
 | 1 | `convert` between `i64`, `u64` and `u8`; `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
 | 2 | `global.get` `convert` `adapt` `range`, one that has no object, `for` `match` `pow` on integers, `bitand` `bitor` `bitxor` `shl` `shr`. Without `f16`, `bf16`, `f8e4m3`, `f8e5m2` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul`, without the same four types | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers of the types so far, `str` and `()` too; `{integer}` `{float}`, `range` |
-| 3 | `index` of `str`, `convert` to `str`, ranges with an object | `len` `format` `parse`, `to_bits` of the narrow floats | String patterns |
+| 3 | `add`, `eq`, `ne`, `lt`, `gt`, `le` and `ge` on `str`, `index` of `str`, `convert` to `str`, ranges with an object | `len` `format` `parse`, `to_bits` of the narrow floats | String patterns |
 | 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new` | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key` |
 | 5 | `map.new` `array` | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types; `u8` and `bool` tensors of rank 1 |
 | 6 | Nothing new is known | | |
@@ -3160,7 +3236,8 @@ Everything ran on one machine: Windows 11 build 26300, x86-64 with AVX2, other w
 it. "The seed" is the release build of 17c4f1f, but of a24b0b4 in the rows for the model of section
 6, for the third net, and for pipes, paths and `randint`, and in the last row of 20619d9,
 whose source is that of `main` at d9fe969. **Not run anywhere:** Linux, macOS,
-another processor, a debug build of the seed.
+another processor, a debug build of the seed. The one exception is the model of 2027-01-01: the interpreter's output for it
+comes from a release build of db1c45f on Linux, on GitHub.
 
 **The assembly in this document.** A script copied it from the files that were run, changed its
 syntax to Microsoft's (`ml64` 14.44), and linked it with a throwaway runtime in C. This shows what
@@ -3183,6 +3260,10 @@ reads another syntax and may choose other encodings.
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 16 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it, nor `let w = p;` if `w.a` is used |
+| **The model of 2027-01-01,** with parts taken out across branches, loops, `match`, `and_then` and `return`, with marked entries, blocks that move, and nodes with a count | 2,362 random programs, each with parts taken out and without, 8 written by hand, and the IR reader on 15 IR files, against `efe run`. The steps of 1,807 functions of the compiler's programs and 195 of the IR tests through both checkers | The same output, no object left, and nothing wrong in the steps. On an IR file of 49,620 bytes 44,801 parts moved out |
+| Its loops | 46 loops at 200 and 400 passes | 36 linear and 10 not, exactly where the interpreter copies nothing |
+| That it can fail | 29 planted mistakes, 13 in the analysis and 16 in what the ops do with counts, and 4 in the second checker | The run notices all 29. The second checker notices the 13 of the analysis, and can't see the other 16. With each of the 4 it misses a wrong program or refuses a right one |
+| The design of 2027-01-01, by a second reader with a model of its own | 28 programs by hand and 8,300 random ones, 8,000 of them with 77,323 parts taken out, against plain values and not against `efe run`; 598 of them as IR text in the model above; five more planted mistakes in that model | No fault, nothing left and no difference. All five were noticed. It found what the text didn't say: when a path is no place read, and what a `for` keeps of a range with an object |
 | The second net for counts | A script, on 204 ways to reach a count, to free an object, to change or copy `rsp` and `rbp`, to change what is saved at `[rbp]`, to store below the frame, to print a second prologue, to leave a line of it out by a jump, to run into the next function, to print another stack probe than `N` needs, to store above the frame, or to put bytes into `.text`; ten where a mark or a name excuses too much; 62 harmless pieces; the 397 lines of listings here, 2,303 lines of the files they come from, and from increment 1 as it stood on 2026-12-25 `raw.s`, two expected texts, and the whole text of a program with its runtime, 4,694 lines | All 214 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, its calls of Windows and of the stub, and an older report that stored `rbp` in a variable. One more expected text of increment 1 has `raw.frame()` in a function of its own, which is found. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
 | The ways through a function | 120,000 right functions with one to four random changes each. Those that the scan accepts were walked on every way, with the numbers of `rsp`, `rbp`, `rcx` and `rax` | 5,461 accepted, and none returns wrongly, writes outside of its frame or runs off its end. Before the last rules it was 392 of 8,930 |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
@@ -3212,10 +3293,9 @@ reads another syntax and may choose other encodings.
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
 | **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 61 small programs in the seed of 20619d9, each compared with what the text said | All as it said. F19 is corrected since. The checks above weren't repeated, and their figures belong to the seeds named there |
 
-**What the model of section 6 leaves out.** It takes parts out of their places only where the read,
-the call and the write stand in one straight piece of code, which is less than `moves.rs` does. It
-knows no parts of two words, so the rule for their 0 is only worked out. It knows no carried types,
-no limits and few conversions, and it stops where the seed reports a runtime error. **An earlier
+**What the model of section 6 leaves out.** It takes parts out where `moves.rs` does, except where
+the seed moves with a check. It knows the test for a part of two words, not their layout. Its type nodes only tell lists,
+maps, numbers, strings and declared types apart. It knows no limits and few conversions, and it stops where the seed reports a runtime error. **An earlier
 version of the model** passed over a 0 wherever it met one, and its map keys were plain Python
 values without a count. So it couldn't show that a write has to expect a 0, and has to drop a key
 that the map has already. The second independent check found both. **The next version** shared a part
