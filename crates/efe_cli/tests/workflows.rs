@@ -309,7 +309,7 @@ fn each_missing_or_larger_right_is_found() {
         ("  push:", "  pull_request_target:"),
         ("on:\n  push:", "on: [push, workflow_run]"),
         ("jobs:", "jobs: # all"),
-        ("    steps:", "    steps:\n\t"),
+        ("    steps:", "\tsteps:"),
         ("\n    steps:", "\n  two:\n    steps:"),
     ] {
         assert!(good.contains(from), "{from:?}");
