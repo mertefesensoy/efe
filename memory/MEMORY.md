@@ -26,7 +26,7 @@ file fail, print something wrong or endanger a user is still fixed. The next rel
 **The independent toolchain:** rows 1 to 12 and 15 are done: the documents, the fix of F19, packed `list[u8]`, the
 executable writer, the assembler, its check against `llvm-mc`, increment 1 of the backend, the assembler's 22 SSE
 instructions, steps 1 to 4 of increment 2 (whole numbers; `match`, `for` and the block counter; globals and numbers without
-a type; `f32` and `f64`), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 7 of the 37 programs of the READMEs'
+a type; `f32` and `f64`), and the math functions in `runtime/math`, which the interpreter doesn't use yet. `efe build` can build 9 of the 37 programs of the READMEs'
 count, where 0.1.0 can build 3. Each wave is one draft PR into `main` (decision 373). The next free decision
 number is 377. 344 to 346 are reserved for the toolchain's next PRs.
 
