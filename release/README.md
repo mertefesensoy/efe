@@ -25,7 +25,8 @@ a tag, and only the owner publishes the result.
    proofs, makes a **draft** with these five files, and asks GitHub whether they are all there with their sizes. **The signature is public from that moment, before you
    publish the draft:** Sigstore's log keeps the workflow, the commit, the tag and the run for ever, and GitHub shows the names and checksums of the files.
 3. Read the draft on GitHub's page of releases, which shows it only to people who may write to the repository.
-   Look whether it has the four zips and `SHA256SUMS.txt`: after publishing, no file can be added or replaced. Then press "Publish release".
+   Look whether it has the four zips and `SHA256SUMS.txt`: after publishing, no file can be added or replaced.
+   **Publish only when the whole run is green.** Then press "Publish release".
 4. Merge the pull request that points the READMEs to the new files. It also brings the count of programs that `efe build` can build
    back to **one number,** since the newest version and `main` are the same then: in the four READMEs, with `counted()` in
    `crates/efe_cli/tests/docs.rs`. The other places that name 0.1.0 beside `main` go back too: "Native programs" in
@@ -50,7 +51,8 @@ On the page of the run, "Re-run failed jobs" runs what failed and everything tha
 - "Re-run all jobs" builds and signs new files. Use it only if the files of the run are gone: GitHub keeps them for 7 days. It doesn't sign if the tag has a draft or a release, but it builds
   all the same. The files of the run are then new ones without a proof, and **the draft that was there is still the good one.**
 - A run can be started again for 30 days. After that, only a new version number helps.
-- **Never publish a draft if the job `draft release` failed** and you haven't run it again with success.
+- **Never publish a draft while the run isn't green.** If the job `draft release` is just deleting its draft, it could delete the published release instead,
+  and then no other release can use that tag.
 - If a version number is used up, the changelog of the next one says so in one sentence, and its tag stays without a release.
 
 ## The files
