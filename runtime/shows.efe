@@ -50,9 +50,25 @@ fn item(xs: u64, i: u64) -> u64 {
     let p = raw.load64(xs + 32 + i * 8);
     let kind = raw.load32(raw.load64(p + 8) + 4);
     if kind == 6 { return p; }
+    if kind == 5 {
+        range(p);
+        return 0;
+    }
     if kind != 3 { bounds.unfit(); }
     strings.quoted(p, 0);
     0
+}
+
+/// Writes a range that has an object, such as `0..3` or `1..`.
+pub fn range(p: u64) {
+    bound(raw.load32(p + 32), raw.load64(p + 16));
+    output.text(raw.text(".."));
+    bound(raw.load32(p + 36), raw.load64(p + 24));
+}
+
+/// A bound that is missing has the code 0.
+fn bound(code: u64, v: u64) {
+    if code != 0 { bounds.number(code, v); }
 }
 
 /// Writes a number by its code and its payload. No program of this increment has one of the narrow floats to print.

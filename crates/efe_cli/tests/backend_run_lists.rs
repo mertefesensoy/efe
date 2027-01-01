@@ -71,9 +71,10 @@ enum Item {
     Text,
     /// A number whose type has this name and this code.
     Number(&'static str, u64),
+    Range,
 }
 
-const ITEMS: [Item; 15] = [
+const ITEMS: [Item; 16] = [
     Item::Text,
     Item::Number("bool", 1),
     Item::Number("i4", 2),
@@ -90,6 +91,21 @@ const ITEMS: [Item; 15] = [
     // No program of this increment has a list of numbers without a type. They print like an `i64`.
     Item::Number("i64", 17),
     Item::Number("()", 20),
+    Item::Range,
+];
+
+/// Ranges, as a script has them and as Efe has them.
+const RANGES: [(&str, &str); 7] = [
+    ("r17 0 17 3 ", "(0..3)"),
+    ("r17 1 0 0 ", "(1..)"),
+    ("r0 0 17 18446744073709551612 ", "(..-4)"),
+    ("r0 0 0 0 ", "(..)"),
+    (
+        "r10 9 10 18446744073709551615 ",
+        "(9_u64..18446744073709551615_u64)",
+    ),
+    ("r3 18446744073709551488 3 127 ", "(i8(-128)..i8(127))"),
+    ("r7 200 7 255 ", "(200_u8..255_u8)"),
 ];
 
 const FLOATS: [f64; 7] = [0.0, -0.0, 1.5, -2.25, 1024.0, 0.007_812_5, f64::NAN];
@@ -109,11 +125,25 @@ impl Item {
         match self {
             Item::Text => "str",
             Item::Number(name, _) => name,
+            Item::Range => "range",
+        }
+    }
+
+    /// An item whose type nobody can write, and that `==` doesn't compare.
+    fn unnamed(self) -> Option<&'static str> {
+        match self.name() {
+            "()" => Some("nothing()"),
+            "range" => Some("0..1"),
+            _ => None,
         }
     }
 
     /// An item as the script has it, and as Efe has it.
     fn any(self, random: &mut Random) -> (String, String) {
+        if self == Item::Range {
+            let (script, shown) = RANGES[random.below(RANGES.len())];
+            return (script.to_owned(), shown.to_owned());
+        }
         let Item::Number(name, code) = self else {
             let text = TEXTS[random.below(TEXTS.len())];
             let script = if text == "constant" {
@@ -179,6 +209,7 @@ impl Item {
         let node = match self {
             Item::Text => 22,
             Item::Number(_, code) => code,
+            Item::Range => 23,
         };
         match random.below(3) {
             0 => format!("h{r} "),
@@ -201,10 +232,10 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
     for r in 0..all {
         let level = r / each;
         let inside = deep - level;
-        // Nobody can write the type of a list of `()`, so that one comes out of a generic function.
-        let start = if item.name() == "()" {
+        // Nobody can write the type of a list of `()` or of ranges, so it comes out of a generic function.
+        let start = if let Some(one) = item.unnamed() {
             format!(
-                " = {}nothing(){}",
+                " = {}{one}{}",
                 "empty(".repeat(inside + 1),
                 ")".repeat(inside + 1)
             )
@@ -303,8 +334,7 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
                 write!(script, "x{r} {code} {i} z{r} ").unwrap();
                 writeln!(efe, "    print(r{r}[{i}]);\n    print(last(r{r}));").unwrap();
             }
-            // `==` doesn't apply to lists of `()`.
-            12 if item.name() != "()" => {
+            12 if item.unnamed().is_none() => {
                 write!(script, "E{r} {other} ").unwrap();
                 writeln!(efe, "    print(r{r} == r{other});").unwrap();
             }
@@ -434,7 +464,7 @@ fn comparing_of_lists() {
     let random = &mut Random(77);
     // The type, and the two lists.
     let mut cases = Vec::new();
-    for item in ITEMS.into_iter().filter(|i| i.name() != "()") {
+    for item in ITEMS.into_iter().filter(|i| i.unnamed().is_none()) {
         for n in 0..36 {
             let deep = n % 3;
             let a = Tree::any(random, item, deep);

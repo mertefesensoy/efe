@@ -2,8 +2,8 @@
 // calls `run` with the script.
 //
 // A script has eight lists, by number. A command is a letter and then numbers, with blanks between them. An item is
-// `n` with a code and a payload, `t` with a length, `:` and as many bytes, `k` for a constant text, or `g` with the
-// number of a list.
+// `n` with a code and a payload, `t` with a length, `:` and as many bytes, `k` for a constant text, `r` with the code and
+// the payload of both bounds of a range, or `g` with the number of a list.
 
 import equals;
 import joined;
@@ -78,6 +78,14 @@ fn item() {
         let p = joined.make(n);
         raw.copy(p + 32, slot(10) + 32 + slot(11), n);
         set_slot(11, slot(11) + n);
+        set_slot(9, p);
+    }
+    if what == 114 {
+        let p = memory.object(48, 0, node(23));
+        raw.store32(p + 32, number());
+        raw.store64(p + 16, number());
+        raw.store32(p + 36, number());
+        raw.store64(p + 24, number());
         set_slot(9, p);
     }
     if what == 107 { set_slot(9, raw.text("constant")); }
@@ -249,7 +257,10 @@ fn one(xs: u64, i: u64) {
     let p = lists.payload(xs, i);
     if c != 0 { shows.number(c, p); }
     if c == 0 {
-        if raw.load32(raw.load64(p + 8) + 4) == 3 { output.text(p); } else { shows.list(p); }
+        let kind = raw.load32(raw.load64(p + 8) + 4);
+        if kind == 3 { output.text(p); }
+        if kind == 5 { shows.range(p); }
+        if kind == 6 { shows.list(p); }
         raw.drop(p);
     }
     output.byte(10);
