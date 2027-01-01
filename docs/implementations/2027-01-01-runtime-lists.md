@@ -2,7 +2,7 @@
 
 - **Date:** 2027-01-01
 - **Status:** implemented, without a program that reaches it
-- **Scope:** `runtime/lists.efe`, `types.efe`, `widths.efe`, `bounds.efe`, and tests
+- **Scope:** `runtime/lists.efe`, `types.efe`, `equals.efe`, `shows.efe`, `pending.efe`, `widths.efe`, `bounds.efe`, and tests
 
 ## 1. Problem / Motivation
 
@@ -16,6 +16,9 @@ the runtime can be written and tested before the backend prints a call to it. Th
 |------|--------|
 | `runtime/lists.efe` | New lists, one item, `push`, `pop`, `insert`, `remove`, `index_set`, `concat`, `last` and slices. |
 | `runtime/types.efe` | Type nodes: the constant ones, that of a list, and the type that holds what two types say. |
+| `runtime/equals.efe` | `==` of two lists. |
+| `runtime/shows.efe` | The text of a list, for `print` and `str(x)`. |
+| `runtime/pending.efe` | A stack in the heap for these walks. |
 | `runtime/widths.efe` | How many bytes an item takes, the longest list, and the sign of a small number. |
 | `runtime/bounds.efe` | The errors of lists, with the interpreter's words. |
 | `crates/efe_cli/tests/backend_common/containers.rs` | The lines that the backend, `raw.s` and `raw.efe` still need, for the tests alone. |
@@ -46,15 +49,48 @@ taken, and everything else is borrowed.
 - Somebody else holds it: a copy with exactly the room that is needed. Each item and the type get one holder more, and
   the old list gets one less.
 
-**A part that moved out** has left a 0. Three places may meet it: the copy above, the old item in `set`, and the walk in
-`free.efe`. `keep` and `drop` never test for it.
+**A part that moved out** has left a 0. Three places may meet it, and each tests for it: the copy above, the old item in
+`set`, and the walk in `free.efe`. `keep` and `drop` never do.
+
+**What everything else relies on:** `pop`, `remove`, `slice`, `concat`, `payload`, `last`, `==` and printing read the whole
+list. So the backend must not take an item out of a list and then call one of them before the item is written back. Section 6
+of `backend.md` has this rule already: a read takes its part only if nothing reads the part, or something around it, before
+the write. In `xs[0] = push(xs[0], len(pop(xs)))`, for example, the item has to be shared. So these functions have no test,
+because one would hide a mistake of the backend. In the model, a 0 at the item that they touch stops at address 0:
+
+| A 0 at the item | What happens |
+|---|---|
+| that `pop` or `remove` takes away | `drop` at address 0 stops |
+| that `slice` or `concat` copies, or `payload` reads | `keep` at address 0 stops |
+| that `==` or printing reads | A read at address 8 stops |
+| elsewhere in the list of `pop`, `remove`, `push` or `insert` | Nothing. The 0 stays where it is |
+| that `set` replaces, or in a list that is copied or freed | Right, and tested natively |
+
+The fourth row is the limit: a mistake there shows only at the next read of that item.
 
 **The type of a list** grows with its items: `[]` in `[[], [1]]` says nothing of its items, and `[1]` does.
 `types.joined` finds the type that holds both. Two equal addresses are one type, so the usual case is one comparison.
+It knows structs and enums with any number of arguments too. If `Ok(1)` says `Result[i64, _]` and `Err("a")` says
+`Result[_, str]`, the list has the new type `Result[i64, str]`.
 
 **Freeing** is a chain through the dead objects themselves. The first 8 bytes of each hold the address of the next one,
 divided by 16, and below it the object's own tag in 20 bits. One step takes an object off, counts down what it holds,
 puts what died on the chain, and gives the block back. So it needs neither stack nor memory.
+
+**Comparing and printing** walk with a stack in the heap. An entry is three words: two objects and a position, or one object
+and a position. Lists of numbers and of texts need none. `==` keeps no entry for an inner list that is the last item, so a
+chain of any length needs no memory. Printing keeps one for each open bracket, since something follows.
+
+**What structs and enums need from their layout tables:**
+
+| Who | What it reads |
+|---|---|
+| Freeing | The size of the object (+8), to give the block back, and for each field its offset and its storage tag. A field with the tag 0 is an address, which may be 0 if the part moved out |
+| Comparing | For an enum first the tag of both objects, which is the variant. Then for each field the offset and the tag. Numbers compare by the tag as in `equals.efe` |
+| Printing | The names: of the struct, or of the enum and its variant, and of each field. Then the same as comparing |
+| The type of an item | In the type node: +20 how many arguments, +24 the table, whose address says which struct or enum it is, and +32 the arguments. An enum node without arguments is one whose variant says nothing of them |
+
+Each of the three walks gets one more case for a struct or an enum: it takes its fields in place of the items of a list.
 
 ## 4. Mathematical / Statistical Details
 
@@ -72,7 +108,8 @@ and the product is below 2^47. A length itself is at most that number, so `n + 1
 | Numbers without a type | 16 | 8,796,093,022,206 |
 | `()` | 0 | 9,223,372,036,854,775,807 |
 
-One more is an error that names the length: ``there isn't enough memory for a `list` of N items``. In practice Windows
+One more is an error that names the length: ``there isn't enough memory for a `list` of N items``. **These words are provisional,** since
+they aren't decided yet. They stand in one place, `bounds.memory`, and only the runtime's own tests know them. In practice Windows
 says no long before that, with the same message. A list of `()` has no items in memory, so only its length can reach a
 limit, which is that of an `i64`.
 
@@ -85,6 +122,9 @@ index that is too large and one below 0. Only the message looks at the sign.
 
 - **The code and the payload of an item come from two calls,** since a function of the runtime has one result. For generic
   code an item costs three calls: `index`, `code` and `payload`. Typed code knows the step and can load the item itself.
+- **`==` may compare in any order,** because in typed code no comparison of two parts can fail. The interpreter goes from the
+  first item to the last. This code finishes the numbers of an inner list before it goes into the next one.
+- **Two lists at the same address aren't equal at once.** One with a NaN isn't equal to itself, as in the interpreter.
 - **The constant type nodes are one table,** so the node of a number's type is an address plus its code times 48, and no
   function needs a list of labels.
 - **`insert` moves items up with a function of its own,** `copy_up`, 8 bytes at a time from the end down. `copy` would
@@ -103,13 +143,34 @@ All of it ran on GitHub, on Windows, unless it says Linux.
   that of each item.
 - **Each error** (`errors_of_lists`): 19 cases, with the interpreter's words. The places aren't compared, since only
   generated code can have the right ones.
+- **Numbers without a type** (`numbers_without_a_type`): 100 random scripts with whole numbers, floats, and floats that come
+  after whole numbers. No typed program has such a list, so a second version of the lists in Rust says what is right, also for
+  the type of the list.
 - **Every size of a block** (`full_blocks`): for each step and each of the 74 sizes, a list that is filled to its last byte
-  with another object right behind it. Then one item more.
+  with another object right behind it. Then one item more. A list that grows to 1,000,000 items
+  moves 18 times, or 19 if it starts as a constant.
+- **Nothing is left** at the end of each script: no object, and as many bytes went back as were taken.
 - **No memory** (`no_memory_for_lists`): Windows refuses the next block, in nine places.
+- **Lists that are too long** (`lists_that_are_too_long`): 17 cases, such as 2^60 and 2^64 - 1 items, one past the longest
+  list of each step, and a list of 2^63 - 1 times `()` that gets one more. Each ends with the message. They ran in the model
+  first, which checks each address.
 - **The longest lists** (`lengths_of_lists`, every system), and the sign of small numbers (`words_of_items`).
-- **Time** (`time_of_pushes`), with the start of the program: 100,000 pushes of an `i64` take 7 ms, 200,000 take 9 ms and
-  1,000,000 take 28 ms.
+- **Freeing** (`freeing_of_many`): 3,000,000 lists in each other, and a list of 1,000,000 texts. The stack has 64 MiB, which
+  is 22 bytes for each of those lists, and a call needs at least 32.
+- **Comparing and printing** (`random_lists`, with NaN and -0.0, and `comparing_and_printing_of_deep_lists` with the same
+  3,000,000).
+- **Types** (`joined_types`): 3,000 random pairs, against a second version of `joined` in Rust.
+- **Time** (`time_of_pushes`), the best of five runs on GitHub's Windows, with the start of the program (5 ms) and freeing:
+
+  | | 100,000 | 200,000 | 1,000,000 |
+  |---|---|---|---|
+  | Pushes of an `i64` | 9 ms | 12 ms | 39 ms |
+  | Pushes of a new text | 42 ms | 76 ms | 344 ms |
+  | Lists in each other, each with a type node of its own | 63 ms | 116 ms | 565 ms |
+
+  Twice as many take about twice as long. The tests' other bytes in freed blocks are part of it.
 - **The assembly text** keeps to the scan for counts and assembles (`text_with_lists`, every system).
 
 **Not covered:** the places in the errors, and calls from generated code. Lists of the narrow floats are stored like `u16`
-and `u8`, and no test prints one. A list of numbers without a type is tested with whole numbers only.
+and `u8`, and no native test prints or compares one. The model compares them. A whole number without a type against a float
+without one in `==` stops with an internal error. No typed program has such lists, and increment 7 has to say what is right.

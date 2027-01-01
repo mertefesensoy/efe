@@ -30,21 +30,26 @@ fn literal(text: &str) -> String {
     format!("\"{}\"", efe_lexer::escape(text))
 }
 
-/// What a program with these scripts prints.
-fn scripts(test: &str, scripts: &[&str]) -> String {
+/// A program that runs these scripts.
+fn scripted(scripts: &[&str]) -> Program {
     let mut source = String::from("fn main() {\n");
     for script in scripts {
         writeln!(source, "    print({});", literal(script)).unwrap();
     }
-    let got = compiled(&[program(&format!("{source}}}\n"))]).remove(0);
-    let ran = output(&mut Command::new(build(
-        &folder(test),
-        &got,
-        &str::to_owned,
-    )));
+    program(&format!("{source}}}\n"))
+}
+
+/// What the program with this text prints.
+fn printed(test: &str, got: &str) -> String {
+    let exe = build(&folder(test), got, &str::to_owned);
+    let ran = output(&mut Command::new(exe));
     assert_eq!(ran.status.code(), Some(0), "{}", show(&ran));
     assert!(ran.stderr.is_empty(), "{}", show(&ran));
     String::from_utf8(ran.stdout).expect("UTF-8")
+}
+
+fn scripts(test: &str, scripts: &[&str]) -> String {
+    printed(test, &compiled(&[scripted(scripts)])[0])
 }
 
 // ----- Random scripts -----
@@ -124,8 +129,10 @@ impl Item {
             "i32" | "u32" => 32,
             _ => 64,
         };
-        let float = [0.0, -0.0, 1.5, -2.25, 1024.0, 0.007_812_5][random.below(6)];
+        let float = [0.0, -0.0, 1.5, -2.25, 1024.0, 0.007_812_5, f64::NAN][random.below(7)];
         let (payload, shown) = match name {
+            "f32" if float.is_nan() => (0x7fc0_0000, "parse_f32(\"NaN\")".to_owned()),
+            "f64" if float.is_nan() => (0x7ff8 << 48, "parse_f64(\"NaN\")".to_owned()),
             "()" => (0, "nothing()".to_owned()),
             "f32" => (
                 u64::from((float as f32).to_bits()),
@@ -160,10 +167,10 @@ impl Item {
             Item::Text => 22,
             Item::Number(_, code) => code,
         };
-        if random.below(2) == 0 {
-            format!("h{r} ")
-        } else {
-            format!("e{r} {node} ")
+        match random.below(3) {
+            0 => format!("h{r} "),
+            1 => format!("e{r} 21 "),
+            _ => format!("e{r} {node} "),
         }
     }
 }
@@ -200,7 +207,7 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
         script += &if inside == 0 {
             item.empty(r, random)
         } else {
-            format!("h{r} ")
+            [format!("h{r} "), format!("e{r} 21 ")][random.below(2)].clone()
         };
     }
     for _ in 0..steps {
@@ -217,7 +224,7 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
             let inner = (level + 1) * each + random.below(each);
             (format!("g{inner} "), format!("r{inner}"))
         };
-        let op = random.below(13);
+        let op = random.below(14);
         match op {
             0..=3 if n < most => {
                 let (x, y) = any(random);
@@ -283,6 +290,11 @@ fn random_script(seed: u64, item: Item, deep: usize, steps: usize) -> (String, S
                 write!(script, "x{r} {code} {i} z{r} ").unwrap();
                 writeln!(efe, "    print(r{r}[{i}]);\n    print(last(r{r}));").unwrap();
             }
+            // `==` doesn't apply to lists of `()`.
+            12 if item.name() != "()" => {
+                write!(script, "E{r} {other} ").unwrap();
+                writeln!(efe, "    print(r{r} == r{other});").unwrap();
+            }
             _ => {}
         }
         write!(script, "a{r} ").unwrap();
@@ -312,7 +324,10 @@ fn random_lists() {
             }
         }
     }
-    for (n, part) in cases.chunks(24).enumerate() {
+    // All programs are compiled at once, which reads the runtime once.
+    let mut natives = Vec::new();
+    let mut wants = Vec::new();
+    for part in cases.chunks(24) {
         let mut native = String::from("fn main() {\n");
         let mut efe = String::from("fn nothing() { }\nfn empty[type T](x: T) -> list[T] { [] }\n");
         for (k, (script, body)) in part.iter().enumerate() {
@@ -323,12 +338,273 @@ fn random_lists() {
         for k in 0..part.len() {
             writeln!(efe, "    case{k}();").unwrap();
         }
-        let got = compiled(&[program(&format!("{native}}}\n"))]).remove(0);
-        agrees_as(
-            &format!("random_lists{n}"),
-            &program(&format!("{efe}}}\n")),
-            &got,
-        );
+        natives.push(program(&format!("{native}}}\n")));
+        wants.push(program(&format!("{efe}}}\n")));
+    }
+    for (n, (got, want)) in compiled(&natives).iter().zip(&wants).enumerate() {
+        agrees_as(&format!("random_lists{n}"), want, got);
+    }
+}
+
+/// Lists of numbers without a type, whole ones and floats. No typed program has one. So no interpreter says what is right
+/// here, but a second version of the lists in Rust does. Each item shows as the number that it is, and a list that once got
+/// a float has the type of floats without a type (19), also when whole numbers came first.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn numbers_without_a_type() {
+    // Its code and payload, and its text. Marks of `/` (32) and of bit operations (64) change nothing here.
+    let items = [
+        (17, 5, "5"),
+        (17, u64::MAX, "-1"),
+        (18, 1 << 63, "9223372036854775808"),
+        (17 + 32, 3, "3"),
+        (18 + 64, u64::MAX, "18446744073709551615"),
+        (19, 1.5_f64.to_bits(), "1.5"),
+        (19, (-0.0_f64).to_bits(), "-0.0"),
+        (19, 1e300_f64.to_bits(), "1e300"),
+        (19, f64::NAN.to_bits(), "NaN"),
+    ];
+    let random = &mut Random(99);
+    let mut parts = Vec::new();
+    let mut want = String::new();
+    // Lists that got a float after whole numbers.
+    let mut changed = 0;
+    for _ in 0..100 {
+        // For each of three lists its items and the code of its type.
+        let mut lists = [(Vec::new(), 21), (Vec::new(), 21), (Vec::new(), 21)];
+        let mut script = String::from("h0 e1 21 h2 ");
+        for _ in 0..40 {
+            let (r, other) = (random.below(3), random.below(3));
+            let most = if random.below(3) == 0 { 9 } else { 5 };
+            let (code, payload, text) = items[random.below(most)];
+            let n = lists[r].0.len();
+            let i = random.below(n + 1);
+            let kind = if code == 19 { 19 } else { 17 };
+            let op = random.below(8);
+            let before = lists[r].1;
+            match op {
+                0..=2 => {
+                    write!(script, "p{r} n{code} {payload} ").unwrap();
+                    lists[r].0.push(text);
+                }
+                3 => {
+                    write!(script, "i{r} 6 {i} n{code} {payload} ").unwrap();
+                    lists[r].0.insert(i, text);
+                }
+                4 if i < n => {
+                    write!(script, "s{r} 6 {i} n{code} {payload} ").unwrap();
+                    lists[r].0[i] = text;
+                }
+                5 if i < n => {
+                    write!(script, "d{r} 6 {i} ").unwrap();
+                    lists[r].0.remove(i);
+                }
+                6 if other != r && n < 40 => {
+                    write!(script, "c{r} {other} ").unwrap();
+                    let (more, its) = lists[other].clone();
+                    lists[r].0.extend(more);
+                    lists[r].1 = if before == 21 { its } else { before };
+                    if its == 19 {
+                        lists[r].1 = 19;
+                    }
+                }
+                7 if other != r => {
+                    // A slice, or one more holder.
+                    if random.below(2) == 0 {
+                        write!(script, "l{other} {r} 6 {i} 0 0 ").unwrap();
+                        lists[other] = (lists[r].0[i..].to_vec(), before);
+                    } else {
+                        write!(script, "={other} {r} ").unwrap();
+                        lists[other] = lists[r].clone();
+                    }
+                }
+                _ => {}
+            }
+            if op < 5 && (op < 4 || i < n) {
+                lists[r].1 = if before == 19 { 19 } else { kind };
+            }
+            changed += usize::from(before == 17 && lists[r].1 == 19);
+            let (shown, of) = &lists[r];
+            write!(script, "a{r} T{r} ").unwrap();
+            writeln!(want, "{} [{}]", shown.len(), shown.join(", ")).unwrap();
+            let of = Type::Plain(*of).shown();
+            writeln!(want, "{of}").unwrap();
+        }
+        // Each list is equal to itself, unless it has a NaN.
+        for (r, (shown, _)) in lists.iter().enumerate() {
+            write!(script, "E{r} {r} ").unwrap();
+            writeln!(want, "{}", !shown.contains(&"NaN")).unwrap();
+        }
+        want += "0\n\n";
+        parts.push(script + "q");
+    }
+    println!("{changed} times a list of whole numbers got a float");
+    assert!(changed > 50);
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let out = scripts("numbers_without_a_type", &parts);
+    for (n, (got, want)) in out.lines().zip(want.lines()).enumerate() {
+        assert_eq!(got, want, "line {n}");
+    }
+    assert_eq!(out.len(), want.len());
+}
+
+// ----- Deep lists, and types -----
+
+/// Lists in each other are compared and printed without a call for each. 3,000,000 are too many for the stack, as in
+/// `freeing_of_many`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn comparing_and_printing_of_deep_lists() {
+    let five = "m0 6 1 n6 5 y0 3000000 m1 6 1 n6 5 y1 3000000 E0 1 a0 q";
+    let six = "m0 6 1 n6 5 y0 3000000 m1 6 1 n6 6 y1 3000000 E0 1 q";
+    // Each list is in the next one twice, so a walk has to come back to it.
+    let twice = "h0 p0 n6 5 h1 p1 g0 p1 g0 h2 p2 g1 p2 g1 h3 p3 g2 p3 g2 a3 q";
+    let out = scripts("comparing_and_printing_of_deep_lists", &[five, six, twice]);
+    let deep = 3_000_001;
+    let list = format!("{}5{}", "[".repeat(deep), "]".repeat(deep));
+    let inner = "[[[5], [5]], [[5], [5]]]";
+    let want = format!("true\n1 {list}\n0\n\nfalse\n0\n\n2 [{inner}, {inner}]\n0\n\n");
+    // Such a line is too long to show.
+    let at = out.bytes().zip(want.bytes()).position(|(a, b)| a != b);
+    assert_eq!((at, out.len()), (None, want.len()));
+}
+
+/// A type: how a script names it, and its parts.
+#[derive(Clone, PartialEq)]
+enum Type {
+    /// One of the constant nodes, by its number there.
+    Plain(u64),
+    List(Box<Type>),
+    /// 8 for a struct and 9 for an enum, its number, and its arguments. An enum without any has a variant that says
+    /// nothing of them.
+    Record(u64, u64, Vec<Type>),
+}
+
+const UNKNOWN: Type = Type::Plain(21);
+
+impl Type {
+    fn any(random: &mut Random, deep: usize) -> Type {
+        let n = if deep == 0 { 7 } else { 20 };
+        match random.below(n) {
+            k @ 0..=6 => Type::Plain([6, 13, 17, 19, 20, 21, 22][k]),
+            7..=10 => Type::List(Box::new(Type::any(random, deep - 1))),
+            k => {
+                let parts = 1 + k % 2;
+                let (kind, number) = (8 + (k as u64 / 2) % 2, 1 + k as u64 % 4);
+                let none = kind == 9 && random.below(5) == 0;
+                let parts = if none { 0 } else { parts };
+                let parts = (0..parts).map(|_| Type::any(random, deep - 1));
+                Type::Record(kind, number, parts.collect())
+            }
+        }
+    }
+
+    /// The same type, with some of its parts unknown or another number.
+    fn varied(&self, random: &mut Random) -> Type {
+        match (random.below(12), self) {
+            (0..=2, _) => UNKNOWN,
+            (3, Type::Plain(_)) => Type::Plain([6, 17, 19][random.below(3)]),
+            (_, Type::Plain(k)) => Type::Plain(*k),
+            (_, Type::List(item)) => Type::List(Box::new(item.varied(random))),
+            (3, Type::Record(9, number, _)) => Type::Record(9, *number, Vec::new()),
+            (_, Type::Record(kind, number, parts)) => {
+                let parts = parts.iter().map(|p| p.varied(random)).collect();
+                Type::Record(*kind, *number, parts)
+            }
+        }
+    }
+
+    /// The commands that make its node in the slot `r`, with its parts in those behind it.
+    fn script(&self, r: usize) -> String {
+        match self {
+            Type::Plain(k) => format!("K{r} {k} "),
+            Type::List(item) => format!("{}L{r} {} ", item.script(r + 1), r + 1),
+            Type::Record(kind, number, parts) => {
+                let mut out = String::new();
+                let mut slots = String::new();
+                for (i, part) in parts.iter().enumerate() {
+                    out += &part.script(r + 1 + i);
+                    write!(slots, "{} ", r + 1 + i).unwrap();
+                }
+                format!("{out}R{r} {kind} {number} {} {slots}", parts.len())
+            }
+        }
+    }
+
+    fn shown(&self) -> String {
+        match self {
+            Type::Plain(20) => "4:0:0 ".to_owned(),
+            Type::Plain(21) => "1:0:0 ".to_owned(),
+            Type::Plain(22) => "3:0:0 ".to_owned(),
+            Type::Plain(k) => format!("2:{k}:0 "),
+            Type::List(item) => format!("6:0:1 {}", item.shown()),
+            Type::Record(kind, number, parts) => {
+                let all: String = parts.iter().map(Type::shown).collect();
+                format!("{kind}:{number}:{} {all}", parts.len())
+            }
+        }
+    }
+
+    /// The type that holds both, as `Types::join` of the interpreter has it.
+    fn joined(&self, other: &Type) -> Option<Type> {
+        Some(match (self, other) {
+            (a, b) if a == b || *b == UNKNOWN => a.clone(),
+            (a, b) if *a == UNKNOWN => b.clone(),
+            (Type::Plain(17), Type::Plain(19)) | (Type::Plain(19), Type::Plain(17)) => {
+                Type::Plain(19)
+            }
+            (Type::List(a), Type::List(b)) => Type::List(Box::new(a.joined(b)?)),
+            (Type::Record(k, n, a), Type::Record(l, m, b)) if k == l && n == m => {
+                match (a.len(), b.len()) {
+                    (0, _) => other.clone(),
+                    (_, 0) => self.clone(),
+                    _ => {
+                        let parts = a.iter().zip(b).map(|(a, b)| a.joined(b));
+                        Type::Record(*k, *n, parts.collect::<Option<_>>()?)
+                    }
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// The type of a list whose items say different things about themselves: with structs and enums of several parts too,
+/// where the result may be a type that neither of them is.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn joined_types() {
+    let random = &mut Random(4711);
+    let mut commands = Vec::new();
+    let mut want = Vec::new();
+    let mut new = 0;
+    for _ in 0..3000 {
+        let of = Type::any(random, 3);
+        let (a, b) = (of.varied(random), of.varied(random));
+        let joined = a.joined(&b);
+        let holds = joined.as_ref() == Some(&a);
+        new += usize::from(!holds && joined.is_some() && joined.as_ref() != Some(&b));
+        commands.push(format!("{}{}J0 1 ", a.script(0), b.script(1)));
+        want.push((
+            joined.map_or("none".to_owned(), |t| t.shown()),
+            if holds { " holds" } else { " lacks" },
+            format!("{} and {}", a.shown(), b.shown()),
+        ));
+    }
+    println!("{new} of 3,000 types are neither of the two");
+    assert!(new > 50);
+    let parts: Vec<String> = commands.chunks(100).map(|c| c.concat() + "q").collect();
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let out = scripts("joined_types", &parts);
+    let mut lines = out.lines();
+    for (n, (shown, holds, what)) in want.iter().enumerate() {
+        let line = lines.next().expect("a line");
+        assert!(line.starts_with(shown.as_str()), "{n}: {what}: {line}");
+        assert!(line.ends_with(holds), "{n}: {what}: {line}");
+        if n % 100 == 99 {
+            assert_eq!(lines.next(), Some("0"), "{n}");
+            assert_eq!(lines.next(), Some(""), "{n}");
+        }
     }
 }
 
@@ -422,14 +698,20 @@ fn errors_of_lists() {
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn full_blocks() {
     // Each in a program of its own, because a block that is used again may stand anywhere.
-    for (step, tag) in [(1, 7), (2, 4), (4, 9), (8, 10), (16, 17)] {
-        let out = scripts(&format!("full_blocks{step}"), &[&format!("b{tag} q")]);
+    let tags = [(1, 7), (2, 4), (4, 9), (8, 10), (16, 17)];
+    let programs = tags.map(|(_, tag)| scripted(&[&format!("b{tag} q")]));
+    for ((step, _), got) in tags.iter().zip(compiled(&programs)) {
+        let out = printed(&format!("full_blocks{step}"), &got);
         let (neighbours, rest) = out.split_once('\n').expect("a line");
         let neighbours: u64 = neighbours.parse().expect("a number");
         println!("items of {step} bytes: {neighbours} of 74 sizes had a neighbour right behind");
         assert!((70..=74).contains(&neighbours), "{out}");
         assert_eq!(rest, "0\n\n", "{out}");
     }
+    // A list that grows goes to blocks of 64 bytes, 128, and so on. The last one holds 1,000,000 items, and has 2^23. The
+    // second list starts as a constant, so its first block is a copy with room for one item.
+    let out = scripts("full_blocks", &["h0 g0 1000 q", "e0 6 g0 1000000 q"]);
+    assert_eq!(out, "8\n0\n\n19\n0\n\n");
 }
 
 /// Windows gives no more blocks from some point on. Then each function stops with a message, and the program has
@@ -438,17 +720,60 @@ fn full_blocks() {
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn no_memory_for_lists() {
     // `w0` allows no block more. A chunk has 4 MiB, and a list of more than 1 MiB has a block of its own.
-    let cases = [
-        ("e0 6 w0 p0 n6 1", Some(1)),
-        ("w0 m0 6 5", Some(5)),
-        ("w0 f0 3 n6 1", Some(3)),
-        ("h0 r0 131068 w0 p0 n6 1", Some(131_069)),
-        ("h0 r0 131068 w0 i0 6 0 n6 1", Some(131_069)),
-        ("h0 r0 131068 w0 c0 0", Some(262_136)),
-        ("h0 r0 200000 w0 =1 0 o1", Some(200_000)),
-        ("h0 r0 200000 w0 =1 0 s1 6 0 n6 1", Some(200_000)),
-        ("h0 r0 200000 w0 l1 0 0 0 6 150000", Some(150_000)),
-    ];
+    no_memory(
+        "no_memory_for_lists",
+        &[
+            ("e0 6 w0 p0 n6 1", 1),
+            ("w0 m0 6 5", 5),
+            ("w0 f0 3 n6 1", 3),
+            ("h0 r0 131068 w0 p0 n6 1", 131_069),
+            ("h0 r0 131068 w0 i0 6 0 n6 1", 131_069),
+            ("h0 r0 131068 w0 c0 0", 262_136),
+            ("h0 r0 200000 w0 =1 0 o1", 200_000),
+            ("h0 r0 200000 w0 =1 0 s1 6 0 n6 1", 200_000),
+            ("h0 r0 200000 w0 l1 0 0 0 6 150000", 150_000),
+        ],
+    );
+}
+
+/// The longest lists. One item more is refused before its size is computed, so no size can pass 2^64 and turn out small.
+/// The longest one itself is refused by Windows, with the same message.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn lists_that_are_too_long() {
+    let longest = 9_223_372_036_854_775_807;
+    no_memory(
+        "lists_that_are_too_long",
+        &[
+            ("m0 7 140737488355296", 140_737_488_355_296),
+            ("m0 7 140737488355297", 140_737_488_355_297),
+            ("m0 8 70368744177649", 70_368_744_177_649),
+            ("m0 9 35184372088825", 35_184_372_088_825),
+            ("m0 6 17592186044412", 17_592_186_044_412),
+            ("m0 6 17592186044413", 17_592_186_044_413),
+            ("m0 17 8796093022207", 8_796_093_022_207),
+            // 8 times this is 2^63, 2^64, and 2^64 and 8 more.
+            ("m0 6 1152921504606846976", 1 << 60),
+            ("m0 22 2305843009213693952", 1 << 61),
+            ("m0 22 2305843009213693953", (1 << 61) + 1),
+            ("m0 7 18446744073709551615", u64::MAX),
+            ("f0 2305843009213693952 n6 1", 1 << 61),
+            // A list of `()` only counts, up to the largest `i64`.
+            ("m0 20 9223372036854775808", longest + 1),
+            ("m0 20 9223372036854775807 p0 n20 0", longest + 1),
+            ("m0 20 9223372036854775807 i0 6 5 n20 0", longest + 1),
+            ("m0 20 9223372036854775807 c0 0", u64::MAX - 1),
+            ("m0 20 9223372036854775807 =1 0 o1 c1 0", u64::MAX - 2),
+        ],
+    );
+    // What doesn't get longer goes on.
+    let script = "m0 20 9223372036854775807 o0 p0 n20 0 d0 6 7 i0 10 9 n20 0 =1 0 l2 0 6 9223372036854775805 0 0 a2 q";
+    let out = scripts("lists_that_are_too_long", &[script]);
+    assert_eq!(out, "2 [(), ()]\n0\n\n");
+}
+
+/// Each script ends with the message that there is no memory for a list of so many items.
+fn no_memory(test: &str, cases: &[(&str, u64)]) {
     let arms: String = (0..cases.len())
         .map(|k| format!("        {k} => {{ print({}); }}\n", literal(cases[k].0)))
         .collect();
@@ -456,35 +781,55 @@ fn no_memory_for_lists() {
         format!("{WHICH}fn main() {{\n    match which() {{\n{arms}        _ => {{}}\n    }}\n}}\n");
     let of = |_: &str| program(&source);
     let got = compiled(&[of(WHICH)]).remove(0);
-    let cases_of = Cases::of("no_memory_for_lists", &got, &of);
+    let cases_of = Cases::of(test, &got, &of);
     for (k, (script, items)) in cases.iter().enumerate() {
         let ran = output(&mut cases_of.native(k));
         assert_eq!(ran.status.code(), Some(3), "{script}: {}", show(&ran));
         let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-        let items = items.map_or(String::new(), |n| format!(" of {n} items"));
-        let want = format!("runtime error: there isn't enough memory for a `list`{items}\n");
+        let want =
+            format!("runtime error: there isn't enough memory for a `list` of {items} items\n");
         assert!(said.starts_with(&want), "{script}: {said}");
     }
 }
 
-/// How long 100,000 and 200,000 pushes take. The blocks double, so the second takes about twice as long. It only
-/// prints the times, because a busy machine says anything.
+/// 3,000,000 lists in each other, and a list of 1,000,000 texts. All of them are freed by one `drop`, and nothing is left.
+/// The stack of the program has 64 MiB, which is 22 bytes for each list. One call needs 32 at least, so a call for each
+/// list could not pass.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn freeing_of_many() {
+    let out = scripts(
+        "freeing_of_many",
+        &[
+            "m0 6 1 n6 5 y0 3000000 q",
+            "h0 u0 1000000 q",
+            // Each list is in two lists, and the text in all of them.
+            "h0 p0 t2:ab =1 0 y0 1000 =2 0 y0 1000 p1 k o1 q",
+            // A list that somebody else still holds stays, with all that is in it.
+            "h0 p0 t2:ab y0 2 =1 0 y0 100000 h0 a1 q",
+        ],
+    );
+    assert_eq!(out, "0\n\n0\n\n0\n\n1 [[[\"ab\"]]]\n0\n\n");
+}
+
+/// How long 100,000 and 200,000 pushes take, then the same with texts, and with lists in each other. Everything is
+/// freed too. The second has to take about twice as long. It only prints the times, because a busy machine says anything.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn time_of_pushes() {
-    let of = |script: &str| {
-        program(&format!(
-            "fn main() {{\n    print({});\n}}\n",
-            literal(script)
-        ))
-    };
     let scripts = [
         "h0 q",
         "h0 r0 100000 q",
         "h0 r0 200000 q",
         "h0 r0 1000000 q",
+        "h0 u0 100000 q",
+        "h0 u0 200000 q",
+        "h0 u0 1000000 q",
+        "m0 6 1 n6 5 y0 100000 q",
+        "m0 6 1 n6 5 y0 200000 q",
+        "m0 6 1 n6 5 y0 1000000 q",
     ];
-    let got = compiled(&scripts.map(of));
+    let got = compiled(&scripts.map(|s| scripted(&[s])));
     for (k, (script, got)) in scripts.iter().zip(&got).enumerate() {
         well_formed(got);
         let exe = build(&folder(&format!("time_of_pushes{k}")), got, &str::to_owned);

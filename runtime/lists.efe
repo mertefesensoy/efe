@@ -4,8 +4,10 @@
 // **A function takes the list that it changes, and whatever enters it.** It writes in place if nobody else holds the list,
 // and otherwise into a copy. All else it borrows. What it gives back has a count of its own.
 //
-// An item that moved out of a list has left a 0 (`backend.md`, section 6). Exactly three things here may meet one: the copy
-// of a shared list in `own`, the old item in `set`, and the walk in `free.efe`. Everything else reads items that are there.
+// An item that moved out of a list has left a 0 (`backend.md`, section 6). Exactly three things may meet one: the copy of a
+// shared list in `own`, the old item in `set`, and the walk in `free.efe`. **Everything else relies on the caller for
+// it:** it reads the whole list, so the backend takes no item out of a list that gets there. A 0 would be a mistake of the
+// backend, and `keep` or `drop` of address 0 then stops the program.
 //
 // **No sum or product here can pass 2^64:** `sized` refuses a length above `widths.most` before it computes with it, and no
 // list has more items than that.
@@ -127,17 +129,22 @@ fn own(xs: u64, n: u64) -> u64 {
         return p;
     }
     raw.keep(raw.load64(p + 8));
-    if tag == 0 { shared(p, 0, count); }
+    let mut i: u64 = 0;
+    while i < count && tag == 0 {
+        // One that moved out is in no list.
+        let part = raw.load64(p + 32 + i * 8);
+        if part != 0 { raw.keep(part); }
+        i = i + 1;
+    }
     raw.drop(xs);
     p
 }
 
-/// The items from `i` to below `end` are in one list more. One that moved out is in none.
+/// The items from `i` to below `end` are in one list more. All of them are there.
 fn shared(xs: u64, i: u64, end: u64) {
     let mut k = i;
     while k < end {
-        let part = raw.load64(xs + 32 + k * 8);
-        if part != 0 { raw.keep(part); }
+        raw.keep(raw.load64(xs + 32 + k * 8));
         k = k + 1;
     }
 }
@@ -172,6 +179,7 @@ fn typed(xs: u64, n: u64, item: u64) -> u64 {
         raw.store64(p + 8, types.list_of(new));
         raw.drop(node);
     }
+    raw.drop(new);
     p
 }
 

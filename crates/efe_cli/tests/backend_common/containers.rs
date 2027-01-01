@@ -32,6 +32,8 @@ const COMPILER: &[Change] = &[
     Row(name: \"lists.set\", args: [\"u64\", \"u64\", \"u64\", \"u64\", \"u64\"], result: \"u64\"),
     Row(name: \"lists.concat\", args: [\"u64\", \"u64\"], result: \"u64\"),
     Row(name: \"lists.slice\", args: [\"u64\", \"u64\", \"u64\", \"u64\", \"u64\"], result: \"u64\"),
+    Row(name: \"equals.lists\", args: [\"u64\", \"u64\"], result: \"bool\"),
+    Row(name: \"shows.list\", args: [\"u64\"], result: \"()\"),
     Row(name: \"fail.internal\", args: [\"u64\"], result: \"()\"),\n",
     ),
     (
@@ -169,11 +171,11 @@ pub fn drop_later(p: u64, head: u64) -> u64 { 0 }
 
 /// Windows' handle of stdout",
     ),
-    ("runtime.efe", "import free;\n", "import free;\nimport lists;\n"),
+    ("runtime.efe", "import free;\n", "import equals;\nimport free;\nimport lists;\nimport shows;\n"),
 ];
 
 /// Only these tests have them: the script in place of a text, a limit on the blocks that Windows gives, how many objects
-/// there are, and other bytes in a block that goes back.
+/// there are and how many bytes their blocks have, and other bytes in a block that goes back.
 const PROBES: &[Change] = &[
     (
         "print.efe",
@@ -188,7 +190,7 @@ const PROBES: &[Change] = &[
     (
         "memory.efe",
         "        raw.fresh(p, tag, node);\n",
-        "        raw.fresh(p, tag, node);\n        raw.store64(raw.state() + 656, raw.load64(raw.state() + 656) + 1);\n",
+        "        raw.fresh(p, tag, node);\n        raw.store64(raw.state() + 656, raw.load64(raw.state() + 656) + 1);\n        raw.store64(raw.state() + 760, raw.load64(raw.state() + 760) + sizes.room(bytes));\n",
     ),
     (
         "memory.efe",
@@ -205,6 +207,8 @@ const PROBES: &[Change] = &[
         "pub fn release(at: u64, bytes: u64) {\n",
         "pub fn release(at: u64, bytes: u64) {
     raw.store64(raw.state() + 656, raw.load64(raw.state() + 656) - 1);
+    // More than were taken stops the program.
+    raw.store64(raw.state() + 760, raw.load64(raw.state() + 760) - sizes.room(bytes));
     let mut i: u64 = 0;
     while i < sizes.room(bytes) && bytes <= 4096 {
         raw.store64(raw.plain(at) + i, 12297829382473034410);
@@ -262,7 +266,7 @@ rt.raw.copy_up:
     (
         "raw.s",
         "# +640: the text that the buffer goes to, or 0\n",
-        "# +640: the text that the buffer goes to, or 0\n  .zero 112\n",
+        "# +640: the text that the buffer goes to, or 0\n  .zero 120\n",
     ),
 ];
 
