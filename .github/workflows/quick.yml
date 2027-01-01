@@ -29,6 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Install Rust
         run: |
@@ -41,4 +42,22 @@ jobs:
           git -c user.name=x -c user.email=x@example.org commit -qam real
           cargo test -q -p efe_cli --test workflows --test fuzz_folder
           cargo test -q -p efe_parser
+      - name: What the version before the repair says, and what this one says
+        run: |
+          printf 'fn main() {\n    print("first");\n    print(f"a {//x} b");\n}\n' > a.efe
+          printf 'fn main() {\n    print("first");\n    print(f"a {;} b");\n}\n' > b.efe
+          printf 'fn s({f"{//}"' > c.efe
+          show() {
+            cargo build -q --release -p efe_cli
+            for f in a b c; do for c in check run ir; do
+              s=0; ./target/release/efe $c $f.efe > out.txt 2>&1 || s=$?
+              echo "== $1: efe $c $f.efe, status $s"; cat out.txt
+            done; done
+          }
+          git checkout -q 13db4cd -- crates/efe_lexer/src crates/efe_parser/src
+          show before
+          git checkout -q HEAD -- crates
+          show after
+          rm a.efe b.efe c.efe out.txt
+          git status --short
       - run: bash faults/faults.sh

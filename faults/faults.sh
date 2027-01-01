@@ -45,5 +45,11 @@ fault "the source of our own isn't compared" "has to say" r $t/fuzz_folder.rs '!
 tests="-p efe_parser"
 fault "a wrong column" "line/col wrong" r crates/efe_parser/src/parser/mod.rs '    (line, col)\n}\n\n/// An' '    (line, col + 1)\n}\n\n/// An'
 fault "check_syntax isn't what it was" "parse_tokens disagrees" r crates/efe_parser/src/lib.rs 'let (file, parse_errors) = parser::Parser::new(src, tokens).run();' 'let (mut file, parse_errors) = parser::Parser::new(src, tokens).run();\n    file.span.end += 1;'
+# The repair of the first finding.
+tests="-p efe_lexer -p efe_parser"
+x=crates/efe_parser/src/parser/exprs.rs
+fault "a comment counts as a value" "a_hole_without_a_value_keeps_its_place" r crates/efe_lexer/src/lexer.rs 'inner.tokens.len() <= 1' 'inner.tokens.is_empty()'
+fault "the parser of a hole begins at 0" "escapes its parent" r $x 'sub.from = base + start;' ''
+fault "the parser of a hole begins at the string" "escapes its parent" r $x 'sub.from = base + start;' 'sub.from = base - 2;'
 echo "found $found, not found $missed"
 [ "$missed" = 0 ]
