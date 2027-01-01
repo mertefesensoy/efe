@@ -92,6 +92,8 @@ const ITEMS: [Item; 15] = [
     Item::Number("()", 20),
 ];
 
+const FLOATS: [f64; 7] = [0.0, -0.0, 1.5, -2.25, 1024.0, 0.007_812_5, f64::NAN];
+
 const TEXTS: [&str; 7] = [
     "",
     "a",
@@ -129,16 +131,11 @@ impl Item {
             "i32" | "u32" => 32,
             _ => 64,
         };
-        let float = [0.0, -0.0, 1.5, -2.25, 1024.0, 0.007_812_5, f64::NAN][random.below(7)];
+        if name == "f32" || name == "f64" {
+            return Item::float(name, FLOATS[random.below(FLOATS.len())]);
+        }
         let (payload, shown) = match name {
-            "f32" if float.is_nan() => (0x7fc0_0000, "parse_f32(\"NaN\")".to_owned()),
-            "f64" if float.is_nan() => (0x7ff8 << 48, "parse_f64(\"NaN\")".to_owned()),
             "()" => (0, "nothing()".to_owned()),
-            "f32" => (
-                u64::from((float as f32).to_bits()),
-                format!("f32({float:?})"),
-            ),
-            "f64" => (f64::to_bits(float), format!("f64({float:?})")),
             "bool" => {
                 let v = random.below(2) as u64;
                 (v, (v == 1).to_string())
@@ -157,6 +154,22 @@ impl Item {
                 };
                 (v as u64, shown)
             }
+        };
+        (format!("n{code} {payload} "), shown)
+    }
+
+    /// The `f32` or `f64` that is `v`.
+    fn float(name: &str, v: f64) -> (String, String) {
+        let (code, payload) = match name {
+            "f32" if v.is_nan() => (13, 0x7fc0_0000),
+            "f32" => (13, u64::from((v as f32).to_bits())),
+            _ if v.is_nan() => (14, 0x7ff8 << 48),
+            _ => (14, v.to_bits()),
+        };
+        let shown = if v.is_finite() {
+            format!("{name}({v:?})")
+        } else {
+            format!("parse_{name}(\"{v}\")")
         };
         (format!("n{code} {payload} "), shown)
     }
@@ -346,6 +359,125 @@ fn random_lists() {
     }
 }
 
+/// A list, and what is in it. `Leaf` has an item as a script has it, and as Efe has it.
+#[derive(Clone)]
+enum Tree {
+    Leaf(String, String),
+    List(Vec<Tree>),
+}
+
+impl Tree {
+    /// A list with `deep` levels of lists in it.
+    fn any(random: &mut Random, item: Item, deep: usize) -> Tree {
+        let n = random.below(5);
+        let one = |random: &mut Random| {
+            if deep > 0 {
+                return Tree::any(random, item, deep - 1);
+            }
+            let (script, efe) = item.any(random);
+            Tree::Leaf(script, efe)
+        };
+        Tree::List((0..n).map(|_| one(random)).collect())
+    }
+
+    /// The same with another item somewhere, or without one.
+    fn changed(&self, random: &mut Random, item: Item) -> Tree {
+        let Tree::List(items) = self else {
+            let (script, efe) = item.any(random);
+            return Tree::Leaf(script, efe);
+        };
+        let mut items = items.clone();
+        if !items.is_empty() {
+            let k = random.below(items.len());
+            if random.below(6) == 0 {
+                items.remove(k);
+            } else {
+                items[k] = items[k].changed(random, item);
+            }
+        }
+        Tree::List(items)
+    }
+
+    /// The commands that make the list `r`. Lists in it go through those behind it.
+    fn script(&self, r: usize) -> String {
+        match self {
+            Tree::Leaf(script, _) => format!("p{} {script}", r - 1),
+            Tree::List(items) => {
+                let mut out = format!("h{r} ");
+                for item in items {
+                    out += &item.script(r + 1);
+                    if let Tree::List(_) = item {
+                        write!(out, "p{r} g{} ", r + 1).unwrap();
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    fn efe(&self) -> String {
+        match self {
+            Tree::Leaf(_, efe) => efe.clone(),
+            Tree::List(items) => {
+                let items: Vec<String> = items.iter().map(Tree::efe).collect();
+                format!("[{}]", items.join(", "))
+            }
+        }
+    }
+}
+
+/// `==` of two lists that are the same, or differ in one place, for every item type and with lists in lists. And each pair
+/// of floats, since 0 is equal to -0, and a NaN to nothing.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn comparing_of_lists() {
+    let random = &mut Random(77);
+    // The type, and the two lists.
+    let mut cases = Vec::new();
+    for item in ITEMS.into_iter().filter(|i| i.name() != "()") {
+        for n in 0..36 {
+            let deep = n % 3;
+            let a = Tree::any(random, item, deep);
+            let b = if n % 4 == 0 {
+                a.clone()
+            } else {
+                a.changed(random, item)
+            };
+            let (begin, end) = ("list[".repeat(deep + 1), "]".repeat(deep + 1));
+            cases.push((format!("{begin}{}{end}", item.name()), a, b));
+        }
+    }
+    for name in ["f32", "f64"] {
+        let all = [&FLOATS[..], &[f64::INFINITY, f64::NEG_INFINITY]].concat();
+        for a in &all {
+            for b in &all {
+                let of = |v: f64| {
+                    let (script, efe) = Item::float(name, v);
+                    Tree::List(vec![Tree::Leaf(script, efe)])
+                };
+                cases.push((format!("list[{name}]"), of(*a), of(*b)));
+            }
+        }
+    }
+    let mut native = String::from("fn main() {\n");
+    let mut efe = String::new();
+    let mut calls = String::new();
+    for (k, (ty, a, b)) in cases.iter().enumerate() {
+        let script = format!("{}{}E0 4 E4 0 q", a.script(0), b.script(4));
+        writeln!(native, "    print({});", literal(&script)).unwrap();
+        let (a, b) = (a.efe(), b.efe());
+        writeln!(
+            efe,
+            "fn case{k}() {{\n    let a: {ty} = {a};\n    let b: {ty} = {b};\n    print(a == b);\n    print(b == a);\n}}"
+        )
+        .unwrap();
+        writeln!(calls, "    case{k}();\n    print(0);\n    print(\"\");").unwrap();
+    }
+    let got = compiled(&[program(&format!("{native}}}\n"))]).remove(0);
+    let want = program(&format!("{efe}fn main() {{\n{calls}}}\n"));
+    agrees_as("comparing_of_lists", &want, &got);
+}
+
 /// Lists of numbers without a type, whole ones and floats. No typed program has one. So no interpreter says what is right
 /// here, but a second version of the lists in Rust does. Each item shows as the number that it is, and a list that once got
 /// a float has the type of floats without a type (19), also when whole numbers came first.
@@ -505,6 +637,10 @@ impl Type {
             (0..=2, _) => UNKNOWN,
             (3, Type::Plain(_)) => Type::Plain([6, 17, 19][random.below(3)]),
             (_, Type::Plain(k)) => Type::Plain(*k),
+            // Another struct or enum with the same parts.
+            (4, Type::Record(kind, number, parts)) => {
+                Type::Record(*kind, 1 + number % 4, parts.clone())
+            }
             (_, Type::List(item)) => Type::List(Box::new(item.varied(random))),
             (3, Type::Record(9, number, _)) => Type::Record(9, *number, Vec::new()),
             (_, Type::Record(kind, number, parts)) => {
