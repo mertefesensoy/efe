@@ -3,7 +3,7 @@
 mod common;
 
 use common::{checked, ident, int, kinds};
-use efe_lexer::{LexErrorKind, Span, Token, TokenKind as K, lex};
+use efe_lexer::{LexErrorKind, Span, Token, TokenKind as K, lex, lex_part};
 
 fn line_col(src: &str) -> Vec<(u32, u32)> {
     checked(src)
@@ -162,6 +162,67 @@ fn bom_elsewhere_is_an_error() {
         lex("\u{FEFF}\u{FEFF}x").errors.len(),
         1,
         "only the first BOM is allowed"
+    );
+}
+
+/// A hole is lexed on its own, and its offset 0 isn't the start of the file. Found by the fuzzing.
+#[test]
+fn bom_in_a_hole_is_an_error_at_its_own_place() {
+    let bom = |count| LexErrorKind::UnexpectedChar {
+        first: '\u{FEFF}',
+        count,
+    };
+    // The text, and the count of the mark's run, its start and its column.
+    for (src, count, start, col) in [
+        ("f\"{\u{FEFF}x}\"", 1, 3, 4),
+        ("f\"{ \u{FEFF}x}\"", 1, 4, 5),
+        ("f\"{x\u{FEFF}}\"", 1, 4, 5),
+        ("f\"{a} {\u{FEFF}x}\"", 1, 7, 8),
+        // No value, but the mark is the better thing to point at.
+        ("f\"{\u{FEFF}}\"", 1, 3, 4),
+        ("f\"{\u{FEFF}:.3}\"", 1, 3, 4),
+        // Two wrong characters side by side are one error, as everywhere.
+        ("f\"{\u{FEFF}?}\"", 2, 3, 4),
+        ("f\"{\u{FEFF}\u{FEFF}x}\"", 2, 3, 4),
+        // The mark at the start of the file stays allowed and takes no column.
+        ("\u{FEFF}f\"{\u{FEFF}x}\"", 1, 6, 4),
+    ] {
+        let out = checked(src);
+        assert_eq!(out.tokens[0].kind, K::Error, "{src:?}");
+        let [error] = &out.errors[..] else {
+            panic!("expected one error in {src:?}: {:?}", out.errors)
+        };
+        assert_eq!(error.kind, bom(count), "{src:?}");
+        assert_eq!(
+            (error.span.start, error.line, error.col),
+            (start, 1, col),
+            "{src:?}"
+        );
+        assert!(error.hint().unwrap().contains("byte order mark"), "{src:?}");
+    }
+    // An error behind the mark has its own column too, in the hole and in the file.
+    let places = |src| -> Vec<u32> { checked(src).errors.iter().map(|e| e.col).collect() };
+    assert_eq!(places("f\"{\u{FEFF}x $}\""), [4, 7]);
+    assert_eq!(places("\u{FEFF}f\"{x $}\""), [6]);
+    // In the text of the string it is an ordinary character, as before.
+    assert!(checked("f\"\u{FEFF}{x}\"").errors.is_empty());
+}
+
+#[test]
+fn a_part_differs_from_a_file_only_in_the_bom() {
+    for text in ["", "x + 1", " // only a comment", "$", "a\u{FEFF}"] {
+        assert_eq!(lex_part(text).tokens, lex(text).tokens, "{text:?}");
+        assert_eq!(lex_part(text).errors, lex(text).errors, "{text:?}");
+    }
+    assert!(lex("\u{FEFF}x").errors.is_empty());
+    let part = lex_part("\u{FEFF}x");
+    assert_eq!(part.errors.len(), 1);
+    assert_eq!(
+        part.tokens
+            .iter()
+            .map(|t| (t.kind, t.col))
+            .collect::<Vec<_>>(),
+        [(K::Error, 1), (ident("x"), 2), (K::Eof, 3)]
     );
 }
 
