@@ -1,0 +1,23 @@
+// Texts of values, and values of texts: each way to compile one (`compiler/backend/formats.efe`).
+
+fn shown(n: i32, b: bool, x: f64, s: str) -> str { str(n) + str(b) + str(x) + str(s) + str(7) + str(()) }
+
+/// Without a width the runtime only writes the value.
+fn in_a_base(n: u8, x: f32) -> str { f"{n:x}|{x:.2}|{1.5:.1}|{255:b}" }
+
+/// With one it makes the text, and then the wide one of it.
+fn wide(n: i64, b: bool, x: f64, s: str) -> str { f"{n:>6}{n:04X}{b:<6}{x:^9.2}{s:*>4}" }
+
+fn read(s: str) -> i64 { parse_i64(s) + i64(parse_u8(s)) }
+
+fn floats(s: str) -> u64 { to_bits(parse_f64(s)) + u64(to_bits(parse_f32(s))) }
+
+/// Only the bits of a narrow float are covered.
+fn narrow(s: str) { print(to_bits(parse_f16(s)), to_bits(parse_bf16(s)), to_bits(parse_f8e4m3(s)), to_bits(parse_f8e5m2(s))); }
+
+fn main() {
+    print(shown(-5, true, 0.1, "text"));
+    print(in_a_base(200, 0.125), wide(-3, false, 2.5, "ü"));
+    print(read("12"), parse_bool("true"), floats("1.5"));
+    narrow("1.5");
+}

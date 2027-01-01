@@ -21,6 +21,7 @@ import backend.convert as conversion;
 import backend.facts;
 import backend.floats;
 import backend.flow;
+import backend.formats;
 import backend.graph;
 import backend.hold;
 import backend.names;
@@ -218,12 +219,18 @@ fn op(s0: state.State, module: m.Module, b: m.Body, at: i64, end: state.End) -> 
             s.code = s.code + state.load("rax", s.values[a.n]);
             state.computed(s, o, scalar.inverted(number.elem(module, b.values[a.n])), a, a)
         }
-        m.Kind.Convert(a) => numbers.converted(s, b, o, a),
+        m.Kind.Convert(a) => if is_text(module, o.ty) { formats.shown(s, b, o, a) } else { numbers.converted(s, b, o, a) },
         m.Kind.Adapt(a) => numbers.converted(s, b, o, a),
         m.Kind.Index(base, at: bounds) => texts.index(s, b, o, base, bounds[0]),
         m.Kind.Builtin(name, args, ..) => {
             if name == m.Builtin.Len {
                 return texts.length(s, o, args[0]);
+            }
+            if name == m.Builtin.Parse {
+                return formats.parsed(s, o, args[0]);
+            }
+            if name == m.Builtin.Format {
+                return formats.formatted(s, b, o, args[0], args[1]);
             }
             let of = number.elem(module, b.values[args[0].n]);
             let rounds = floats.rounding(name);

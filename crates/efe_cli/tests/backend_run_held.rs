@@ -94,7 +94,7 @@ fn the_other_encoding_finds_a_wrong_count() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn wrong_offsets() {
-    const WRONG: [&str; 18] = [
+    const WRONG: [&str; 20] = [
         "s[5]",
         "s[i64(0) - 1]",
         "s[i4(7)]",
@@ -102,6 +102,9 @@ fn wrong_offsets() {
         "s[i32(0) - 2147483647]",
         "s[u8(255)]",
         "s[u64(18446744073709551615)]",
+        // These have no type, and no `i64` holds them.
+        "s[9223372036854775808]",
+        "s[..18446744073709551615]",
         "s[1000000000000]",
         "s[len(s)]",
         "s[2..1]",
