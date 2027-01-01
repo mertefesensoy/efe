@@ -44,10 +44,11 @@ tool or a library that the build uses.
 | No build takes files from a cache, so an earlier run can't leave something for a release | Read: no cache in any workflow. Asked: no cache exists |
 | GitHub looks for passwords and keys in commits, and blocks a push with one | Asked: both are on. Not tried with a real key |
 | Only the owner can write to the repository. There are no deploy keys | Asked |
+| `main` can't be deleted or overwritten, and changes only through a pull request. No account is excepted, the owner's neither | Asked: an active rule without a bypass. Not tried |
 
 | Doesn't protect | |
 |---|---|
-| **The owner's account is the one key to everything.** No second person has to agree to a change, and no rule of GitHub stops a wrong push | Asked. How the account itself is protected wasn't checked |
+| **The owner's account is the one key to everything.** No second person has to agree to a pull request, and the account can switch the rules for `main` and the tags off again | Asked: no approval is required. How the account itself is protected wasn't checked |
 | The owner's commits and tags aren't signed, so the name in them proves nothing. Only a merge on GitHub's page has GitHub's signature | Asked, for the last 30 commits on `main`: 5 are signed. Checked for the tag `v0.1.0` |
 | Rust, the machines of GitHub and their tools are trusted. Rust is pinned to a version and not to a hash | Read |
 | A hidden change that everybody reads over. Every change is public, but that helps only if somebody looks | |
@@ -150,13 +151,15 @@ loaded at a random address too, and on Linux its stack can't run as code (run: t
 | The Linux file is built in a container that is pinned by its digest | Read `old-linux.sh` |
 | The program that `efe build` makes of `primes.efe` has to have the same bytes on all four systems, or there is no release | Run |
 | A draft is public only after the owner has pressed the button | Read |
+| A tag that starts with `v` can't be moved, overwritten or deleted, so it keeps naming the commit that was released | Asked: an active rule without a bypass. Not tried |
+| The files of a release can't be changed or replaced once it is published, from the next release on | Asked: immutable releases are on. Not tried |
 
 | Doesn't protect | |
 |---|---|
 | **The files of 0.1.0 have no proof,** and get none | Asked, for all five files |
 | **The signing itself has never run.** It writes into a public log that nobody can delete from, so it wasn't tried. Its first run is the next release | |
 | **No file is signed for Windows or macOS.** That needs a certificate, which Efe doesn't have | Read |
-| **Files of a published release can be replaced** by whoever has the owner's account. The proof finds that, and the checksums beside the files don't | Asked: releases aren't locked |
+| **The files of 0.1.0 can still be replaced** by whoever has the owner's account. It was published before releases were locked, and the checksums beside the files wouldn't show it | Asked: GitHub doesn't call this release immutable |
 | A build isn't repeatable: nobody has shown that the same commit gives the same `efe` twice | Not tried |
 | The compiler of Efe will be built by itself later. A hidden fault in one version could then pass to the next | Not relevant yet |
 
