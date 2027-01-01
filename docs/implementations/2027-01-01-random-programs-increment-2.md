@@ -40,8 +40,8 @@ without a type, and a `u64` just above the middle of two floats. Runs with plant
 
 **An error is planned with its text.** The generator knows how each message starts and what else it has. The interpreter has to give that message, and then the native program has to give the same bytes.
 
-**If a case differs,** `shrink` looks for a small program that differs in the same way: the same two statuses, and the same of stdout and stderr. It drops what nothing names and half of a block at once, then a quarter and so on, then single statements, and then it puts a part of an
-expression in place of the whole. It starts inside of `main`, which calls the functions of every case. What the checker refuses is never run. It stops after four minutes at the latest.
+**If a case differs,** `shrink` looks for a small program that differs in the same way: the same two statuses, and the same of stdout and stderr. First it keeps only the case that differs, and what `main` can still get to. Then it
+drops half of a block at once, then a quarter and so on, then single statements. At the end it puts a part of an expression in place of the whole. It never asks about the same program twice. What the checker refuses is never run. It stops after four minutes at the latest.
 
 **If Windows had to end a program,** the log on GitHub gets the seed, the case and the status, and no program. Such a program may show a fault in security, and the log is public.
 
@@ -66,7 +66,8 @@ Where nothing may fail, each operand is brought into a range from which the op c
 - **Two seeds share the lists,** because one program with everything would be twice as long to read.
 - **`adapt bool` is left out of the comparison.** It is in `covered.efe`, but the checker never makes a `bool` of a number without a type.
 - **`range_first_i64` and `range_last_i64` are not in `ERRORS`.** The variable of a loop has the type of both bounds, or is an `i64`, which holds every number of a type with a sign. So no checked program gets there.
-- **The search asks about few programs at once,** because the backend compiles eight about as fast as one.
+- **The search saves questions.** Measured on `windows-latest`, one costs 3 to 4 seconds for a small program and 25 for a whole one. So it asks about up to eight small ones at once, and not about more than
+  150,000 bytes of IR.
 
 ## 6. Verification
 
@@ -104,8 +105,14 @@ Two earlier versions of the generator ran the seeds 1100 to 1249 too, without a 
 
 So these programs don't replace the tests of steps 1 to 5 at the edges of each op. Whether those find these faults was not tried here.
 
-**The small program** is short if an error is wrong: 15 lines in two files for the wrong limit of `u16`. If case 0 differs, the four minutes of the search often end before the program is small, and more than 60 lines stay. The backend needs many seconds for each
-question about a large program.
+**The small program.** The fault runs above used an older search, which seldom got small in its four minutes. That doesn't change what they found, since the search starts after a case differs. The search of this version was measured with
+four of the faults on `windows-latest` (run 53189799456):
+
+| Fault | Where it shows | What is left after four minutes |
+|---|---|---|
+| A float too large for an `f32` becomes an infinity | In a case of its own | 9 lines |
+| `u16` holds 65536 | In a case of its own | About 35 lines |
+| A `u16` keeps 15 bits, and a loop runs once more | In case 0, which calls many functions | More than 45 lines: two calls in `main` of about 15, and what they need |
 
 ### Runs that were red
 
