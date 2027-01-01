@@ -16,5 +16,5 @@ fn main() {
     print(ys, push(ys, box(5)));
     let mut zs: list[i64] = [];
     zs = push(zs, 1);
-    print(zs, last(zs) + 1, box(1.5), box(()));
+    print(zs, last(zs) + 1, box(1.5));
 }

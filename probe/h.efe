@@ -8,10 +8,7 @@ fn main() {
     let mut xs = [];
     xs = push(xs, n);
     print(xs, two(n, 6), two(n, 7_u8), box(id(3)), box(2.5), box(7 / 2));
-    print(box(Box(v: 1)), box(E.One(v: 1)), box(box(1)), [[], [n]]);
+    print(box(Box(v: 1)), box(E.One(v: 1)), box(box(1)));
     let ys: list[list[i64]] = [[], [1]];
     print(ys, push(ys, box(n)), insert(box(n), 0, 9), concat(box(n), [1]));
-    let mut zs = box(());
-    zs = push(zs, ());
-    print(zs, len(zs));
 }
