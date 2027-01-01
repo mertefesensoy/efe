@@ -1486,19 +1486,6 @@ fn refuses_floats_as_another_type() {
             "2:31",
             "`neg` on `f32` as `i32`",
         ),
-        // Only a `convert` makes a whole number of a float, and nothing takes its type away.
-        (
-            "= adapt %0 : f32",
-            "= adapt %0 : i32",
-            "5:21",
-            "`adapt` of `{float}` as `i32`",
-        ),
-        (
-            "= adapt %0 : f32",
-            "= adapt %0 : bool",
-            "5:21",
-            "`adapt` of `{float}` as `bool`",
-        ),
     ] {
         let mut other = program(src);
         assert_eq!(other.ir.matches(old).count(), 1, "{old}: {}", other.ir);
@@ -2309,7 +2296,11 @@ fn goes_through_every_golden() {
         }
     }
     // Each of the others has something that isn't covered.
-    assert_eq!(covered, ["values.ir"]);
+    covered.sort();
+    assert_eq!(
+        covered,
+        ["float_constants.ir", "int_floats.ir", "values.ir"]
+    );
     assert!(
         without_main > 10 && globals > 7 && refused == 2,
         "{without_main} {globals} {refused}"

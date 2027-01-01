@@ -38,21 +38,42 @@ fn a_constant_that_no_f32_holds() {
     assert_eq!(checks("-1e39"), 1);
 }
 
-/// The checker makes no number without a type from one that has a type, but somebody may write
-/// such an IR.
+/// Only a `convert` makes a whole number of a float, and no op takes the type of a number away. The
+/// checker makes no such line, but somebody may write one.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
-fn refuses_to_take_the_type_of_a_float() {
-    let src = "fn f(a: f32) -> i32 { i32(a) }\nfn main() { print(f(1.5)); }\n";
-    for to in ["{integer}", "{float}"] {
+fn refuses_conversions_that_no_program_has() {
+    // Only a `print` reads each result, and that takes every type.
+    let convert = "fn f(a: f32) { print(i32(a)); }\nfn main() { f(1.5); }\n";
+    let adapt = "fn main() {\n    let n = 2.5;\n    let v: f32 = n;\n    print(v);\n}\n";
+    for (src, old, op, from, to, place) in [
+        (
+            convert,
+            "convert %a : i32",
+            "convert",
+            "f32",
+            "{integer}",
+            "1:22",
+        ),
+        (
+            convert,
+            "convert %a : i32",
+            "convert",
+            "f32",
+            "{float}",
+            "1:22",
+        ),
+        (adapt, "adapt %0 : f32", "adapt", "{float}", "i32", "3:18"),
+        (adapt, "adapt %0 : f32", "adapt", "{float}", "bool", "3:18"),
+    ] {
         let mut other = program(src);
-        let old = "convert %a : i32";
-        assert_eq!(other.ir.matches(old).count(), 1, "{}", other.ir);
-        other.ir = other.ir.replace(old, &format!("convert %a : {to}"));
+        assert_eq!(other.ir.matches(old).count(), 1, "{old}: {}", other.ir);
+        let (start, _) = old.rsplit_once(' ').expect("a type");
+        other.ir = other.ir.replace(old, &format!("{start} {to}"));
         assert_eq!(
             compile(&[other])[0],
             format!(
-                "error: main.efe:1:23: the native backend can't compile `convert` of `f32` as `{to}` yet"
+                "error: main.efe:{place}: the native backend can't compile `{op}` of `{from}` as `{to}` yet"
             )
         );
     }
