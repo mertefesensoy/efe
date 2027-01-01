@@ -20,10 +20,17 @@ use backend_common::{Program, program, well_formed};
 /// For each program its assembly text, with the runtime that runs scripts.
 fn compiled(programs: &[Program]) -> Vec<String> {
     static RUNTIME: OnceLock<String> = OnceLock::new();
-    compile_with(
+    let programs: Vec<Program> = programs
+        .iter()
+        .map(|p| p.clone().with_other_counts())
+        .collect();
+    let out = compile_with(
         RUNTIME.get_or_init(|| runtime(true, &|_, text| text)),
-        programs,
-    )
+        &programs,
+    );
+    // Without this, the tests would pass with the usual counts too.
+    assert!(out.iter().all(|t| t.contains("\nrt.raw.alive:\n")));
+    out
 }
 
 fn literal(text: &str) -> String {

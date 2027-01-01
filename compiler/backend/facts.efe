@@ -5,6 +5,7 @@ import backend.covered;
 import backend.globals;
 import backend.names;
 import backend.operands;
+import backend.specs;
 import ir.module as m;
 import ir.print as printer;
 import ir.token;
@@ -85,6 +86,8 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         m.Kind.Builtin(name, args, ..) => match name {
             m.Builtin.Abs | m.Builtin.ToBits | m.Builtin.Sqrt | m.Builtin.Round | m.Builtin.Floor | m.Builtin.Ceil | m.Builtin.Len => [b.values[args[0].n]],
             m.Builtin.FromBits => [b.values[args[0].n], op.ty],
+            m.Builtin.Parse => [op.ty],
+            m.Builtin.Format => [b.values[args[0].n]],
             m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => [b.values[args[0].n], b.values[args[1].n]],
             _ => [],
         },
@@ -276,7 +279,20 @@ fn is_too_wide(op: m.Op, types: list[str]) -> bool {
 fn not_of_a_text(op: m.Op, b: m.Body, types: list[str]) -> str {
     let to = types[op.ty.n];
     match op.kind {
-        m.Kind.Builtin(name, ..) => if name == m.Builtin.Len && to != "i64" && to != covered.UNTYPED { f"`len` as `{to}`" } else { "" },
+        m.Kind.Builtin(name, args, ..) => {
+            let from = if len(args) > 0 { types[b.values[args[0].n].n] } else { "" };
+            match name {
+                m.Builtin.Len => if to != "i64" && to != covered.UNTYPED { f"`len` as `{to}`" } else { "" },
+                m.Builtin.Parse => if from != "str" { f"`parse` of `{from}`" } else { "" },
+                m.Builtin.Format => if to != "str" { f"`format` as `{to}`" } else { not_of_a_spec(from, constant_text(b, args[1])) },
+                _ => "",
+            }
+        }
+        // The lists have both types, but of a text only a text may be made.
+        m.Kind.Convert(a) => {
+            let from = types[b.values[a.n].n];
+            if to != "str" && from == "str" { f"`convert` of `{from}` as `{to}`" } else { "" }
+        }
         m.Kind.Index(at, ..) => {
             let by = if len(at) == 1 { types[b.values[at[0].n].n] } else { "" };
             if by == "range" && to == "str" || is_offset(by) && to == "u8" { "" } else { f"`index` with `{by}` as `{to}`" }
@@ -285,7 +301,47 @@ fn not_of_a_text(op: m.Op, b: m.Body, types: list[str]) -> str {
     }
 }
 
-/// Whether a byte offset may have the type `t`.
+/// What is wrong with formatting a value of the type `from` by the spec, or "".
+fn not_of_a_spec(from: str, spec: Option[str]) -> str {
+    match spec {
+        Option.Some(v: text) => {
+            let s = specs.read(text);
+            if from == "()" {
+                return if text == "" { "" } else { "`format` on `()` with a spec" };
+            }
+            let narrow = from == "f16" || from == "bf16" || from == "f8e4m3" || from == "f8e5m2";
+            if narrow && !s.places {
+                // Its shortest digits come with its arithmetic.
+                f"`format` on `{from}` without a precision"
+            } else if !specs.suits(s, is_offset(from), narrow || from == "f32" || from == "f64" || from == covered.UNTYPED_FLOAT) {
+                f"`format` on `{from}` with this spec"
+            } else {
+                ""
+            }
+        }
+        Option.None => "`format` with a spec that is no constant",
+    }
+}
+
+/// The text of the constant that gives `v`, if one does.
+fn constant_text(b: m.Body, v: m.ValueId) -> Option[str] {
+    for op in b.ops {
+        match op.result {
+            Option.Some(v: r) => {
+                if r.n == v.n {
+                    return match op.kind {
+                        m.Kind.Const(value) => match value { m.Const.Str(text) => Option.Some(v: text), _ => Option.None },
+                        _ => Option.None,
+                    };
+                }
+            }
+            Option.None => {}
+        }
+    }
+    Option.None
+}
+
+/// Whether a byte offset may have the type `t`: that of a whole number.
 fn is_offset(t: str) -> bool {
     for x in [covered.UNTYPED, "i4", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] {
         if x == t {

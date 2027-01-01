@@ -267,6 +267,20 @@ pub fn plan(module: m.Module, b: m.Body, params: i64) -> Plan {
     out
 }
 
+/// Whether an op that leaves its region has something to drop after it. That code would stand behind its jump.
+pub fn drops_behind_a_jump(b: m.Body, p: Plan) -> bool {
+    for at in 0..len(p.after) {
+        let leaves = match b.ops[at].kind {
+            m.Kind.Yield(..) | m.Kind.Condition(..) | m.Kind.Return(..) | m.Kind.Unreachable => true,
+            _ => false,
+        };
+        if leaves && len(p.after[at]) > 0 {
+            return true;
+        }
+    }
+    false
+}
+
 /// For each root of `b`, whether it may hold an object. A range in the frame is none, and a constant text has a
 /// count that never changes.
 fn counted(module: m.Module, b: m.Body) -> list[bool] {
