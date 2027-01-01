@@ -467,8 +467,28 @@ fn no_memory_for_lists() {
     }
 }
 
-/// How long 100,000 and 200,000 pushes take. The blocks double, so the second takes about twice as long. It only
-/// prints the times, because a busy machine says anything.
+/// 3,000,000 lists in each other, and a list of 1,000,000 texts. All of them are freed by one `drop`, and nothing is left.
+/// The stack of the program has 64 MiB, which is 22 bytes for each list. One call needs 32 at least, so a call for each
+/// list could not pass.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn freeing_of_many() {
+    let out = scripts(
+        "freeing_of_many",
+        &[
+            "m0 6 1 n6 5 y0 3000000 q",
+            "h0 u0 1000000 q",
+            // Each list is in two lists, and the text in all of them.
+            "h0 p0 t2:ab =1 0 y0 1000 =2 0 y0 1000 p1 k o1 q",
+            // A list that somebody else still holds stays, with all that is in it.
+            "h0 p0 t2:ab y0 2 =1 0 y0 100000 h0 a1 q",
+        ],
+    );
+    assert_eq!(out, "0\n\n0\n\n0\n\n1 [[[\"ab\"]]]\n0\n\n");
+}
+
+/// How long 100,000 and 200,000 pushes take, then the same with texts, and with lists in each other. Everything is
+/// freed too. The second has to take about twice as long. It only prints the times, because a busy machine says anything.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn time_of_pushes() {
@@ -483,6 +503,12 @@ fn time_of_pushes() {
         "h0 r0 100000 q",
         "h0 r0 200000 q",
         "h0 r0 1000000 q",
+        "h0 u0 100000 q",
+        "h0 u0 200000 q",
+        "h0 u0 1000000 q",
+        "m0 6 1 n6 5 y0 100000 q",
+        "m0 6 1 n6 5 y0 200000 q",
+        "m0 6 1 n6 5 y0 1000000 q",
     ];
     let got = compiled(&scripts.map(of));
     for (k, (script, got)) in scripts.iter().zip(&got).enumerate() {

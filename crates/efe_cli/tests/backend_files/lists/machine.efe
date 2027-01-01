@@ -125,6 +125,8 @@ fn step(op: u64) {
     }
     if op == 122 { one(xs, lists.last(xs)); }
     if op == 114 { set_slot(r, many(xs, number())); }
+    if op == 121 { set_slot(r, nested(xs, number())); }
+    if op == 117 { set_slot(r, texts(xs, number())); }
     if op == 105 { let c = number(); let i = number(); item(); set_slot(r, lists.insert(xs, c, i, slot(8), slot(9))); }
     if op == 100 { let c = number(); set_slot(r, lists.remove(xs, c, number())); }
     if op == 115 { let c = number(); let i = number(); item(); set_slot(r, lists.set(xs, c, i, slot(8), slot(9))); }
@@ -164,6 +166,32 @@ fn many(list: u64, n: u64) -> u64 {
     let mut i: u64 = 0;
     while i < n {
         xs = lists.push(xs, 6, i);
+        i = i + 1;
+    }
+    xs
+}
+
+/// A list around the list, and so on, `n` times. Each has a type of its own, around that of the one inside.
+fn nested(list: u64, n: u64) -> u64 {
+    let mut xs = list;
+    let mut i: u64 = 0;
+    while i < n {
+        xs = lists.first(1, 0, xs);
+        i = i + 1;
+    }
+    xs
+}
+
+/// Pushes `n` texts with three bytes, each an object of its own.
+fn texts(list: u64, n: u64) -> u64 {
+    let mut xs = list;
+    let mut i: u64 = 0;
+    while i < n {
+        let p = joined.make(3);
+        raw.store8(p + 32, 97 + i % 26);
+        raw.store8(p + 33, 98);
+        raw.store8(p + 34, 99);
+        xs = lists.push(xs, 0, p);
         i = i + 1;
     }
     xs
