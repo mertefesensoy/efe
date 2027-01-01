@@ -111,8 +111,8 @@ fn cases(folder: &str, mut f: impl FnMut(usize, &str, &str)) {
             }
         }
     }
-    let mut r = Lcg(0x6732);
-    for _ in 0..700_000 {
+    let mut r = Lcg(0x6733);
+    for _ in 0..1_500_000 {
         let mut s = String::new();
         if r.next(20) == 0 {
             s.push('\u{FEFF}');
@@ -163,8 +163,15 @@ fn region_differs(src: &str) -> bool {
     let prefix = "fn a() {}\nlet \u{3b8} = 1;\n";
     let all = format!("{prefix}{src}\n\nfn b() {{}}\n");
     let range = Span::new(prefix.len(), prefix.len() + src.len());
-    let there = parse_region(&all, range).unwrap();
-    let here = parse(src);
+    let mut there = parse_region(&all, range).unwrap();
+    let mut here = parse(src);
+    // These are offsets without a name, which `shifted` doesn't see.
+    let public: Vec<usize> = there.file.public_items.iter().map(|at| at - prefix.len()).collect();
+    if public != here.file.public_items {
+        return true;
+    }
+    there.file.public_items.clear();
+    here.file.public_items.clear();
     shifted(&format!("{:?}", there.file), prefix.len()) != format!("{:?}", here.file)
         || shifted(&format!("{:?}", there.diagnostics), prefix.len()) != format!("{:?}", here.diagnostics)
 }
