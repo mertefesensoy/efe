@@ -10,8 +10,8 @@ What changed in each version of Efe. The text of a version is also the text of i
 - `efe build` no longer refuses a program because it could have more than 5,000 blocks open at once. The program stops with the
   same error as under `efe run` if that happens.
 - `efe build` also covers `f32`, `f64` and decimal numbers without a type: arithmetic, comparisons, `abs`, `sqrt`, `round`,
-  `floor`, `ceil`, `to_bits`, `from_bits`, and conversions from whole numbers and between the two types. It can't print them yet.
-- `efe build` says what isn't covered yet about decimal numbers if that is why it refuses a program, as for `print(1.5)`.
+  `floor`, `ceil`, `to_bits`, `from_bits`, conversions to and from whole numbers and between the two types, and `print`.
+- `efe build` says what isn't covered yet about decimal numbers if that is why it refuses a program, as for `1.5 ** 2.0`.
 
 ## 0.1.0
 

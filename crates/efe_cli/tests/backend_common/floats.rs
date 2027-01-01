@@ -1,7 +1,7 @@
 //! Programs for `f32`, `f64` and floats without a type, with what they have to print. Rust computes
 //! that, so a mistake that the backend and the interpreter shared would show too.
 //!
-//! `print` of a float isn't covered yet, so each float is shown as its bits. A line starts with the
+//! Each float is shown as its bits, which say more than its text (`float_text.rs` prints that). A line starts with the
 //! type of the floats in it. A NaN may have any bits, so [`plain`] makes all NaNs of a line one word
 //! before two outputs are compared. The programs don't do that themselves: a `!=` that is wrong for a
 //! NaN could then hide itself.

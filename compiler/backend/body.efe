@@ -136,7 +136,7 @@ fn op(s0: state.State, module: m.Module, b: m.Body, o: m.Op, end: state.End) -> 
             if o.ty.n != m.UNIT {
                 s.code = s.code + state.load("rax", state.Where.Home(at: "rip + " + place));
             }
-            state.store(s, o)
+            numbers.met(s, o, number.elem(module, module.globals[global.n].ty))
         }
         m.Kind.Binary(op: what, a, b: c) => {
             if number.elem(module, b.values[a.n]) == m.Elem.WeakInt {

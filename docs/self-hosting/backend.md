@@ -3054,22 +3054,23 @@ the largest frame that the backend accepts.
 needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are done. So are step 1
 ([record](../implementations/2026-12-26-backend-whole-numbers.md)), step 2
 ([record](../implementations/2026-12-28-backend-match-for-blocks.md)), step 3
-([record](../implementations/2026-12-29-backend-globals-weak-integers.md)) and step 4
-([record](../implementations/2026-12-29-backend-floats.md)).
+([record](../implementations/2026-12-29-backend-globals-weak-integers.md)), step 4
+([record](../implementations/2026-12-29-backend-floats.md)) and step 5
+([record](../implementations/2027-01-01-backend-float-text.md)).
 
 | Step | What | Needs | Tests |
 |---|---|---|---|
 | **1. Whole numbers** | `i4` `i8` `i16` `i32` `u16` `u32`; conversions between all integers and `bool`; `&` `\|` `^` `<<` `>>` `!`; `abs`; `wrapping_…`; `to_bits` and `from_bits` of integers; integer `**`. **An untyped constant as a shift count** belongs here, since `x << 3` has one | Increment 1 | As increment 1's: each op and type at 0, 1, both limits and beside them, with results from Rust in 128 bits. Every pair of `i4`. `**` on both sides of 2^63, 2^64 and 2^127. Shift counts -1, 0, width - 1, width and the largest `u64`. Planted faults: a wrong width, `sar` for `shr`, a range check left out |
 | **2. `match`, `for`, blocks** | Integer and `bool` patterns; loops; ranges without an object, also with untyped constants as bounds; the block counter. No program is refused for its blocks any more | Step 1, for the narrow types | Each kind of block of [section 9](#limits) at exactly 5,000 and at one more, and the empty `for`. The programs that increment 1 refused for their blocks now stop as in the seed. Loops to the last number of each type. The three range errors, and their order. Goldens show no counter where the bound is at most 5,000. A range that needs an object is refused with its place |
 | **3. Globals and weak integers** | Two words, codes 17 and 18, both marks, `adapt`, `match` on a weak number; globals of all types so far | Steps 1 and 2 | The table of [section 10](#integers). Weak numbers out of an `if` in a global: into a type that holds them and one that doesn't, above `i64`, and by `/`. The order of initializers that print. Errors, 1,000 and 1,001 calls, and 5,000 and 5,001 blocks in one. The scan's rule for the second word of a global |
-| **4. `f32` and `f64`** | Arithmetic, comparisons, `%`, conversions, constants, rounding, `sqrt`, weak floats. Still refused, with its place: `print` of a float, and every op whose error would show one. That is a float that becomes an integer, and a weak float that becomes an `f32` while the program runs | Step 3 and the SSE instructions | **Through `to_bits`, so it doesn't wait for printing.** Special values in every op, all NaNs counted as equal. The constants beside a halfway point. The largest integers into floats. The least numbers are kept. `round`, `floor`, `ceil` and `%` against the seed on random bits |
-| **5. The text of floats** | `print` of `f32`, `f64` and weak floats, and the ops that step 4 refuses, with their errors | Step 4 | Every power of 2 of both types, the limits 1e-4 and 1e16, the smallest and largest numbers, random ones in each run, and 1,000,000 by hand in release |
+| **4. `f32` and `f64`** | Arithmetic, comparisons, `%`, conversions, constants, rounding, `sqrt`, weak floats. Left for step 5: `print` of a float, and every op whose error would show one. That is a float that becomes an integer, and a weak float that becomes an `f32` while the program runs | Step 3 and the SSE instructions | **Through `to_bits`, so it doesn't wait for printing.** Special values in every op, all NaNs counted as equal. The constants beside a halfway point. The largest integers into floats. The least numbers are kept. `round`, `floor`, `ceil` and `%` against the seed on random bits |
+| **5. The text of floats** | `print` of `f32`, `f64` and weak floats, and the ops that step 4 left, with their errors | Step 4 | Every power of 2 of both types, the limits 1e-4 and 1e16, the smallest and largest numbers, random ones in each run, and 1,000,000 by hand in release |
 | **6. Generated programs** | Increment 1's generator, with everything of increment 2 | Steps 1 to 5 | Two programs in every run, natively against the interpreter; each error below is dealt once; the list of covered forms against the table below; 100 and more by hand |
 
 Each step also has goldens of its new forms, the scan and the third net of section 6 on all its texts,
 planted faults, and the whole suite.
 
-**What generated code calls,** beside the functions of increment 1. Steps 1 to 4 have settled their names, and those
+**What generated code calls,** beside the functions of increment 1. Steps 1 to 5 have settled their names, and those
 of the later steps are a proposal that a step may change. The texts are the seed's, and may not differ (each run).
 `rt.fail.small` is too narrow for the new types: `x * x` for a `u32` of 4294967295 is
 18446744065119617025, which no `i64` holds, and `(-7)` as an `i8`, `** 30`, has more than 64 bits. So a
@@ -3082,8 +3083,8 @@ product of two `u32` has `small_u64`, and `**` is a function of the runtime that
 | `rt.power.signed` | `an integer can't be raised to a negative power: 2 ** -1` | `` convert to a float first, as in `f32(x) ** -1.0` `` |
 | `rt.fail.shift_i64(count, code)`, `rt.fail.shift_u64(count, code)` | `` shift count 64 is out of range for `i64`, which has 64 bits: it must be 0 to 63 ``, or `a shift count can't be negative: -1` | None |
 | `rt.fail.convert_i64(v, code)`, `rt.fail.convert_u64(v, code)`, for `convert`. For `adapt` and `global.get`, `rt.fail.convert(code, payload, to)` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | None. With the mark of a bit operation: `` an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u8(0x0F)` ``, with the name of the target type |
-| `rt.fail.convert_float(bits, to)` | As in [section 10](#floats) | None |
-| `rt.fail.adapt_float(bits, to)` | `` can't convert 1e300 to `f32`, whose largest finite value is 3.4028235e38 `` | None |
+| `rt.fail.convert_float(bits, to)`. `bits` are always those of an `f64` | As in [section 10](#floats) | None |
+| `rt.fail.adapt_float(bits, to)`, with `bits` as above | `` can't convert 1e300 to `f32`, whose largest finite value is 3.4028235e38 `` | None |
 | `rt.fail.adapt_division(to)` | `` an integer computed with `/` can't become `f32`: integer division rounds toward zero `` | `` write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)` ``, with the name of the target type |
 | `rt.floats.near(x)`, `rt.floats.down(x)`, `rt.floats.up(x)`, `rt.floats.rem(x, y)`, for `round`, `floor`, `ceil` and `%`. All in `f64` | No error | |
 | `rt.fail.range_open()`, `rt.fail.range_first_i64(v, code)`, `range_first_u64`, `range_last_i64`, `range_last_u64`. `code` is the type of the loop's variable | As in [section 7](#loops-over-a-range) | None |
@@ -3112,9 +3113,18 @@ product of two `u32` has `small_u64`, and `**` is a function of the runtime that
 - A float without a type is one word, like an `f64` (decision 372). A whole number becomes one only in a `global.get` or an `adapt`, and there the mark of
   `/` is an error. `convert` takes such a number.
 - A constant without a type is rounded to an `f64` first, also where it becomes an `f32` (decision 370). The backend does that, so the program has only the result.
-- Where a value that isn't a constant would do that, `efe build` refuses it, and suggests `f32(…)` (decision 371). With step 5 the hint can go.
+- Where a value that isn't a constant would do that, step 4 refused it. Step 5 compiles it, with a check.
 - `round`, `floor` and `ceil` of a whole number are that number, with its marks.
 - For a float without a type, the text of `rt.fail.adapt_division` has `` `a float` `` in place of a type, as the interpreter's has.
+
+**What step 5 settled:**
+
+- `rt.print.f32` gets the 32 bits with zeros above them. A float without a type goes to `rt.print.weak`, with code 19 and the bits of its `f64`.
+- `rt.fail.convert_float` and `rt.fail.adapt_float` get the bits of an `f64`. The generated code widens an `f32` first.
+- A float becomes a whole number with `cvttsd2si`, and the check comes after it. -2^63 as an `i64` is right only for the float with exactly
+  those bits. For a `u64`, a first result below 0 is computed again from the number less 2^63.
+- Only `adapt` and `global.get` check that a float without a type fits an `f32`.
+- A constant that is no finite `f32` is converted while the program runs.
 
 **The hint of an overflow** depends on the type T and the exact number N. These rules replace the table
 of increment 1, and agree with it for its types:

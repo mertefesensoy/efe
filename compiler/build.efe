@@ -16,9 +16,7 @@
 //
 //     built
 //     refused    the label of a source file, a place in it (`4:33:4:34`), the library
-//                function that the place calls or an empty line, `simple` or an empty
-//                line, and why. `simple` says that nothing else is missing in the program
-//                but an `f32(…)` around numbers.
+//                function that the place calls or an empty line, and why
 //     unwritten  a path, and why it can't be written
 //     stopped    why. That is a fault in Efe, not in the program.
 //
@@ -148,17 +146,16 @@ fn refused(program: m.Module, label: str, t: Told) -> str {
     let all = facts.uncovered(app, facts.type_texts(app), names.Role.Program, wanted);
     let at = whole(all, label, t);
     if label != "std" {
-        return shown(label, at, "", simple(all), t.why);
+        return shown(label, at, "", t.why);
     }
     match caller(app, nodes, used, at) {
-        Option.Some(v: c) => shown(c.label, c.loc, c.name, false, t.why),
+        Option.Some(v: c) => shown(c.label, c.loc, c.name, t.why),
         Option.None => f"stopped\nstd/prelude.efe:{t.line}:{t.col}: {t.why}",
     }
 }
 
-fn shown(label: str, at: m.Loc, name: str, simple: bool, why: str) -> str {
-    let word = if simple { "simple" } else { "" };
-    f"refused\n{label}\n{at.line}:{at.col}:{at.end_line}:{at.end_col}\n{name}\n{word}\n{why}"
+fn shown(label: str, at: m.Loc, name: str, why: str) -> str {
+    f"refused\n{label}\n{at.line}:{at.col}:{at.end_line}:{at.end_col}\n{name}\n{why}"
 }
 
 /// The number of `main`. The command has checked that there is one.
@@ -169,21 +166,6 @@ fn main_of(app: m.Module) -> i64 {
         }
     }
     0
-}
-
-/// Whether every refused place goes away with an `f32(…)` around it: a float without a type becomes an
-/// `f32` there. With step 5 of increment 2 no place is refused for that, and this can go.
-fn simple(all: list[facts.Refusal]) -> bool {
-    for r in all {
-        if !ends(r.why, " of `{float}` as `f32` yet") {
-            return false;
-        }
-    }
-    true
-}
-
-fn ends(s: str, end: str) -> bool {
-    len(s) >= len(end) && s[len(s) - len(end)..] == end
 }
 
 /// The place of an error with its end. The backend's text only has the start.

@@ -7,6 +7,7 @@
 #![allow(dead_code)] // Each test file uses a part of this.
 
 pub mod blocks;
+pub mod float_text;
 pub mod floats;
 pub mod flow;
 #[cfg(windows)]

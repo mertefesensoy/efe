@@ -57,8 +57,8 @@ x64 ABI. Efe bundles no LLVM tools. Release zips come with [version 0.1.0](#vers
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 12 and 15 are done.
-13 comes next.
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 13 and 15 are done.
+14 comes next.
 
 | | Pull request | Needs | What it has to do |
 |---|---|---|---|
@@ -74,7 +74,8 @@ outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to
 | 10 | **Step 2 of the backend's increment 2:** `match`, `for` and the counter of open blocks | 9 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-28-backend-match-for-blocks.md)) |
 | 11 | **Step 3 of the backend's increment 2:** globals and numbers without a type | 10 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-29-backend-globals-weak-integers.md)) |
 | 12 | **Step 4 of the backend's increment 2:** `f32`, `f64` and floats without a type | 8 and 11 | Every program in its tests gives the interpreter's output, errors and status, byte for byte, with all NaNs counted as equal ([record](../implementations/2026-12-29-backend-floats.md)) |
-| 13 and 14 | **Steps 5 and 6 of the backend's increment 2,** of [six steps](backend.md#what-increment-2-needs), each a pull request of its own | Each the one before it | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
+| 13 | **Step 5 of the backend's increment 2:** `print` of floats, floats into whole numbers, and what step 4 left | 12 | Every program in its tests gives the interpreter's output, errors and status, byte for byte. 2.4 million floats against exact whole numbers ([record](../implementations/2027-01-01-backend-float-text.md)) |
+| 14 | **Step 6 of the backend's increment 2,** the last of [six](backend.md#what-increment-2-needs): random programs | 13 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
 | 15 | **The math functions** ([#70](https://github.com/mertefesensoy/efe/pull/70)) | 1 | `exp`, `log`, `sin`, `cos`, `tanh`, and `**` on floats, written in Efe. Increment 8 of the backend needs them |
 | 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte |
 

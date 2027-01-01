@@ -7,6 +7,7 @@
 //     +32   how many bytes the buffer holds
 //     +56   0 until an error is reported. Then 1 if what has gone out of the report ends a
 //           line, and 2 if it stands in the middle of one
+//     +64   576 bytes for the digits of a float (`shortest.efe`)
 //
 // This file owns the buffer, so it may use `raw.plain`.
 
@@ -123,7 +124,7 @@ pub fn wide_number(high: u64, low: u64) {
 
 /// Adds the digits of `v` from the one that stands for `first`, a power of ten, to the last.
 /// Those in front may be 0.
-fn digits(v: u64, first: u64) {
+pub fn digits(v: u64, first: u64) {
     let mut unit = first;
     while unit > 0 {
         byte(48 + v / unit % 10);

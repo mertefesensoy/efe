@@ -5,6 +5,7 @@
 import output;
 import raw;
 import report;
+import shortest;
 import wide;
 
 // `op` is the text of the operator, as `raw.text` gives it. `code` says which type is meant
@@ -426,7 +427,60 @@ pub fn adapt_division(to: u64) {
 }
 
 fn float(code: u64) -> u64 {
+    if code == 11 { return raw.text("f16"); }
+    if code == 12 { return raw.text("bf16"); }
     if code == 13 { return raw.text("f32"); }
     if code == 14 { return raw.text("f64"); }
+    if code == 15 { return raw.text("f8e4m3"); }
+    if code == 16 { return raw.text("f8e5m2"); }
     raw.text("a float")
+}
+
+// ----- Floats -----
+
+// Each comes as the bits of an `f64`, which has every `f32`, and is shown as one.
+
+/// The whole type `to` can't hold the float, or that is a NaN.
+pub fn convert_float(bits: u64, to: u64) {
+    report.begin();
+    output.text(raw.text("can't convert "));
+    // The interpreter compares in `f64`, where the largest `i64` and `u64` become 2^63 and 2^64. So it sees
+    // only after the conversion that these two don't fit, and shows them as whole numbers.
+    if to == 6 && bits == 0x43E0000000000000 {
+        signed(false, 0, 9223372036854775808);
+    } else if to == 10 && bits == 0x43F0000000000000 {
+        signed(false, 1, 0);
+    } else {
+        shortest.double(bits);
+    }
+    output.text(raw.text(" to `"));
+    output.text(name(to));
+    if bits % 0x8000000000000000 > 0x7FF0000000000000 {
+        output.byte(96);
+        report.finish(0);
+    }
+    output.text(raw.text("`, which holds "));
+    output.text(range(to));
+    report.finish(0);
+}
+
+/// A float without a type is too large for the float type `to`.
+pub fn adapt_float(bits: u64, to: u64) {
+    report.begin();
+    output.text(raw.text("can't convert "));
+    shortest.double(bits);
+    output.text(raw.text(" to `"));
+    output.text(float(to));
+    output.text(raw.text("`, whose largest finite value is "));
+    output.text(largest_finite(to));
+    report.finish(0);
+}
+
+fn largest_finite(code: u64) -> u64 {
+    if code == 11 { return raw.text("65504"); }
+    if code == 12 { return raw.text("3.3895314e38"); }
+    if code == 13 { return raw.text("3.4028235e38"); }
+    if code == 15 { return raw.text("448"); }
+    if code == 16 { return raw.text("57344"); }
+    raw.text("1.7976931348623157e308")
 }

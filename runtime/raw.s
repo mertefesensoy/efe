@@ -92,6 +92,7 @@ rt.raw.blocks:
   .quad 0                              # +40: 1 while an internal error is reported
   .quad 0                              # +48: from increment 3 on, 1 if the handle at +24 is a console
   .quad 0                              # +56: whether a report stands in the middle of a line
+  .zero 576                            # +64: four numbers of 36 digits, for the text of a float
 
 .bss
 .p2align 4
