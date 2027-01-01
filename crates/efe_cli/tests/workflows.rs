@@ -1270,7 +1270,7 @@ fn each_change_of_the_fuzzing_is_found() {
         FUZZ,
         &text,
         &[
-            ("17 2 * * *", "* * * * *", on),
+            ("17 2 * * *", "0 * * * *", on),
             ("  workflow_dispatch:\n", "", on),
             (
                 "  workflow_dispatch:\n",

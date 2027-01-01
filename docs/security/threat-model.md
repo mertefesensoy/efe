@@ -38,10 +38,10 @@ tool or a library that the build uses.
 
 | Protects today | How it was checked |
 |---|---|
-| No library from anywhere else. `Cargo.lock` has seven packages, all in this repository | Read |
+| No library from anywhere else. `Cargo.lock` has seven packages, all in this repository. Only the [fuzzing](fuzzing.md) needs others. It is a workspace of its own, and no release builds it | Test `fuzz_folder.rs` |
 | Every action is GitHub's own and named by the commit hash that a test has on its list. Each job has only the rights that it needs, and no checkout leaves a token behind ([the list](workflows.md)) | Test `workflows.rs`, and the planted faults in the record |
 | A pull request from a copy of the repository can only read, and there are no secrets that it could take. Whoever contributes for the first time needs an approval before anything runs | Asked: no secrets, no variables, no self-hosted machines, approval for first-time contributors |
-| No build takes files from a cache, so an earlier run can't leave something for a release | Read: no cache in any workflow. Asked: no cache exists |
+| No build of Efe takes files from a cache, so an earlier run can't leave something for a release. Only the fuzzing has a cache, for its inputs | Test `workflows.rs` |
 | GitHub looks for passwords and keys in commits, and blocks a push with one | Asked: both are on. Not tried with a real key |
 | Only the owner can write to the repository. There are no deploy keys | Asked |
 | `main` can't be deleted or overwritten, and changes only through a pull request. No account is excepted, the owner's neither | Asked: an active rule without a bypass. Not tried |
@@ -64,7 +64,7 @@ tool or a library that the build uses.
 | The lexer, parser, resolver, checker, IR and interpreter have no `unsafe` code. Rust then stops a wrong index instead of reading other memory | Read: `#![forbid(unsafe_code)]` in all seven crates. The compiler enforces it |
 | The source has no code that uses the network or starts another program | Read: a search for `std::net` and `Command` in `crates/*/src` finds nothing. An Efe program has no operation for it either |
 | Deep nesting gives an error and doesn't use up the stack: 256 levels, and 1,024 for an expression | Tests `stack.rs`, `limits.rs` |
-| Random and damaged text gives errors, and no panic and no endless loop | Tests `fuzz.rs` of four crates, with fixed inputs. They aren't guided by what an input reaches |
+| Random and damaged text gives errors, and no panic and no endless loop | Tests `fuzz.rs` of four crates, with fixed inputs. For the lexer and the parser also `fuzz.yml`, an hour each night, [guided by what an input reaches](fuzzing.md) |
 | Text from a program can't become an instruction. The texts that it prints reach the assembler in plain ASCII between quotes, with every other byte, `"` and `\` as a number. Names reach it with only letters, digits, `_`, `.` and `$` | Read: `ascii` in `compiler/backend/data.efe`, `spelled` in `names.efe` |
 
 | Doesn't protect | |

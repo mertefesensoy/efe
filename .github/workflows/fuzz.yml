@@ -83,6 +83,8 @@ jobs:
             [ -f "$found" ] || continue
             timeout 900 cargo fuzz tmin --sanitizer none parser "$found" -- -max_total_time=300 || true
           done
+          # Each step on the way left a file. Only the smallest is of use.
+          find fuzz/artifacts -name 'minimized-from-*' -printf '%s %p\n' | sort -n | tail -n +2 | cut -d ' ' -f 2- | xargs -r rm
           for found in fuzz/artifacts/parser/*; do
             [ -f "$found" ] || continue
             echo "$found"
