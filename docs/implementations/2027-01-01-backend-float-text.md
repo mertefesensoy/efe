@@ -9,7 +9,7 @@
 After [step 4](2026-12-29-backend-floats.md) `efe build` computed with `f32`, `f64` and floats without a type, but refused what needs the text of one:
 `print`, a float that becomes a whole number, and a float without a type that becomes an `f32` while the program runs. The last two need it for their
 errors. Step 5 of [increment 2](../self-hosting/backend.md#what-increment-2-needs) covers them. This record is about the generated code. The digits
-come from the runtime, which has a record of its own.
+come from the runtime (`runtime/shortest.efe`), and aren't described here.
 
 ## 2. What Changed
 
@@ -82,7 +82,7 @@ aren't all ones. The smallest size that rounds to an infinity is the middle betw
 
 ## 6. Verification
 
-**The normal run** of the branch, with the runtime of lane B's first milestone: [53139646433](https://github.com/mertefesensoy/efe/actions/runs/53139646433). Linux: 1535 tests passed and 8 are
+**The normal run** of the branch, with the runtime of commit 57f02a9: [53139646433](https://github.com/mertefesensoy/efe/actions/runs/53139646433). Linux: 1535 tests passed and 8 are
 left out. Windows: 62 and 62 passed. After it, one special case was taken out (the last planted fault below). The run of the branch's last commit covers that.
 The tests of this step compare each native program with `efe run`, byte for byte. Those of the first three points also compare it with what Rust computes:
 
@@ -95,10 +95,10 @@ The tests of this step compare each native program with `efe run`, byte for byte
 - **Every error** is compared with its place and the quoted line, since stderr has to be the same.
 - **A constant that no `f32` holds** is the one thing without a second opinion: `efe run` never gets such a program, so the test has the text of the error.
 
-**By hand, on a branch that isn't merged,** in [53140684707](https://github.com/mertefesensoy/efe/actions/runs/53140684707): 1,000,000 random floats, 200 random programs, and all 2,601 errors of
+**By hand, on a branch that isn't merged, and before the special case was taken out,** in [53140684707](https://github.com/mertefesensoy/efe/actions/runs/53140684707): 1,000,000 random floats, 200 random programs, and all 2,601 errors of
 floats as whole numbers beside the 2,619 numbers that fit. No difference.
 
-**20 planted faults,** one at a time, in [53140687890](https://github.com/mertefesensoy/efe/actions/runs/53140687890). Each was tried against the tests of this step and those of step 4. 19 were noticed:
+**20 planted faults,** one at a time, in the same code, in [53140687890](https://github.com/mertefesensoy/efe/actions/runs/53140687890). Each was tried against the tests of this step and the tests of `backend_text.rs` about floats and refusals. The native tests of step 4 weren't run for this. 19 were noticed:
 
 | Where | Faults |
 |---|---|
