@@ -46,14 +46,20 @@ const WHOLE: [&str; 4] = ["fn bits32(", "fn bits64(", "fn within32(", "fn within
 /// The smallest program it finds in this time, if the given one shows the fault.
 pub fn shrink(main: &str, part: &str, time: Duration, shows: Shows) -> Option<Program> {
     let start = Instant::now();
-    let files = Files([main, part].map(|text| text.lines().map(tidy).collect()));
+    // A fault can need the line break inside of an expression, so the program as it is comes second.
+    let begin = [true, false].into_iter().find_map(|join| {
+        let files = Files([main, part].map(|text| tidy(text, join)));
+        let best = checked(&files)?;
+        shows(std::slice::from_ref(&best))?;
+        Some((files, best))
+    });
+    let (files, best) = begin?;
     let mut work = Work {
         shows,
         end: start + time,
-        best: checked(&files)?,
         files,
+        best,
     };
-    (work.shows)(std::slice::from_ref(&work.best))?;
     loop {
         let before = work.files.clone();
         for file in [0, 1] {
@@ -71,10 +77,24 @@ pub fn shrink(main: &str, part: &str, time: Duration, shows: Shows) -> Option<Pr
     }
 }
 
-/// A line without its comment and the blanks at its end.
-fn tidy(line: &str) -> String {
-    let code = line.find(" // ").map_or(line, |at| &line[..at]);
-    code.trim_end().to_owned()
+/// The lines without comments, blanks at the end, and empty ones. With `join` a statement that goes on
+/// in the next line becomes one line, because the rest of this file takes whole lines away.
+fn tidy(text: &str, join: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let code = line.find(" // ").map_or(line, |at| &line[..at]).trim_end();
+        if code.is_empty() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(before) if join && !before.ends_with(['{', '}', ';', ',']) => {
+                before.push(' ');
+                before.push_str(code.trim_start());
+            }
+            _ => out.push(code.to_owned()),
+        }
+    }
+    out
 }
 
 /// The program, if the checker takes it and nothing but `bits32` and `bits64` takes the bits of a float.
@@ -336,12 +356,10 @@ fn top(lines: &[String]) -> Vec<Range<usize>> {
 
 /// The whole file, and what stands inside of each block: the longest first.
 fn blocks(lines: &[String]) -> Vec<Range<usize>> {
-    let mut out = vec![0..lines.len()];
-    for start in 0..lines.len() {
-        if let Some(unit) = unit(lines, start).filter(|u| u.len() > 3) {
-            out.push(unit.start + 1..unit.end - 1);
-        }
-    }
+    let inner = (0..lines.len())
+        .filter_map(|start| unit(lines, start).filter(|u| u.len() > 3))
+        .map(|unit| unit.start + 1..unit.end - 1);
+    let mut out: Vec<Range<usize>> = std::iter::once(0..lines.len()).chain(inner).collect();
     out.sort_by_key(|r| std::cmp::Reverse(r.len()));
     out
 }
@@ -527,6 +545,9 @@ fn pieces(text: &str) -> Vec<&str> {
 pub fn check_lines() {
     assert_eq!(opens("print(\"{\"); if a {"), 1);
     assert!(has("x = v1 + 2;", "v1") && !has("x = v10 + 2;", "v1"));
+    let text = "let a = b /\n        c; // why\n\nd;\n";
+    assert_eq!(tidy(text, true), ["let a = b / c;", "d;"]);
+    assert_eq!(tidy(text, false), ["let a = b /", "        c;", "d;"]);
     let lines = ["if a {", "b;", "} else {", "c;", "}", "d;"].map(str::to_owned);
     assert_eq!(top(&lines), [0..5, 5..6]);
     let left: Vec<String> = kept(&lines[..5]).iter().map(|l| l.join(" ")).collect();
