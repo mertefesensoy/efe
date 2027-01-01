@@ -9,7 +9,7 @@
 After [step 4](2026-12-29-backend-floats.md) `efe build` computed with `f32`, `f64` and floats without a type, but refused what needs the text of one:
 `print`, a float that becomes a whole number, and a float without a type that becomes an `f32` while the program runs. The last two need it for their
 errors. Step 5 of [increment 2](../self-hosting/backend.md#what-increment-2-needs) covers them. This record is about the generated code. The digits
-come from the runtime, which has a record of its own.
+come from the runtime (`runtime/shortest.efe`), and aren't described here.
 
 ## 2. What Changed
 
@@ -51,8 +51,8 @@ stands behind the point. Then it checks, and calls `rt.fail.convert_float(bits, 
 **A float without a type as an `f32`.** `adapted` rounds it with `cvtsd2ss`. If the result is an infinity and the number wasn't one, it calls
 `rt.fail.adapt_float(bits, to)`. Only `adapt` and `global.get` have this check. `f32(x)` is a `convert` and gives the infinity, as under `efe run`.
 
-**A constant** becomes an `f32` while compiling. One that no `f32` holds goes through the check at run time, so the program reports it where it gets there. The checker refuses such a
-program before, so only IR written by hand has one.
+**A constant** becomes an `f32` while compiling if that gives a finite number. Any other one goes the way of a number that only the running program knows, so `f32(…)` gives an infinity there and an
+`adapt` reports it. The checker refuses an `adapt` of such a constant before, so only IR written by hand has one.
 
 **The bits in both reports are those of an `f64`.** The two functions don't get the type that the number had, and a report shows every float as an `f64`.
 
@@ -82,7 +82,35 @@ aren't all ones. The smallest size that rounds to an infinity is the middle betw
 
 ## 6. Verification
 
-OPEN: numbers of the runs.
+**The normal run** of the branch, with the runtime of commit 57f02a9: [53139646433](https://github.com/mertefesensoy/efe/actions/runs/53139646433). Linux: 1535 tests passed and 8 are
+left out. Windows: 62 and 62 passed. After it, one special case was taken out (the last planted fault below). The run of the branch's last commit covers that.
+The tests of this step compare each native program with `efe run`, byte for byte. Those of the first three points also compare it with what Rust computes:
+
+- **Printing:** every power of 2 of both types with the numbers beside it and the other sign; each power of ten from 1e-8 to 1e20, and 16 hard numbers, each with four neighbours in both types,
+  and without a type; 80,000 random floats.
+- **Whole numbers:** both types into all nine whole types, at each limit, half a step and one step beside it, and at the next floats. Everything that fits is in one program. Of the errors,
+  each kind has a few, each in a run of its own, with its text. 2^63 and 2^64 and the floats after them are all in.
+- **Floats without a type** where they meet an `f32`: 17 numbers in five places each, with both sides of the middle that rounds to an infinity.
+- **Random programs:** 6 of step 4's, with each result printed as a float. Only `efe run` says what they print.
+- **Every error** is compared with its place and the quoted line, since stderr has to be the same.
+- **A constant that no `f32` holds** is the one thing without a second opinion: `efe run` never gets such a program, so the test has the text of the error.
+
+**By hand, on a branch that isn't merged, and before the special case was taken out,** in [53140684707](https://github.com/mertefesensoy/efe/actions/runs/53140684707): 1,000,000 random floats, 200 random programs, and all 2,601 errors of
+floats as whole numbers beside the 2,619 numbers that fit. No difference.
+
+**20 planted faults,** one at a time, in the same code, in [53140687890](https://github.com/mertefesensoy/efe/actions/runs/53140687890). Each was tried against the tests of this step and the tests of `backend_text.rs` about floats and refusals. The native tests of step 4 weren't run for this. 19 were noticed:
+
+| Where | Faults |
+|---|---|
+| Printing | The code of a whole number for a float without a type; `rt.print.f64` for an `f32`; code and payload swapped |
+| `to_whole` | An `f32` not widened; -2^63 refused; no check for `i64`; no second check for `u64`; its top bit left out; another number than 2^63 taken off; the wrong type in the error |
+| `adapted` | None in `global.get`; the check also in `f32(…)`; an infinity refused; the sign not left out; another number in the error; `f64` in the error; every constant taken as one that fits |
+| Refusals | `adapt` of a float to any type; `convert` to a number without a type |
+
+The golden notices most of them by itself, since it has the text. Of the 17 that change what a program does, 16 were also noticed by a native program. For the other, every constant taken as one that fits, the
+native test wasn't among those that were run; a test of the text noticed it.
+
+**The one that nothing noticed** was a case of its own for a constant in `f32(…)`. Without it, the program makes the same infinity while it runs. So the case changed no result, and it is gone.
 
 To run it: `cargo test --release -p efe_cli --test backend_run_floats --test backend_text_floats -- --include-ignored`, on Windows for the first.
 `EFE_SEEDS=100..125` before it prints 1,000,000 other floats in `prints_random_floats`.

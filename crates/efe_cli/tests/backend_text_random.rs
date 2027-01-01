@@ -23,7 +23,7 @@ const NEVER: [&str; 1] = ["no adapt bool"];
 /// case starts, and what the error has. The variable of a loop over typed numbers is an `i64` if it isn't of
 /// their type, and holds every number of a type with a sign. So nothing gets to `range_first_i64` and
 /// `range_last_i64`.
-const ERRORS: [(&str, &str); 51] = [
+const ERRORS: [(&str, &str); 52] = [
     ("Overflow(I64, \"+\")", "`+` overflows `i64`: "),
     ("Overflow(I64, \"-\")", "`-` overflows `i64`: "),
     ("Overflow(I64, \"*\")", "`*` overflows `i64`: "),
@@ -83,6 +83,7 @@ const ERRORS: [(&str, &str); 51] = [
     ("OpenRange", "a `for` loop needs a range with an end"),
     ("FirstNumber(U64)", "this range starts at 92233720368547758"),
     ("LastNumber(U64)", "this range goes to 92233720368547758"),
+    ("LastOfTwo", "this range goes to 92233720368547758"),
     (
         "FirstNumber(Whole)",
         "this range starts at 92233720368547758",
@@ -99,7 +100,7 @@ const ERRORS: [(&str, &str); 51] = [
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn wide_programs_are_the_same_everywhere() {
-    const HASHES: [u64; 2] = [0x62cb_52de_5709_1b0f, 0x70f2_cfd1_76fe_ac4e];
+    const HASHES: [u64; 2] = [0x3e80_5fc1_b330_4a20, 0x6e34_0413_3ca5_9bbf];
     let got = SEEDS.map(|seed| wide_sample(seed).hash());
     assert_eq!(got, HASHES, "other programs, now {got:#018x?}");
 }

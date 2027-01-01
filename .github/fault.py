@@ -49,7 +49,7 @@ FAULTS = [
  ("an f32 is printed as an f64", B+"printing.efe", 'm.Elem.F32 => "rt.print.f32"', 'm.Elem.F32 => "rt.print.f64"'),
  ("the number after `/` may become a float", B+"numbers.efe", 'facts.op_name(o.kind) != "convert");\n    }\n    s.code', 'false);\n    }\n    s.code'),
  # The runtime.
- ("round takes the larger of two", R+"floats.efe", "return with_sign(a + 4503599627370496.0 - 4503599627370496.0, sign_of(x));", "return with_sign(down2(a + 0.5), sign_of(x));"),
+ ("round takes the larger of two", R+"floats.efe", "return with_sign(a + 4503599627370496.0 - 4503599627370496.0, sign_of(x));", "let r = a + 4503599627370496.0 - 4503599627370496.0;\n        return with_sign(if a - r == 0.5 { r + 1.0 } else { r }, sign_of(x));"),
  ("ceil(-0.5) is 0.0", R+"floats.efe", "return with_sign(n + 1.0, sign_of(x));", "return n + 1.0;"),
  ("% on floats loses a step", R+"floats.efe", "left = left - 11;", "left = if left == 22 { left - 12 } else { left - 11 };"),
  ("% on floats takes too small a step", R+"floats.efe", "r = r * 2048 % of;", "r = r * 1024 % of;"),

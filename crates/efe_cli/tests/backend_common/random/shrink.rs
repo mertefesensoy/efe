@@ -219,8 +219,8 @@ impl Work<'_> {
         }
     }
 
-    /// Takes many statements away at once: half of those in a block, then a quarter, and so on. The largest
-    /// block is first, and what nothing names any more goes with them. A large program gets small here.
+    /// Takes many statements away at once: half of those in a block, then a quarter, and so on. The
+    /// last block is first, and what nothing names any more goes with them. A large program gets small here.
     fn chunks(&mut self, file: usize) {
         let files = unused(self.files.clone());
         self.take([(0, files)].into_iter());
@@ -354,13 +354,14 @@ fn top(lines: &[String]) -> Vec<Range<usize>> {
     out
 }
 
-/// The whole file, and what stands inside of each block: the longest first.
+/// The whole file, and what stands inside of each block, from the end of the file up. So `main` is first,
+/// which calls the functions of every case. Without these calls nothing names most of the file.
 fn blocks(lines: &[String]) -> Vec<Range<usize>> {
     let inner = (0..lines.len())
         .filter_map(|start| unit(lines, start).filter(|u| u.len() > 3))
         .map(|unit| unit.start + 1..unit.end - 1);
     let mut out: Vec<Range<usize>> = std::iter::once(0..lines.len()).chain(inner).collect();
-    out.sort_by_key(|r| std::cmp::Reverse(r.len()));
+    out.sort_by_key(|r| (std::cmp::Reverse(r.end), r.start));
     out
 }
 
@@ -469,6 +470,20 @@ fn shorter(line: &str) -> Vec<String> {
             put(start..end, part);
         }
     }
+    // An argument may have another type than the `let` names, so that type goes too.
+    let code = line.trim_start();
+    let name = code.strip_prefix("let mut ").or(code.strip_prefix("let "));
+    if let Some(name) = name.map(word) {
+        for (start, end) in groups(line) {
+            let inner = &line[start..end];
+            let whole = cut(inner, &[", "])
+                .into_iter()
+                .map(|(from, to)| &inner[from..to]);
+            for part in whole.chain(pieces(inner)) {
+                put(begin..line.len(), &format!("let {name} = {};", part.trim()));
+            }
+        }
+    }
     out.sort_by_key(String::len);
     out.dedup();
     out
@@ -563,5 +578,6 @@ pub fn check_lines() {
         let want = format!("    let v: i64 = {want};");
         assert!(short.contains(&want), "{want} is not in {short:#?}");
     }
+    assert!(shorter("  let v: i64 = f(b, c ^ d);").contains(&"  let v = c ^ d;".to_owned()));
     assert!(shorter("print(a, f(b, c));").contains(&"print( f(b, c));".to_owned()));
 }

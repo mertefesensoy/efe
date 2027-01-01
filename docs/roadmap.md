@@ -17,7 +17,7 @@ owner's order is (decision 367):
 4. Item 5
 
 Items 7 and 8 come before all of these: the owner moved them forward on 2027-01-01. The signed files of item 7 stay open,
-since there is no certificate. Item 8 starts once the owner has seen a proposal.
+since there is no certificate. The owner has agreed to a proposal for item 8.
 
 The other six have no order yet: 3, 4, 6, 9, 10 and 13. Item 10 needs item 2 first.
 
@@ -73,16 +73,19 @@ The other six have no order yet: 3, 4, 6, 9, 10 and 13. Item 10 needs item 2 fir
 
 ### 7. Release trust
 
-- **Missing:** signed files, proof of where they were built, and GitHub Actions that are pinned to commit hashes.
-- **Today:** a release has SHA-256 checksums, but its files aren't signed, so Windows and macOS may warn or block them. Nothing
-  proves which workflow and commit made a file. The workflows name their actions by tags, such as `@v7`, and a tag can be moved.
+- **Missing:** signed files. Windows and macOS may warn about the files or block them, and a signature needs a certificate.
+- **Today:** a release has SHA-256 checksums. Every action in every workflow is pinned to a commit hash, and a test keeps it so.
+  Each file of a release gets a proof of the workflow, commit and tag that made it, and
+  [anybody can check it](security/check-a-download.md). This proof has not been made for a real release yet. Files that an older
+  workflow made, like those of 0.1.0, have none.
 - **Done when:** a user can check who made a downloaded file and from which commit, by steps that are written down. Every action
   in every workflow is pinned to a commit hash.
 
 ### 8. Coverage-guided fuzzing
 
 - **Missing:** fuzz tests that learn from which code an input reached.
-- **Today:** the fuzz tests are random, with fixed seeds, but not guided. They can miss what only a rare input reaches.
+- **Today:** the fuzz tests are random, with fixed seeds, but not guided. They can miss what only a rare input reaches. The
+  owner has agreed to a proposal: `cargo-fuzz` in a folder of its own, outside the product, for the parser first. It isn't built yet.
 - **Done when:** the parser is fuzzed this way regularly, and each input that broke it becomes a normal test. Any reader of weight
   files (item 11) follows once it exists.
 
