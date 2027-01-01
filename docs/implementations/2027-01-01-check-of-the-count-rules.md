@@ -32,8 +32,19 @@ and in the model. It found one mistake in the model and five places where the te
 | An entry of a map that was removed still holds its old addresses. Nothing said that the walk, the copy and `keys` pass over it | Run since: an object is freed twice |
 | A `get_or` that reads in place: nothing said who drops the key | Run: one object is left alive |
 | The type node in an object's header is held too. The first rule didn't name it | Run since: an object is freed twice, or some are left |
-| A place read happens at its last op. Nothing said that an op in between may not take the variable, or an item that may be the same | Run since for the item: a part that moved out is read. For the variable only worked out |
+| A place read happens at its last op. Nothing said that an op in between may not take an item that may be the same | Run since: a part that moved out is read |
 | A map's block that grows or closes up moves a 0 along. It must not touch a count | Run since: a part that moved out is read, or an object is freed twice |
+
+**A second reader,** who wrote none of this, then built a model from the text alone. The rules for counts held in every run. Two
+sentences were missing, and without them a backend built from the text would be wrong:
+
+| Found | Shown by |
+|---|---|
+| A path is no place read either if an op in between writes the variable or has a region. The model stopped there, and the text didn't say so | Run: `let w = p; p.a = "new"; print(w.a);` prints the new text, and a write of the variable inside its own index reads at address 0 |
+| A `for` over a range with an object: nothing said that it copies the bounds first. By the other rules the object is freed before the second pass | Worked out. The interpreter reads both bounds before the first pass (read) |
+
+Eight smaller points are in the design too: globals, the result of a `yield`, `unreachable`, `add` and the comparisons of `str`, who
+may read a range without an object, a read around the part, the conditions for two loops, and the lookup that meets a removed entry.
 
 **The analysis** is that of the interpreter (`crates/efe_interp/src/moves.rs`), written again for the
 model. It goes backward through a function and knows, for each variable and value, which paths
@@ -85,10 +96,8 @@ items as at 200, plus 50. A quadratic loop copies four times as many.
 
 ## 6. Verification
 
-The programs ran in the interpreter on GitHub (Linux, release build of the source at db1c45f). The
-branch `lane/F-long` adds only the generators and a workflow: the random programs and the loops come
-from its commit f46e684, the programs for single rules from 94439dc, and the IR of the compiler's
-programs from c584219. The model ran on a laptop.
+The programs ran in the interpreter on GitHub (Linux, release build of the source at db1c45f), on a helper
+branch with only the generators and a workflow, which isn't kept. Both models ran on a laptop.
 
 | Checked | Result |
 |---|---|
@@ -100,6 +109,9 @@ programs from c584219. The model ran on a laptop.
 | 29 planted mistakes: 13 in the analysis, 16 in what the ops do with counts, marks, blocks, nodes and two words | The run notices each of them in at least one program. The checker of the 0s notices all 13 of the analysis. It can't see the other 16 |
 | 158 programs under each of the 13 wrong analyses: does the checker refuse whatever faults in a run? | 381 runs fault, and it refuses each of them. It also refuses 173 more, where the run didn't take the wrong way or another holder kept the part |
 | Four mistakes planted in the checker of the 0s | It then misses wrong programs, or refuses right ones |
+
+| The second reader's model: 28 programs by hand and 8,300 random ones, 77,323 parts taken out | No fault, no object left, and the same as with plain values. It wasn't compared with `efe run` |
+| 598 of these programs as IR text in the first model, and five more planted mistakes there | The same output with and without parts taken out. All five mistakes are noticed |
 
 **Not covered.** No native code ran: increment 3 isn't written. The model has no tensors with more than
 one dimension, no layers, no `grad`, and no runtime errors. It has the test for two words, but not

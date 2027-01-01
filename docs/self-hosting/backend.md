@@ -426,6 +426,8 @@ bytes for each entry, each holding an entry's number plus 1. The hash is FNV-1a 
 bytes, as the README defines. Order never depends on it.
 
 **An entry that is marked as removed holds stale addresses,** because `remove` has dropped its key and value already.
+**Its place in the table stays.** A lookup that meets a marked entry goes on to the next place, before it compares anything:
+the key is gone, and a 0 there would hide the keys behind it.
 Everything that goes through the entries passes over it: the walk that frees the map, the copy, `keys`, `values`, `==`,
 printing and closing up. A copy closes the entries up, so no stale word gets into the new block. The same holds for the
 words behind a list's last item after `pop` and `remove`. (Run in the model: the walk, the copy and `keys` fault without it.)
@@ -578,7 +580,8 @@ is. A static object has count 0, so the first `push` always copies it into a lis
 
 1. Each home, field, item and key that has an object's address holds one count of it, **and so does each header for its
    type node.** So a copy adds a count for the node. A write that changes the carried type stores the new node and drops the
-   old one. For a static node, whose count is 0, both do nothing (run in the model).
+   old one. For a static node, whose count is 0, both do nothing (run in the model). **A global** holds one count of its
+   object, from its initializer's result until the program ends. Only the first test net below drops it.
 2. **An argument belongs to the function that is called.** It drops the argument or passes it on. A
    result belongs to the caller.
 3. Every op *takes* or *borrows* each operand, by a fixed table. In the backend each op has a row of
@@ -625,7 +628,9 @@ The backend works out the **held set** of each point of a function: the paramete
 and variables that a path from there still reads. One backward pass over the regions finds it. A
 loop is passed over until nothing changes, because the next pass of the loop also reads. A `for`
 reads its list on every pass, up to the last. So the loop holds the list, and a `push` to the
-variable meanwhile makes a copy, as the language says. An `and_then` or `or_else` reads its left
+variable meanwhile makes a copy, as the language says. **A `for` over a range that has an object doesn't hold it:** it copies
+the bounds and their codes into the frame before the first pass, and the object is dropped on the way into the body or past
+the loop, like any operand. So `let mut r = 0..3; for i in r { r = 5..9; print(i); }` prints 0, 1 and 2. An `and_then` or `or_else` reads its left
 value again after the region, because a tensor there is combined with what the region yields.
 
 **One rule covers every way from one point to the next:**
@@ -641,10 +646,12 @@ value again after the region, because a tensor there is combined with what the r
 | Into a region of an `if` | Nothing | What only the other region reads |
 | Into an arm of a `match` | The bindings | The matched value itself; a binding that nothing reads |
 | Into the body of a `for` | The item | An item that nothing reads |
-| `yield`, `condition`, the end of a pass | Nothing | What the point it leads to doesn't hold |
+| `yield` | The result of the op around it, if that has one | What the point it leads to doesn't hold, and so the result too if nothing reads it |
+| `condition`, the end of a pass | Nothing | What the point it leads to doesn't hold |
 | Out of a loop | Nothing | The list of a `for`, and what only the body or the condition reads |
 | Past the region of an `and_then` or `or_else`, if the left side decides | Nothing: the result is that `bool` | What only the region reads. This is the one step without a region of its own to print the drops in |
 | `return` | Nothing | Nothing is left but the result, which moves out |
+| `unreachable` | Nothing | Nothing: no way leads there, so nothing is held |
 
 Four things follow:
 
@@ -692,9 +699,11 @@ taken out of its field, 0 is left there, and no count changes. The list has coun
 place. `field_set` finds a struct with a count of 1, stores the new address, and has nothing to
 drop, since the old one is 0.
 
-**A place read happens at its last op,** and `$s` stays held until then. So the path isn't one if an op in between is the
-variable's last read, or takes an item that may be the same. `rows[{ print(rows[0]); k }]` is such a case. Then the path goes
-through a counted copy of the address. (Run in the model for the item, worked out for the variable.)
+**A place read happens at its last op,** and `$s` stays held until then. A path is one only if each value in it has the next
+op of the path as its only reader, all its ops stand in the same region, and no op in between writes `$s`, has a region, or
+takes an item that may be the same. Otherwise `local.get` and each `field` or `index` are ops of their own, each with a count.
+Three programs need this: `rows[{ print(rows[0]); k }]`; `let w = p; p.a = "new"; print(w.a);`, which prints the old text; and
+`x[{ x = ["c"]; 0 }]`, which reads the old list. (Run in two models. Without it the second and the third give the wrong text.)
 
 **The part is taken only if every object on the way has a count of 1:** for `st.a.out` the struct in
 `st` and the one in `a`, for `m[k]` the map. If one of them is shared, somebody else reads this
@@ -735,7 +744,7 @@ marked read takes its part is still decided by the counts at run time, for each 
 | `let a = p.a; let w = p; p.a = push(a, v)`, if of `w` only `w.b` is used | The part is out while the struct is shared. `field_set` copies the struct with a 0 in it, and the list isn't copied |
 | `st.xs = push(st.xs, if c { 1 } else { 2 })`, also with a `return`, a `match`, a loop or an `and_then` in it | No way reads the field before it is written again |
 | `st.out = if c { st.out + p } else { q }` | The field is out on one way only, and the write tests |
-| `xs[0] = push(xs[0], if c { 1 } else { 2 })`, and `m["a"]` in the same way | The key is a constant |
+| `xs[0] = push(xs[0], if c { 1 } else { 2 })`, and `m["a"]` in the same way, if `xs` or `m` isn't read whole later | The key is a constant |
 | `xs[j] = push(xs[j], if c { 1 } else { 2 })` with a computed `j` | **Not linear, in the seed neither:** the next pass may read the same item |
 | `a[i].xs = push(a[i].xs, v)` | **Not linear, in the seed neither:** a path ends at its first index |
 
@@ -748,7 +757,10 @@ convert the other items (read). Such code copies, and stays correct.
 ### A branch between the read and the write
 
 A read takes its part if, on every way ahead, nothing reads the part, something around it or something inside it before the
-part is written again. The analysis goes backward and keeps the paths that are still read.
+part is written again. The analysis goes backward and keeps the paths that are still read. **One read around the part is
+allowed:** one that serves only to replace a part of what it read, and goes back to the same place, as `%15` does above. It
+reads only the other parts. But the container of the write must be there: `p.l[0] = v` reads `p.l` itself, so after
+`let a = p.l;` that write makes `a` a counted read.
 
 - **Where ways part,** it joins what each of them reads: both regions of an `if`, each arm of a `match`, and the ways through
   and past the region of an `and_then` or `or_else`.
@@ -768,7 +780,7 @@ After a branch the part may be there or not, so the write tests, as [below](#a-p
 - a part that some way still reads: a `return` of it, `print(len(st.xs))`, `w.xs` of a second holder, or a way around the
   write with a later read;
 - a part of an old value that goes back into its variable;
-- an item of a container that is read whole later, unless the next op on the variable refills it;
+- an item of a container that is read whole later, unless the next op on the variable refills it, with no region in between;
 - a part whose value goes somewhere that isn't followed: a call, another object, another variable;
 - until increment 7, a part of an object that a write in between may check or convert (read in `moves.rs`).
 
@@ -946,8 +958,8 @@ fn.squares:
   needs a special case.
 - Each later one finds count 1 and room for the item, and stores 8 bytes. A full list moves to a
   block of the next power of two bytes (section 5).
-- The range has no object. One that only a `for`, a `print` or a slice in the same function reads is two
-  or three words in the frame ([section 7](#where-a-range-is)).
+- The range has no object. One that only a `for`, a `print`, a slice or a `match` with no pattern but `_` in the same function
+  reads is two or three words in the frame ([section 7](#where-a-range-is)).
 
 `rt.list.push` in the runtime, as Efe on `raw`:
 
@@ -1503,6 +1515,9 @@ is weak. **Every other range needs an object,** and comes with a later increment
 
 Until then the backend refuses it, with its place. The interpreter runs all of these today. A range
 can't be named in a signature, so no other function takes or gives one.
+
+A `for` over a range that has an object reads it once, before the first pass: it copies the bounds and their codes into the
+frame, since the variable may get another range in the body ([section 6](#who-holds-what-at-every-op)).
 
 A fixed object in the frame for each `range` op wouldn't be safe: in a loop, `b = a; a = i..9;` would
 let both variables point to the same one.
@@ -3192,7 +3207,7 @@ of increment 1, and agree with it for its types:
 |---|---|---|---|
 | 1 | `convert` between `i64`, `u64` and `u8`; `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
 | 2 | `global.get` `convert` `adapt` `range`, one that has no object, `for` `match` `pow` on integers, `bitand` `bitor` `bitxor` `shl` `shr`. Without `f16`, `bf16`, `f8e4m3`, `f8e5m2` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul`, without the same four types | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers of the types so far, `str` and `()` too; `{integer}` `{float}`, `range` |
-| 3 | `index` of `str`, `convert` to `str`, ranges with an object | `len` `format` `parse`, `to_bits` of the narrow floats | String patterns |
+| 3 | `add`, `eq`, `ne`, `lt`, `gt`, `le` and `ge` on `str`, `index` of `str`, `convert` to `str`, ranges with an object | `len` `format` `parse`, `to_bits` of the narrow floats | String patterns |
 | 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new` | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key` |
 | 5 | `map.new` `array` | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types; `u8` and `bool` tensors of rank 1 |
 | 6 | Nothing new is known | | |
@@ -3238,6 +3253,7 @@ reads another syntax and may choose other encodings.
 | **The model of 2027-01-01,** with parts taken out across branches, loops, `match`, `and_then` and `return`, with marked entries, blocks that move, and nodes with a count | 2,362 random programs, each with parts taken out and without, 8 written by hand, and the IR reader on 15 IR files, against `efe run`. The steps of 1,807 functions of the compiler's programs and 195 of the IR tests through both checkers | The same output, no object left, and nothing wrong in the steps. On an IR file of 49,620 bytes 44,801 parts moved out |
 | Its loops | 46 loops at 200 and 400 passes | 36 linear and 10 not, exactly where the interpreter copies nothing |
 | That it can fail | 29 planted mistakes, 13 in the analysis and 16 in what the ops do with counts, and 4 in the second checker | The run notices all 29. The second checker notices the 13 of the analysis, and can't see the other 16. With each of the 4 it misses a wrong program or refuses a right one |
+| The design of 2027-01-01, by a second reader with a model of its own | 28 programs by hand and 8,300 random ones, 8,000 of them with 77,323 parts taken out, against plain values and not against `efe run`; 598 of them as IR text in the model above; five more planted mistakes in that model | No fault, nothing left and no difference. All five were noticed. It found what the text didn't say: when a path is no place read, and what a `for` keeps of a range with an object |
 | The second net for counts | A script, on 204 ways to reach a count, to free an object, to change or copy `rsp` and `rbp`, to change what is saved at `[rbp]`, to store below the frame, to print a second prologue, to leave a line of it out by a jump, to run into the next function, to print another stack probe than `N` needs, to store above the frame, or to put bytes into `.text`; ten where a mark or a name excuses too much; 62 harmless pieces; the 397 lines of listings here, 2,303 lines of the files they come from, and from increment 1 as it stood on 2026-12-25 `raw.s`, two expected texts, and the whole text of a program with its runtime, 4,694 lines | All 214 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, its calls of Windows and of the stub, and an older report that stored `rbp` in a variable. One more expected text of increment 1 has `raw.frame()` in a function of its own, which is found. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
 | The ways through a function | 120,000 right functions with one to four random changes each. Those that the scan accepts were walked on every way, with the numbers of `rsp`, `rbp`, `rcx` and `rax` | 5,461 accepted, and none returns wrongly, writes outside of its frame or runs off its end. Before the last rules it was 392 of 8,930 |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
