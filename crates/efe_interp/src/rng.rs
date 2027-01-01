@@ -25,10 +25,11 @@
 //! - **`sample`** uses one `f64` uniform (53 bits) per row.
 //!
 //! Each built-in takes its draws from the same stream in program order, so a
-//! seed fixes every draw of a run. The integer part is exactly reproducible
-//! everywhere, and so is every `randint` draw. `ln`, `cos` and `sin`
-//! come from the platform's math library, which may differ in the last bit
-//! between systems; one system always gives the same numbers for a seed.
+//! seed fixes every draw of a run, on every system: the logarithm, the sine and
+//! the cosine are [`efe_check::math`]'s, and every other step rounds the same way
+//! everywhere.
+
+use efe_check::math;
 
 /// SplitMix64: one step.
 fn splitmix64(state: &mut u64) -> u64 {
@@ -79,9 +80,9 @@ impl Rng {
     pub fn unit(&mut self, f64_precision: bool) -> f64 {
         let x = self.next_u64();
         if f64_precision {
-            (x >> 11) as f64 * 2f64.powi(-53)
+            (x >> 11) as f64 * math::two(-53)
         } else {
-            (x >> 40) as f64 * 2f64.powi(-24)
+            (x >> 40) as f64 * math::two(-24)
         }
     }
 
@@ -108,9 +109,9 @@ impl Rng {
         }
         let u1 = self.unit(f64_precision);
         let u2 = self.unit(f64_precision);
-        let r = (-2.0 * (1.0 - u1).ln()).sqrt();
+        let r = (-2.0 * math::log64(1.0 - u1)).sqrt();
         let angle = 2.0 * std::f64::consts::PI * u2;
-        let (z0, z1) = (r * angle.cos(), r * angle.sin());
+        let (z0, z1) = (r * math::cos64(angle), r * math::sin64(angle));
         self.spare = Some((z1, f64_precision));
         z0
     }
@@ -253,9 +254,9 @@ mod tests {
         // The same two uniforms, by hand.
         let mut b = Rng::new(3);
         let (u1, u2) = (b.unit(false), b.unit(false));
-        let r = (-2.0 * (1.0 - u1).ln()).sqrt();
+        let r = (-2.0 * math::log64(1.0 - u1)).sqrt();
         let angle = 2.0 * std::f64::consts::PI * u2;
-        assert_eq!(first, r * angle.cos());
-        assert_eq!(second, r * angle.sin());
+        assert_eq!(first, r * math::cos64(angle));
+        assert_eq!(second, r * math::sin64(angle));
     }
 }
